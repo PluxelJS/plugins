@@ -1,10 +1,10 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { TakumiMarkdownPlugin, MarkdownError, type MarkdownRenderer } from '../../src/index.ts'
+import { TakumiMarkdownPlugin, MarkdownError, type MarkdownRenderer } from '../../../src/index.ts'
 
 /** Test-only dynamic fixture. It stays outside package source and is never exported by the Plugin. */
 @Plugin()
-export class TypstDynamicProbePlugin extends BasePlugin {
+export class MarkdownMathProbePlugin extends BasePlugin {
 	private renderer!: MarkdownRenderer
 
 	constructor(private readonly markdown: TakumiMarkdownPlugin) {

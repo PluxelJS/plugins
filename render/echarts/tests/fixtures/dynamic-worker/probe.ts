@@ -1,7 +1,7 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { EChartsError, EChartsPlugin, type EChartsOption } from '../../src/index.ts'
+import { EChartsError, EChartsPlugin, type EChartsOption } from '../../../src/index.ts'
 
 const barOption = {
 	title: { text: 'Pluxel' },

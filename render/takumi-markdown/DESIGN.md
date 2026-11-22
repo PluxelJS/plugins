@@ -53,4 +53,4 @@ owns an exception.
 Verification covers real Plugin ownership, Worker formats/CSS, GFM/highlighting, generated
 assets, limits, raw HTML removal, image IO policy, original extension failures, and Typst
 absence/appearance/replacement with actual SVG output. Public usage lives in the
-[Markdown guide](../../../docs/plugins/rendering/takumi-markdown.md).
+[Markdown guide](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/takumi-markdown.md).

@@ -10,7 +10,7 @@ vp add @pluxel/plugin-fonts
 
 宿主 catalog 需要 FontsPlugin；业务插件通过 constructor 注入直接使用的能力。
 
-- [用法、配置与验证](../../../docs/plugins/rendering/fonts.md)
+- [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/fonts.md)
 - [维护约束](DESIGN.md)
 
 核心字体发现、`FontsConfig.files` 部署文件与程序化注册无需 Workbench 服务。配置可用同一导出的 `FontsConfig` 绑定环境变量和 JSON 文件；默认偏好使用 Core 内建 TinyBase，上传集合使用 `ctx.fs()`，两者共享 Host 选择的文件后端。部署文件仍由原生文件系统读取。

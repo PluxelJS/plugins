@@ -58,7 +58,7 @@ resources. Decoded-image reuse does not imply HTTP-byte or final-output caching.
 Verification covers the dependency facade, native JSX/hooks/Context and errors, the official
 HTML/Node task, real JSX templates, separately bundled cache reuse, font-set separation,
 capacity, cancellation and worker replacement. Public usage belongs to the
-[Takumi guide](../../../docs/plugins/rendering/takumi.md).
+[Takumi guide](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/takumi.md).
 
 Run `vp run @pluxel/plugin-takumi#bench:event-loop` after building this package to compare native
 and shared-Worker SVG rendering with timer-gap measurements. The probe uses the packaged Node

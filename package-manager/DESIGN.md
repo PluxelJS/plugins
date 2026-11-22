@@ -14,11 +14,11 @@ Plugin 拥有 pnpm acquisition、配置、安装记录、单写者 lock、comman
 
 ## 不可变安装与发布
 
-市场和直接安装由同一个 Plugin 拥有。market client 只访问部署方在 `markets` 中配置的 base URL，页面提交连接 ID。Worker 主站和只读镜像提供同一套公开目录接口。公共 HTTP 读取有 timeout、响应大小和 DTO 校验边界，重定向会失败。目录读取失败时，直接安装仍由 pnpm 提供。 [部署方式](../../projects/plugin-market/README.md#只读镜像)
+市场和直接安装由同一个 Plugin 拥有。market client 只访问部署方在 `markets` 中配置的 base URL，页面提交连接 ID。Worker 主站和只读镜像提供同一套公开目录接口。公共 HTTP 读取有 timeout、响应大小和 DTO 校验边界，重定向会失败。目录读取失败时，直接安装仍由 pnpm 提供。 [部署方式](https://github.com/PluxelJS/pluxel/blob/main/projects/plugin-market/README.md#只读镜像)
 
 交互安装先 `prepareInstall` / `prepareMarketInstall`，再 `confirmInstall`。准备使用相同 pnpm engine 完整物化私有 revision，保留 registry/auth/proxy 语义，不另建 npm resolver。每 store 只保留一个内存候选，10 分钟有效；候选 ID、selection revision、固定版本、SRI 和图/字节绑定。确认重新核对文件再提交，不执行第二次 acquisition。停止、替换候选或其他安装 mutation 使旧预览失效；候选不是跨进程持久任务。
 
-市场包身份为 registry + name。官方标记、分类、标签和作者均消费市场返回的目录数据，来源与作者的筛选规则见 [市场 HTTP 契约](../../projects/plugin-market/README.md#http-契约)。包列表省略来源时搜索全部可读 registry，精确包与发行查询省略来源时选择公共 npm。安装准备显式携带所选发行的来源。受保护来源由市场访问控制决定是否可读。
+市场包身份为 registry + name。官方标记、分类、标签和作者均消费市场返回的目录数据，来源与作者的筛选规则见 [市场 HTTP 契约](https://github.com/PluxelJS/pluxel/blob/main/projects/plugin-market/README.md#http-契约)。包列表省略来源时搜索全部可读 registry，精确包与发行查询省略来源时选择公共 npm。安装准备显式携带所选发行的来源。受保护来源由市场访问控制决定是否可读。
 
 包概览与可安装发行是不同事实：`marketPackage` 允许只观察过元数据的包显示 registry README、许可和声明仓库，`indexedVersions: 0` 不产生安装入口。Workbench 先读概览，打开版本页才查询已校验发行；发行 README 来自已校验 archive。两处 README 复用 browser-safe mdast/GFM 到 React 的渲染器：不注入 HTML、不加载包声明的图片，只允许 HTTP(S)/mailto 绝对链接，相对链接保留文字，表格和代码块在局部横向滚动。来源 stars 仅消费带观测时间的实际缓存，声明仓库和官方标记不赋予 provenance verified 状态。
 

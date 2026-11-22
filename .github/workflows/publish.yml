@@ -1,0 +1,26 @@
+name: Publish an official plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      package-name:
+        description: Exact npm package name
+        required: true
+        type: string
+      wait-for-indexing:
+        description: Wait for Pluxel Market to index the published version
+        default: false
+        type: boolean
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    uses: PluxelJS/pluxel/.github/workflows/plugin-publish.yml@cd1b9f7728a8b4e44e850e8fdb6738b6432b1eb4
+    with:
+      framework-ref: cd1b9f7728a8b4e44e850e8fdb6738b6432b1eb4
+      package-name: ${{ inputs.package-name }}
+      market-url: ${{ vars.PLUXEL_MARKET_URL }}
+      wait-for-indexing: ${{ inputs.wait-for-indexing }}

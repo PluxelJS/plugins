@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.vitest/
+.pluxel/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+fs-fixture-*/

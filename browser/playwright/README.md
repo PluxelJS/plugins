@@ -3,7 +3,7 @@
 使用 `playwright-core` 连接部署方提供的外部浏览器；插件不安装、下载、启动或重启浏览器。
 `protocol: 'cdp'`（默认）连接 Chromium / Lightpanda 的 CDP endpoint；`protocol: 'playwright'` 连接 Playwright server 的 WebSocket endpoint。
 两种协议显式选择，不自动探测或降级重试。Playwright 协议要求客户端与服务端的 major.minor 版本一致，见[上游连接契约](https://playwright.dev/docs/api/class-browsertype#browser-type-connect)。
-公共用法与 Host 绑定见[浏览器插件指南](../../../docs/plugins/browser.md)。
+公共用法与 Host 绑定见[浏览器插件指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/browser.md)。
 
 ```ts
 import { BasePlugin, Plugin } from '@pluxel/core'
@@ -28,7 +28,7 @@ export class PageTitlePlugin extends BasePlugin {
 }
 ```
 
-`Playwright` 是消费端的抽象能力；应用注册默认 `PlaywrightPlugin`，或以 `@Plugin(Playwright)` 实现 `protected connect(signal): Promise<Browser>`。自定义 hook 直接使用原生 `ConnectOptions` / `ConnectOverCDPOptions`；返回连接归本 generation，基类负责回滚、晚到资源和关闭，不能返回借用连接。完整原生 provider 示例见[浏览器插件指南](../../../docs/plugins/browser.md#使用原生连接参数)。
+`Playwright` 是消费端的抽象能力；应用注册默认 `PlaywrightPlugin`，或以 `@Plugin(Playwright)` 实现 `protected connect(signal): Promise<Browser>`。自定义 hook 直接使用原生 `ConnectOptions` / `ConnectOverCDPOptions`；返回连接归本 generation，基类负责回滚、晚到资源和关闭，不能返回借用连接。完整原生 provider 示例见[浏览器插件指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/browser.md#使用原生连接参数)。
 
 `newContext()` 保留 Playwright 的原生 `BrowserContextOptions`、`BrowserContext` 和 SDK 异常。
 每次调用创建隔离 context；调用者应在 `finally` 关闭。插件和调用方停止时兜底关闭各自 context。

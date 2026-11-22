@@ -1,0 +1,16 @@
+name: Verify official plugins
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+    uses: PluxelJS/pluxel/.github/workflows/plugin-build.yml@cd1b9f7728a8b4e44e850e8fdb6738b6432b1eb4
+    with:
+      framework-ref: cd1b9f7728a8b4e44e850e8fdb6738b6432b1eb4
+      pack-artifact: false

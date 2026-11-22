@@ -10,7 +10,7 @@ vp add @pluxel/plugin-echarts
 
 宿主 catalog 需要 FontsPlugin、CanvasPlugin、EChartsPlugin；业务插件通过 constructor 注入直接使用的能力。
 
-- [用法、配置与验证](../../../docs/plugins/rendering/echarts.md)
+- [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/echarts.md)
 - [维护约束](DESIGN.md)
 
 跨 renderer 的调度、输入所有权与取消规则见 [执行架构](../ARCHITECTURE.md)。

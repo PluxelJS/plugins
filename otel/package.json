@@ -5,8 +5,8 @@
 	"description": "Official OpenTelemetry metrics, traces, and logs runtime for Pluxel plugins",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/PluxelJS/pluxel",
-		"directory": "plugins/otel"
+		"url": "https://github.com/PluxelJS/plugins",
+		"directory": "otel"
 	},
 	"files": [
 		"dist",

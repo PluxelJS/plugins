@@ -1,6 +1,6 @@
 # Cache 维护约束
 
-作者用法与策略定义见 [缓存指南](../../docs/plugins/cache.md)。实现位于 [src/index.ts](src/index.ts)，
+作者用法与策略定义见 [缓存指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/cache.md)。实现位于 [src/index.ts](src/index.ts)，
 backend contract 位于 [src/backend.ts](src/backend.ts)。
 
 ## Owner、scope 与存储身份

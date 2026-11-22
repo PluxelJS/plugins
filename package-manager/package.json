@@ -5,8 +5,8 @@
 	"description": "Official pnpm-backed managed plugin package installer for Pluxel",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/PluxelJS/pluxel",
-		"directory": "plugins/package-manager"
+		"url": "https://github.com/PluxelJS/plugins",
+		"directory": "package-manager"
 	},
 	"files": [
 		"dist",

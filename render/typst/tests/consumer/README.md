@@ -1,6 +1,6 @@
 # Independent Typst editor consumer
 
-This consumer reads ordinary `.typ`, JSON and resource files through the built public source/editor entries. The [source editing guide](../../../../../docs/plugins/rendering/typst-editor.md) owns the API contract.
+This consumer reads ordinary `.typ`, JSON and resource files through the built public source/editor entries. The [source editing guide](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/typst-editor.md) owns the API contract.
 
 ## Browser playground
 
@@ -19,7 +19,7 @@ The playground declares `color-scheme: light dark` and follows the system theme.
 
 All three examples share the [playground](http://typst.pluxel.localhost:8088). One Worksplit owns the left border tools, editing tabs and neighboring preview group. **文件** shows the `report` and `application-form` folders; **章节** opens the project-book navigator. Switching tools or examples keeps the URL, document client, edited tabs and drafts. Clicking an unedited file or chapter reuses its temporary editor tab; editing keeps it so the next item opens in another tab. Selecting an editing tab reveals its navigator and matching preview. Source and document previews occupy the same right-hand group as separate native tabs. Native tab selection, closing, dragging, splitting and maximizing retain their Worksplit semantics. Each source folder retains its own project and edit history. The report keeps the `typst-source-project-v2` save key; the application form keeps `typst-source-application-v1`. Saving and reopening act on the current folder or document.
 
-The host in `main.tsx` creates and starts the session before binding `<Workbench instance>`, and owns final disposal on page/HMR teardown. Each persistent editor declares `useContentController` for title, focus, save and token-bound departure decisions; ordinary effects borrow `useContent()` and `runEffect`. Shared source projects and `DocumentClient` still own drafts, file history, save checkpoints and private-document request ordering. Native `createLink` resolves chapter targets lazily from the captured source; adjacent previews use `reveal` and do not request editor focus. This consumer does not attach browser history, persist native layouts or use SplitView. The exact source revision, dependency corrections and actual-host results are recorded in [the migration record](../../../../../engineering/records/worksplit-adoption.md).
+The host in `main.tsx` creates and starts the session before binding `<Workbench instance>`, and owns final disposal on page/HMR teardown. Each persistent editor declares `useContentController` for title, focus, save and token-bound departure decisions; ordinary effects borrow `useContent()` and `runEffect`. Shared source projects and `DocumentClient` still own drafts, file history, save checkpoints and private-document request ordering. Native `createLink` resolves chapter targets lazily from the captured source; adjacent previews use `reveal` and do not request editor focus. This consumer does not attach browser history, persist native layouts or use SplitView. The exact source revision, dependency corrections and actual-host results are recorded in [the migration record](https://github.com/PluxelJS/pluxel/blob/main/engineering/records/worksplit-adoption.md).
 
 ### Chapter book
 
@@ -85,4 +85,4 @@ vp exec node plugins/render/typst/tests/consumer.mjs
 
 `acceptance.ts` stages actual dist/native files outside the workspace, expands publish exports and checks phased dependency boundaries, strict declarations, Node/Web source projection, a real headless Editor, React bundling and real native output. It explicitly installs peer dependencies with `npm --legacy-peer-deps --ignore-scripts`; it does not claim registry publishing or every package manager's default peer resolution. The package remains private.
 
-Results and broader ordinary-file round trips are maintained in [the independent workspace](../../../../../projects/typst-agent-workspace/README.md) and its `evidence/source` directory. A test command listed here is not a claim that it passed after every subsequent edit; consult the recorded results.
+Results and broader ordinary-file round trips are maintained in [the independent workspace](https://github.com/PluxelJS/pluxel/blob/main/projects/typst-agent-workspace/README.md) and its `evidence/source` directory. A test command listed here is not a claim that it passed after every subsequent edit; consult the recorded results.

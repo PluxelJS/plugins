@@ -1,6 +1,6 @@
 # 服务端渲染插件
 
-各子目录都是独立 Plugin package。按输出选择和安装见 [渲染指南](../../docs/plugins/rendering/index.md)，
+各子目录都是独立 Plugin package。按输出选择和安装见 [渲染指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/index.md)，
 共同的输入所有权、预算、执行位置与取消规则见 [执行架构](ARCHITECTURE.md)。
 
 | 维护范围                                 | 包内约束                              |

@@ -5,8 +5,8 @@
 	"description": "Official caller-aware cache capability for Pluxel plugins",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/PluxelJS/pluxel",
-		"directory": "plugins/cache"
+		"url": "https://github.com/PluxelJS/plugins",
+		"directory": "cache"
 	},
 	"files": [
 		"dist",

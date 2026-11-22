@@ -5,8 +5,8 @@
 	"license": "AGPL-3.0-only",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/PluxelJS/pluxel",
-		"directory": "plugins/browser/invoice"
+		"url": "https://github.com/PluxelJS/plugins",
+		"directory": "browser/invoice"
 	},
 	"files": [
 		"dist",

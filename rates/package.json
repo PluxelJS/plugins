@@ -5,8 +5,8 @@
 	"description": "Official caller-aware admission control capability for Pluxel plugins",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/PluxelJS/pluxel",
-		"directory": "plugins/rates"
+		"url": "https://github.com/PluxelJS/plugins",
+		"directory": "rates"
 	},
 	"files": [
 		"dist",

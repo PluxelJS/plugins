@@ -6,5 +6,5 @@
 
 宿主 catalog 需要 S3Plugin；业务插件通过 constructor 注入直接使用的能力。
 
-- [用法、配置与验证](../../docs/plugins/storage.md)
+- [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/storage.md)
 - [维护约束](DESIGN.md)

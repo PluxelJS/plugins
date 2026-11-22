@@ -6,8 +6,8 @@
 
 宿主 catalog 需要 PackageManagerPlugin；业务插件通过 constructor 注入直接使用的能力。
 
-- [用法、配置与验证](../../docs/plugins/package-manager.md)
+- [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/package-manager.md)
 - [维护约束](DESIGN.md)
-- [独立 Worker 市场](../../projects/plugin-market/README.md)
+- [独立 Worker 市场](https://github.com/PluxelJS/pluxel/blob/main/projects/plugin-market/README.md)
 
 维护时用 `PLUXEL_PNPM_NATIVE_INTEGRATION=1 vp run @pluxel/plugin-package-manager#check-tests` 验证真实 registry install → entry publish → remove。

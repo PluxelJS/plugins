@@ -1,6 +1,6 @@
 # Typst 源码与文档运行时
 
-`@pluxel/plugin-typst` 是 workspace 内的 private 插件。编译契约由[Typst 用法](../../../docs/plugins/rendering/typst.md)维护，编辑契约由[源码编辑](../../../docs/plugins/rendering/typst-editor.md)维护。
+`@pluxel/plugin-typst` 是 workspace 内的 private 插件。编译契约由[Typst 用法](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/typst.md)维护，编辑契约由[源码编辑](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/typst-editor.md)维护。
 
 ## 权威与所有者
 
@@ -122,7 +122,7 @@ Worker 保留 NodeCompiler、最新成功 document 与文件内容索引。物�
 
 ## 浏览器与宿主
 
-`/browser` 只依赖纯 preview/diagnostic 契约，拥有命中算法、SVG CTM、普通点击过滤、页面/目录跟随、滚动与高亮。固定 0.7.0 SVG 的内部引用携带 `handleTypstLocation(this, page, x, y)`；View 只解析这组数值，移除内联处理器并由实例自己的滚动容器完成跳转，不执行 renderer 脚本、不安装全局回调。链接优先于源码命中，键盘激活使用相同的当前修订检查；外部链接保留浏览器行为。View 只持有调用方提供的 renderer；销毁 View 不关闭共享 renderer。同步状态回调可以销毁 View，后续导航发布、高亮与计时器必须在同一调用中停止。宿主拥有源文件与客户端草稿当前性、可见 pane 选择及异步打开后的复核，不向 View 注入整个应用 controller。缩放也由 View 统一维护：只设置根 SVG 的尺寸，通过页内坐标保存阅读位置，视口 resize 或隐藏后重显时恢复。宿主提供滚动容器、目录与页码控件，不再自行按百分比拉伸 SVG；缩放单位与容器 CSS 约束见[浏览器预览](../../../docs/plugins/rendering/typst.md#浏览器预览)。
+`/browser` 只依赖纯 preview/diagnostic 契约，拥有命中算法、SVG CTM、普通点击过滤、页面/目录跟随、滚动与高亮。固定 0.7.0 SVG 的内部引用携带 `handleTypstLocation(this, page, x, y)`；View 只解析这组数值，移除内联处理器并由实例自己的滚动容器完成跳转，不执行 renderer 脚本、不安装全局回调。链接优先于源码命中，键盘激活使用相同的当前修订检查；外部链接保留浏览器行为。View 只持有调用方提供的 renderer；销毁 View 不关闭共享 renderer。同步状态回调可以销毁 View，后续导航发布、高亮与计时器必须在同一调用中停止。宿主拥有源文件与客户端草稿当前性、可见 pane 选择及异步打开后的复核，不向 View 注入整个应用 controller。缩放也由 View 统一维护：只设置根 SVG 的尺寸，通过页内坐标保存阅读位置，视口 resize 或隐藏后重显时恢复。宿主提供滚动容器、目录与页码控件，不再自行按百分比拉伸 SVG；缩放单位与容器 CSS 约束见[浏览器预览](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/typst.md#浏览器预览)。
 
 根入口和 `/browser` 不依赖 Tiptap、React 或 parser。`/source` 和 `/source/browser` 选择解析环境，`/tiptap` 可用于无 DOM Editor，`/tiptap/react` 持有控件和 NodeView。React 必须先挂载原生 view 再渲染读取 `view.dom` 的工具栏。CSS 独立导入。Monaco、工作区和通信由宿主维护。
 
@@ -157,4 +157,4 @@ native 输出源于同次排版。实际纳入编译的工作区源码产生跨�
 | `tests/consumer/source-check.mjs`                   | 现有 Playwright 服务上的真实浏览器操作              |
 | `projects/typst-agent-workspace`                    | 公开制品、普通磁盘项目、人/Agent 往返与 PDF 证据    |
 
-迁移矩阵、验证结果与能力边界记录于[重构状态](../../../projects/typst-agent-workspace/REFACTOR_STATUS.md)；验收事实在工作区 `evidence/source/RESULTS.md`，历史 Markdown 证据只用于基线比较。
+迁移矩阵、验证结果与能力边界记录于[重构状态](https://github.com/PluxelJS/pluxel/blob/main/projects/typst-agent-workspace/REFACTOR_STATUS.md)；验收事实在工作区 `evidence/source/RESULTS.md`，历史 Markdown 证据只用于基线比较。

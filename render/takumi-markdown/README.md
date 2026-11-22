@@ -12,7 +12,7 @@ vp add @pluxel/plugin-takumi-markdown
 
 扩展通过 `MarkdownExtensionContext.theme` 取得本次解析后的主题。源码工作区中存在运行的 TypstPlugin 时自动启用内置受限公式，通过其 stateless SVG API 复用编译、字体与 Worker；公式背景透明，前景色跟随文档主题。普通 Markdown 不要求安装 Typst；provider 变化会重启 Markdown 与下游并使旧 renderer 失效。
 
-- [用法、配置与验证](../../../docs/plugins/rendering/takumi-markdown.md)
+- [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/rendering/takumi-markdown.md)
 - [维护约束](DESIGN.md)
 
 跨 renderer 的调度、输入所有权与取消规则见 [执行架构](../ARCHITECTURE.md)。

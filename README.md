@@ -6,6 +6,7 @@
 - 选择、安装、配置插件：[用户指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/index.md)。
 - 修改实现：先读 [开发约束](AGENTS.md)，再读对应包的 `DESIGN.md`。
 - 渲染插件的共同调度与资源规则：[执行架构](render/ARCHITECTURE.md)。
+- [Permissions](permissions/README.md)提供主体键、权限组、范围授权与 Workbench 解释。
 - 框架集成验证使用 `projects/plugin-host`；独立产品的源码协作使用 [源码开发工具](https://github.com/PluxelJS/pluxel/blob/main/docs/development/tooling.md)。
 
 官方插件同时验证公开作者模型：框架 API 变化时同步迁移受影响实现。包内问题先在包内解决；只有第三方 provider

@@ -1,0 +1,343 @@
+{
+	"version": "6",
+	"dialect": "sqlite",
+	"id": "edf43739-ae5e-4ece-b70f-347f89be4ae6",
+	"prevId": "00000000-0000-0000-0000-000000000000",
+	"tables": {
+		"group_rules": {
+			"name": "group_rules",
+			"columns": {
+				"group_id": {
+					"name": "group_id",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"definition_key": {
+					"name": "definition_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"scope_key": {
+					"name": "scope_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"pattern": {
+					"name": "pattern",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"effect": {
+					"name": "effect",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {
+				"group_rules_group_id_permission_groups_group_id_fk": {
+					"name": "group_rules_group_id_permission_groups_group_id_fk",
+					"tableFrom": "group_rules",
+					"tableTo": "permission_groups",
+					"columnsFrom": ["group_id"],
+					"columnsTo": ["group_id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {
+				"group_rules_group_id_definition_key_scope_key_pattern_pk": {
+					"columns": ["group_id", "definition_key", "scope_key", "pattern"],
+					"name": "group_rules_group_id_definition_key_scope_key_pattern_pk"
+				}
+			},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"group_rule_scope_valid": {
+					"name": "group_rule_scope_valid",
+					"value": "typeof(\"group_rules\".\"scope_key\") = 'text' and instr(\"group_rules\".\"scope_key\", char(0)) = 0"
+				},
+				"group_rule_definition_valid": {
+					"name": "group_rule_definition_valid",
+					"value": "typeof(\"group_rules\".\"definition_key\") = 'text' and instr(\"group_rules\".\"definition_key\", char(0)) = 0 and \"group_rules\".\"definition_key\" <> ''"
+				},
+				"group_rule_pattern_valid": {
+					"name": "group_rule_pattern_valid",
+					"value": "typeof(\"group_rules\".\"pattern\") = 'text' and instr(\"group_rules\".\"pattern\", char(0)) = 0 and \"group_rules\".\"pattern\" <> ''"
+				},
+				"group_rule_effect_valid": {
+					"name": "group_rule_effect_valid",
+					"value": "\"group_rules\".\"effect\" in ('allow','deny')"
+				}
+			}
+		},
+		"permission_groups": {
+			"name": "permission_groups",
+			"columns": {
+				"group_id": {
+					"name": "group_id",
+					"type": "integer",
+					"primaryKey": true,
+					"notNull": true,
+					"autoincrement": true
+				},
+				"name": {
+					"name": "name",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"parent_group_id": {
+					"name": "parent_group_id",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"rank": {
+					"name": "rank",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": 0
+				}
+			},
+			"indexes": {
+				"permission_groups_by_parent": {
+					"name": "permission_groups_by_parent",
+					"columns": ["parent_group_id"],
+					"isUnique": false
+				}
+			},
+			"foreignKeys": {
+				"permission_groups_parent_group_id_permission_groups_group_id_fk": {
+					"name": "permission_groups_parent_group_id_permission_groups_group_id_fk",
+					"tableFrom": "permission_groups",
+					"tableTo": "permission_groups",
+					"columnsFrom": ["parent_group_id"],
+					"columnsTo": ["group_id"],
+					"onDelete": "no action",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"permission_group_id_valid": {
+					"name": "permission_group_id_valid",
+					"value": "\"permission_groups\".\"group_id\" between 1 and 9007199254740991"
+				},
+				"permission_group_parent_not_self": {
+					"name": "permission_group_parent_not_self",
+					"value": "\"permission_groups\".\"parent_group_id\" <> \"permission_groups\".\"group_id\""
+				},
+				"permission_group_name_valid": {
+					"name": "permission_group_name_valid",
+					"value": "typeof(\"permission_groups\".\"name\") = 'text' and instr(\"permission_groups\".\"name\", char(0)) = 0 and \"permission_groups\".\"name\" <> ''"
+				},
+				"permission_group_rank_valid": {
+					"name": "permission_group_rank_valid",
+					"value": "typeof(\"permission_groups\".\"rank\") = 'integer' and \"permission_groups\".\"rank\" between -9007199254740991 and 9007199254740991"
+				}
+			}
+		},
+		"permission_members": {
+			"name": "permission_members",
+			"columns": {
+				"subject_key": {
+					"name": "subject_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"scope_key": {
+					"name": "scope_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"group_id": {
+					"name": "group_id",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				}
+			},
+			"indexes": {
+				"permission_members_by_group": {
+					"name": "permission_members_by_group",
+					"columns": ["group_id", "subject_key", "scope_key"],
+					"isUnique": false
+				}
+			},
+			"foreignKeys": {
+				"permission_members_group_id_permission_groups_group_id_fk": {
+					"name": "permission_members_group_id_permission_groups_group_id_fk",
+					"tableFrom": "permission_members",
+					"tableTo": "permission_groups",
+					"columnsFrom": ["group_id"],
+					"columnsTo": ["group_id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {
+				"permission_members_subject_key_scope_key_group_id_pk": {
+					"columns": ["subject_key", "scope_key", "group_id"],
+					"name": "permission_members_subject_key_scope_key_group_id_pk"
+				}
+			},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"permission_member_subject_valid": {
+					"name": "permission_member_subject_valid",
+					"value": "typeof(\"permission_members\".\"subject_key\") = 'text' and instr(\"permission_members\".\"subject_key\", char(0)) = 0 and \"permission_members\".\"subject_key\" <> ''"
+				},
+				"permission_member_scope_valid": {
+					"name": "permission_member_scope_valid",
+					"value": "typeof(\"permission_members\".\"scope_key\") = 'text' and instr(\"permission_members\".\"scope_key\", char(0)) = 0"
+				}
+			}
+		},
+		"policy_state": {
+			"name": "policy_state",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "integer",
+					"primaryKey": true,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"revision": {
+					"name": "revision",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"writer_epoch": {
+					"name": "writer_epoch",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"policy_state_singleton": {
+					"name": "policy_state_singleton",
+					"value": "\"policy_state\".\"id\" = 1"
+				},
+				"policy_revision_valid": {
+					"name": "policy_revision_valid",
+					"value": "typeof(\"policy_state\".\"revision\") = 'integer' and \"policy_state\".\"revision\" between 0 and 9007199254740991"
+				},
+				"policy_writer_epoch_valid": {
+					"name": "policy_writer_epoch_valid",
+					"value": "typeof(\"policy_state\".\"writer_epoch\") = 'integer' and \"policy_state\".\"writer_epoch\" between 0 and 9007199254740991"
+				}
+			}
+		},
+		"subject_rules": {
+			"name": "subject_rules",
+			"columns": {
+				"subject_key": {
+					"name": "subject_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"definition_key": {
+					"name": "definition_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"scope_key": {
+					"name": "scope_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"pattern": {
+					"name": "pattern",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"effect": {
+					"name": "effect",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {
+				"subject_rules_subject_key_definition_key_scope_key_pattern_pk": {
+					"columns": ["subject_key", "definition_key", "scope_key", "pattern"],
+					"name": "subject_rules_subject_key_definition_key_scope_key_pattern_pk"
+				}
+			},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"subject_rule_subject_valid": {
+					"name": "subject_rule_subject_valid",
+					"value": "typeof(\"subject_rules\".\"subject_key\") = 'text' and instr(\"subject_rules\".\"subject_key\", char(0)) = 0 and \"subject_rules\".\"subject_key\" <> ''"
+				},
+				"subject_rule_scope_valid": {
+					"name": "subject_rule_scope_valid",
+					"value": "typeof(\"subject_rules\".\"scope_key\") = 'text' and instr(\"subject_rules\".\"scope_key\", char(0)) = 0"
+				},
+				"subject_rule_definition_valid": {
+					"name": "subject_rule_definition_valid",
+					"value": "typeof(\"subject_rules\".\"definition_key\") = 'text' and instr(\"subject_rules\".\"definition_key\", char(0)) = 0 and \"subject_rules\".\"definition_key\" <> ''"
+				},
+				"subject_rule_pattern_valid": {
+					"name": "subject_rule_pattern_valid",
+					"value": "typeof(\"subject_rules\".\"pattern\") = 'text' and instr(\"subject_rules\".\"pattern\", char(0)) = 0 and \"subject_rules\".\"pattern\" <> ''"
+				},
+				"subject_rule_effect_valid": {
+					"name": "subject_rule_effect_valid",
+					"value": "\"subject_rules\".\"effect\" in ('allow','deny')"
+				}
+			}
+		}
+	},
+	"views": {},
+	"enums": {},
+	"_meta": {
+		"schemas": {},
+		"tables": {},
+		"columns": {}
+	},
+	"internal": {
+		"indexes": {}
+	}
+}

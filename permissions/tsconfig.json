@@ -1,0 +1,13 @@
+{
+	"extends": "../../tsconfig.json",
+	"include": ["src", "tests", "drizzle.config.ts", "tsdown.config.ts", "vitest.config.ts"],
+	"compilerOptions": {
+		"experimentalDecorators": true,
+		"jsx": "react-jsx",
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": ["node", "vite/client"],
+		"customConditions": ["@pluxel/hmr"],
+		"strictNullChecks": true,
+		"useUnknownInCatchVariables": true
+	}
+}

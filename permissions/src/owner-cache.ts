@@ -1,0 +1,274 @@
+import { LRUCache } from 'lru-cache'
+import { compileOwner, MAX_OWNER_BYTES, MAX_OWNER_ROWS, type OwnerIndex } from './compiler.ts'
+import type { PermissionCatalog } from './catalog.ts'
+import { PermissionEngineError } from './contracts.ts'
+import { chunks, ownerKey, type OwnerFacts, type StoredOwner } from './policy-store.ts'
+
+const READ_CONCURRENCY = 32
+const READ_WAITERS = 1024
+const ROLE_READ_BATCH = 32
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+
+export function waitFor<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return promise
+	return new Promise<T>((resolve, reject) => {
+		function abort() {
+			reject(signal!.reason)
+		}
+		if (signal.aborted) abort()
+		else signal.addEventListener('abort', abort, { once: true })
+		void promise.then(
+			(value) => {
+				signal.removeEventListener('abort', abort)
+				return resolve(value)
+			},
+			(error: unknown) => {
+				signal.removeEventListener('abort', abort)
+				return reject(error)
+			},
+		)
+	})
+}
+
+function readOverloaded() {
+	return new PermissionEngineError('OVERLOADED', 'Permissions read queue is full')
+}
+
+function readsStopped() {
+	return new PermissionEngineError('NOT_READY', 'Permissions generation has stopped')
+}
+
+interface QueuedRead {
+	start(): void
+	cancel(reason: unknown): void
+}
+
+export class ReadQueue {
+	readonly #queued: QueuedRead[] = []
+	#running = 0
+	#sharedWaiters = 0
+	#closed = false
+	readonly #drained = Promise.withResolvers<void>()
+
+	run<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+		signal?.throwIfAborted()
+		if (this.#closed) return Promise.reject(readsStopped())
+		if (this.#running < READ_CONCURRENCY) return this.#start(read)
+		if (this.#queued.length + this.#sharedWaiters >= READ_WAITERS)
+			return Promise.reject(readOverloaded())
+		return new Promise<T>((resolve, reject) => {
+			const abort = () => queued.cancel(signal!.reason)
+			const queued: QueuedRead = {
+				start: () => {
+					signal?.removeEventListener('abort', abort)
+					void this.#start(read).then(resolve, reject)
+				},
+				cancel: (reason) => {
+					const index = this.#queued.indexOf(queued)
+					if (index !== -1) this.#queued.splice(index, 1)
+					signal?.removeEventListener('abort', abort)
+					reject(reason)
+				},
+			}
+			this.#queued.push(queued)
+			signal?.addEventListener('abort', abort, { once: true })
+		})
+	}
+
+	async wait<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+		signal?.throwIfAborted()
+		if (this.#closed || this.#queued.length + this.#sharedWaiters >= READ_WAITERS) {
+			// The shared operation can still settle after this subscriber is rejected.
+			void pending.catch(() => undefined)
+			throw this.#closed ? readsStopped() : readOverloaded()
+		}
+		this.#sharedWaiters++
+		try {
+			return await waitFor(pending, signal)
+		} finally {
+			this.#sharedWaiters--
+		}
+	}
+
+	stop(): Promise<void> {
+		this.#closed = true
+		for (const entry of this.#queued.splice(0)) entry.cancel(readsStopped())
+		if (this.#running === 0) this.#drained.resolve()
+		return this.#drained.promise
+	}
+
+	async #start<T>(read: () => Promise<T>): Promise<T> {
+		this.#running++
+		try {
+			return await read()
+		} finally {
+			this.#running--
+			if (this.#closed) {
+				if (this.#running === 0) this.#drained.resolve()
+			} else this.#queued.shift()?.start()
+		}
+	}
+}
+
+interface Oversized {
+	readonly oversized: true
+	readonly size: number
+	readonly hasWildcards: boolean
+	readonly hasUnresolvedRules: boolean
+	readonly hasUnregisteredScopes: boolean
+}
+
+type CachedOwner = Oversized | OwnerIndex
+
+export interface ReadVersion {
+	readonly policyRevision: number
+	readonly catalogRevision: number
+	readonly writeSeq: number
+}
+
+export class OwnerCache {
+	readonly #entries: LRUCache<string, CachedOwner>
+	readonly #inFlight = new Map<string, Promise<CachedOwner>>()
+	readonly #maxBytes: number
+	#nextOversizeWarning = -Infinity
+
+	constructor(
+		private readonly reads: ReadQueue,
+		private readonly catalog: PermissionCatalog,
+		private readonly clock: () => number,
+		budget: { readonly maxOwners?: number; readonly maxBytes?: number } | undefined,
+		private readonly warn: () => void,
+	) {
+		this.#maxBytes = budget?.maxBytes ?? DEFAULT_MAX_BYTES
+		this.#entries = new LRUCache({
+			max: budget?.maxOwners ?? 4096,
+			maxSize: this.#maxBytes,
+			sizeCalculation: (entry) => entry.size,
+		})
+	}
+
+	get(owner: StoredOwner): CachedOwner | undefined {
+		return this.#entries.get(ownerKey(owner))
+	}
+
+	clear(): void {
+		this.#entries.clear()
+	}
+
+	invalidate(affected: ReadonlySet<string>): void {
+		for (const key of affected) this.#entries.delete(key)
+	}
+
+	roleDeleted(roleId: number): void {
+		this.#entries.delete(`role:${roleId}`)
+		for (const [key, entry] of this.#entries) {
+			if (
+				key.startsWith('subject:') &&
+				('oversized' in entry || entry.referencedRoleIds.has(roleId))
+			) {
+				this.#entries.delete(key)
+			}
+		}
+	}
+
+	catalogChanged(kind: 'action-added' | 'action-removed' | 'scope-added'): void {
+		if (kind === 'action-removed') return
+		for (const [key, entry] of this.#entries) {
+			if (
+				kind === 'scope-added'
+					? entry.hasUnregisteredScopes
+					: entry.hasWildcards || entry.hasUnresolvedRules
+			)
+				this.#entries.delete(key)
+		}
+	}
+
+	load(
+		owners: readonly StoredOwner[],
+		version: ReadVersion,
+		read: (owners: readonly StoredOwner[]) => Promise<readonly OwnerFacts[]>,
+		verify: () => void,
+		signal: AbortSignal | undefined,
+	): Promise<CachedOwner[]> {
+		const misses: {
+			owner: StoredOwner
+			key: string
+			flightKey: string
+			flight: ReturnType<typeof Promise.withResolvers<CachedOwner>>
+		}[] = []
+		let joined = false
+		const results = owners.map((owner) => {
+			const key = ownerKey(owner)
+			const cached = this.#entries.get(key)
+			if (cached) return cached
+			const flightKey = JSON.stringify([
+				key,
+				version.policyRevision,
+				version.catalogRevision,
+				version.writeSeq,
+			])
+			const pending = this.#inFlight.get(flightKey)
+			if (pending) {
+				joined = true
+				return pending
+			}
+			const flight = Promise.withResolvers<CachedOwner>()
+			this.#inFlight.set(flightKey, flight.promise)
+			misses.push({ owner, key, flightKey, flight })
+			return flight.promise
+		})
+		for (const batch of chunks(misses, ROLE_READ_BATCH)) {
+			const loaded = this.reads.run(async () => {
+				const facts = await read(batch.map(({ owner }) => owner))
+				const now = this.clock()
+				verify()
+				const entries = facts.map((rows, index) => this.compile(batch[index]!.key, rows, now))
+				verify()
+				for (const [index, { key }] of batch.entries()) this.#entries.set(key, entries[index]!)
+				return entries
+			})
+			const clear = () => {
+				for (const { flight, flightKey } of batch) {
+					if (this.#inFlight.get(flightKey) === flight.promise) this.#inFlight.delete(flightKey)
+				}
+			}
+			void loaded.then(
+				(entries) => {
+					clear()
+					for (const [index, { flight }] of batch.entries()) flight.resolve(entries[index]!)
+					return entries
+				},
+				(error: unknown) => {
+					clear()
+					for (const { flight } of batch) flight.reject(error)
+					return undefined
+				},
+			)
+		}
+		const waiting = Promise.all(results)
+		if (!joined) return waitFor(waiting, signal)
+		return this.reads.wait(waiting, signal)
+	}
+
+	private compile(key: string, rows: OwnerFacts, now: number): CachedOwner {
+		const keySize = 48 + 2 * key.length
+		let compiled: OwnerIndex | undefined
+		if (rows.grants.length + rows.memberships.length <= MAX_OWNER_ROWS) {
+			compiled = compileOwner(rows.grants, rows.memberships, this.catalog, now)
+			const size = compiled.size + keySize
+			if (size <= MAX_OWNER_BYTES && size <= this.#maxBytes) return { ...compiled, size }
+		}
+		if (now >= this.#nextOversizeWarning) {
+			this.#nextOversizeWarning = now + 60_000
+			this.warn()
+		}
+		return {
+			oversized: true,
+			size: 128 + keySize,
+			// A limited read cannot establish absence in the unseen tail.
+			hasWildcards: compiled?.hasWildcards ?? true,
+			hasUnresolvedRules: compiled?.hasUnresolvedRules ?? true,
+			hasUnregisteredScopes: compiled?.hasUnregisteredScopes ?? true,
+		}
+	}
+}

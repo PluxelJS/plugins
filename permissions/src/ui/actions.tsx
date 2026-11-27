@@ -1,204 +1,102 @@
-import { Button, Checkbox, Code, Group, Stack, Table, Text, TextInput } from '@mantine/core'
-import { parsePluginDefinitionReference } from '@pluxel/core'
-import { useEffect, useState, type FormEvent } from 'react'
-import type { PermissionAction, PermissionActionQuery, PermissionRuleKey } from '../contracts.ts'
+import { Button, Group, Stack, Table, Text, TextInput } from '@mantine/core'
+import { useState, type FormEvent } from 'react'
+import type { PermissionAction, PermissionScope } from '../contracts.ts'
 import { actionsQuery } from './manager.scope.ts'
-import {
-	definitionLabel,
-	errorMessage,
-	PageNavigation,
-	PageStatus,
-	ruleKey,
-	usePageCursor,
-} from './support.tsx'
+import { definitionLabel, PageNavigation, PageStatus, usePageCursor } from './support.tsx'
 
 export function ActionsPanel({
-	writable,
+	scopes,
+	refresh,
 	onTest,
-	onEdit,
-	onRevision,
 }: {
-	writable: boolean
+	scopes: readonly PermissionScope[]
+	refresh: number
 	onTest(action: PermissionAction): void
-	onEdit(actions: readonly PermissionRuleKey[]): void
-	onRevision(revision: number): void
 }) {
-	const [filter, setFilter] = useState<PermissionActionQuery>({})
+	const [input, setInput] = useState('')
 	const [search, setSearch] = useState('')
-	const [definition, setDefinition] = useState('')
-	const [refresh, setRefresh] = useState(0)
-	const [error, setError] = useState<string>()
-	const page = usePageCursor(JSON.stringify([filter, refresh]))
-	const actions = actionsQuery.useQuery({ ...filter, cursor: page.cursor, refresh })
-	const data = actions.status === 'success' ? actions.data : undefined
-	const revision = data?.catalogRevision
-	const [selected, setSelected] = useState<readonly string[]>([])
-	const selectionKey = JSON.stringify([page.cursor, filter, revision, refresh])
-	useEffect(() => setSelected([]), [selectionKey])
-	useEffect(() => {
-		if (revision !== undefined) onRevision(revision)
-	}, [revision, onRevision])
+	const page = usePageCursor(`${search}:${refresh}`)
+	const actions = actionsQuery.useQuery({
+		refresh,
+		query: search,
+		...(page.cursor ? { cursor: page.cursor } : {}),
+	})
 
-	function submit(event: FormEvent) {
+	function filter(event: FormEvent) {
 		event.preventDefault()
-		try {
-			setFilter({
-				...(definition && { definition: parsePluginDefinitionReference(definition) }),
-				...(search && { query: search }),
-			})
-			setError(undefined)
-		} catch (caught) {
-			setError(errorMessage(caught))
-		}
+		setSearch(input)
 	}
-
-	function address(action: PermissionAction): PermissionRuleKey {
-		return { definition: action.definition, pattern: action.action }
-	}
-
-	const visible = data?.items.map(address) ?? []
-	const chosen = visible.filter((item) => selected.includes(ruleKey(item)))
 
 	return (
 		<Stack gap="md">
-			<form onSubmit={submit}>
+			<form onSubmit={filter}>
 				<Group align="end" gap="xs">
 					<TextInput
-						size="xs"
-						flex={1}
-						miw={160}
-						label="搜索动作"
-						value={search}
-						onChange={(event) => setSearch(event.currentTarget.value)}
+						label="查找动作"
+						value={input}
+						onChange={({ currentTarget }) => setInput(currentTarget.value)}
 					/>
-					<TextInput
-						size="xs"
-						flex={1}
-						miw={160}
-						label="声明插件"
-						placeholder="全部插件"
-						value={definition}
-						onChange={(event) => setDefinition(event.currentTarget.value)}
-					/>
-					<Button type="submit" size="xs">
-						搜索
-					</Button>
-					<Button
-						size="xs"
-						variant="default"
-						disabled={actions.isFetching}
-						onClick={() => setRefresh((value) => value + 1)}
-					>
-						刷新目录
+					<Button type="submit" variant="default">
+						查找
 					</Button>
 				</Group>
 			</form>
-			{error && (
-				<Text role="alert" c="red" size="sm">
-					{error}
-				</Text>
-			)}
 			<PageStatus query={actions} page={page} />
-			{data && (
+			{actions.data && (
 				<>
-					{data.items.length === 0 ? (
-						<Text c="dimmed" size="sm">
-							没有符合条件的在线动作。
+					{actions.data.items.length === 0 && (
+						<Text size="sm" c="dimmed">
+							没有匹配的动作。
 						</Text>
-					) : (
-						<>
-							{writable && (
-								<Group justify="space-between">
-									<Checkbox
-										size="xs"
-										label="选择本页"
-										disabled={actions.isFetching}
-										checked={chosen.length === visible.length}
-										indeterminate={chosen.length > 0 && chosen.length < visible.length}
-										onChange={(event) =>
-											setSelected(event.currentTarget.checked ? visible.map(ruleKey) : [])
-										}
-									/>
-									<Button
-										size="xs"
-										variant="light"
-										disabled={actions.isFetching || chosen.length === 0}
-										onClick={() => onEdit(chosen)}
-									>
-										为所选动作添加规则{chosen.length > 0 && `（${chosen.length}）`}
-									</Button>
-								</Group>
-							)}
-							<Table.ScrollContainer minWidth={450}>
-								<Table verticalSpacing="xs" highlightOnHover>
-									<Table.Thead>
-										<Table.Tr>
-											<Table.Th>动作</Table.Th>
-											<Table.Th>声明默认</Table.Th>
-											<Table.Th>操作</Table.Th>
-										</Table.Tr>
-									</Table.Thead>
-									<Table.Tbody>
-										{data.items.map((action) => {
-											const key = ruleKey(address(action))
-											return (
-												<Table.Tr key={key}>
-													<Table.Td>
-														<Group gap="xs" wrap="nowrap">
-															{writable && (
-																<Checkbox
-																	size="xs"
-																	aria-label={`选择 ${action.action}，${definitionLabel(action.definition)}`}
-																	checked={selected.includes(key)}
-																	onChange={(event) =>
-																		setSelected(
-																			event.currentTarget.checked
-																				? [...selected, key]
-																				: selected.filter((value) => value !== key),
-																		)
-																	}
-																/>
-															)}
-															<div>
-																<Code>{action.action}</Code>
-																<Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-																	{definitionLabel(action.definition)}
-																</Text>
-															</div>
-														</Group>
-													</Table.Td>
-													<Table.Td>{action.defaultEffect}</Table.Td>
-													<Table.Td>
-														<Group gap="xs">
-															<Button
-																size="compact-xs"
-																variant="subtle"
-																onClick={() => onTest(action)}
-															>
-																测试权限
-															</Button>
-															{writable && (
-																<Button
-																	size="compact-xs"
-																	variant="subtle"
-																	onClick={() => onEdit([address(action)])}
-																>
-																	添加规则
-																</Button>
-															)}
-														</Group>
-													</Table.Td>
-												</Table.Tr>
-											)
-										})}
-									</Table.Tbody>
-								</Table>
-							</Table.ScrollContainer>
-						</>
 					)}
-					<PageNavigation page={page} next={data.nextCursor} busy={actions.isFetching} />
+					<Table.ScrollContainer minWidth={520}>
+						<Table>
+							<Table.Thead>
+								<Table.Tr>
+									<Table.Th>动作</Table.Th>
+									<Table.Th>声明插件</Table.Th>
+									<Table.Th>默认效果</Table.Th>
+									<Table.Th />
+								</Table.Tr>
+							</Table.Thead>
+							<Table.Tbody>
+								{actions.data.items.map((action) => (
+									<Table.Tr key={JSON.stringify([action.definition, action.action])}>
+										<Table.Td>{action.action}</Table.Td>
+										<Table.Td style={{ overflowWrap: 'anywhere' }}>
+											{definitionLabel(action.definition)}
+										</Table.Td>
+										<Table.Td>{action.defaultEffect === 'allow' ? '允许' : '拒绝'}</Table.Td>
+										<Table.Td>
+											<Button size="compact-xs" variant="subtle" onClick={() => onTest(action)}>
+												测试
+											</Button>
+										</Table.Td>
+									</Table.Tr>
+								))}
+							</Table.Tbody>
+						</Table>
+					</Table.ScrollContainer>
+					<PageNavigation page={page} next={actions.data.nextCursor} busy={actions.isFetching} />
 				</>
 			)}
+			<Text fw={600}>已注册作用域</Text>
+			<Table>
+				<Table.Thead>
+					<Table.Tr>
+						<Table.Th>键</Table.Th>
+						<Table.Th>Codec</Table.Th>
+					</Table.Tr>
+				</Table.Thead>
+				<Table.Tbody>
+					{scopes.map((scope) => (
+						<Table.Tr key={scope.key}>
+							<Table.Td>{scope.key}</Table.Td>
+							<Table.Td>{scope.codec}</Table.Td>
+						</Table.Tr>
+					))}
+				</Table.Tbody>
+			</Table>
 		</Stack>
 	)
 }

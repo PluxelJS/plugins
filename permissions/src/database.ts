@@ -2,20 +2,21 @@ import { defineDatabase } from '@pluxel/services/sqlite'
 import { sql } from 'drizzle-orm'
 import {
 	check,
-	foreignKey,
 	index,
 	integer,
-	primaryKey,
 	sqliteTable,
 	text,
+	uniqueIndex,
 	type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core'
+import { BASE_ROLE_ID } from './contracts.ts'
 
-export const DEFAULT_GROUP_ID = 1
-
-// libSQL's native text read truncates at NUL. Keep stored keys round-trippable.
 function validText(column: AnySQLiteColumn) {
-	return sql`typeof(${column}) = 'text' and instr(${column}, char(0)) = 0`
+	return sql`typeof(${column}) = 'text' and ${column} <> '' and instr(${column}, char(0)) = 0`
+}
+
+function safeInteger(column: AnySQLiteColumn, min: number) {
+	return sql`typeof(${column}) = 'integer' and ${column} between ${sql.raw(String(min))} and 9007199254740991`
 }
 
 export const policyState = sqliteTable(
@@ -27,107 +28,150 @@ export const policyState = sqliteTable(
 	},
 	(table) => [
 		check('policy_state_singleton', sql`${table.id} = 1`),
-		check(
-			'policy_revision_valid',
-			sql`typeof(${table.revision}) = 'integer' and ${table.revision} between 0 and 9007199254740991`,
-		),
-		check(
-			'policy_writer_epoch_valid',
-			sql`typeof(${table.writerEpoch}) = 'integer' and ${table.writerEpoch} between 0 and 9007199254740991`,
-		),
+		check('policy_revision_valid', safeInteger(table.revision, 0)),
+		check('policy_writer_epoch_valid', safeInteger(table.writerEpoch, 0)),
 	],
 )
 
-export const permissionGroups = sqliteTable(
-	'permission_groups',
+export const permissionRoles = sqliteTable(
+	'permission_roles',
 	{
-		groupId: integer('group_id').primaryKey({ autoIncrement: true }),
+		roleId: integer('role_id').primaryKey({ autoIncrement: true }),
 		name: text().notNull(),
-		parentGroupId: integer('parent_group_id'),
-		rank: integer().notNull().default(0),
+		rank: integer(),
 	},
 	(table) => [
-		foreignKey({ columns: [table.parentGroupId], foreignColumns: [table.groupId] }),
-		index('permission_groups_by_parent').on(table.parentGroupId),
-		check('permission_group_id_valid', sql`${table.groupId} between 1 and 9007199254740991`),
-		check('permission_group_parent_not_self', sql`${table.parentGroupId} <> ${table.groupId}`),
-		check('permission_group_name_valid', sql`${validText(table.name)} and ${table.name} <> ''`),
+		check('permission_role_id_valid', safeInteger(table.roleId, BASE_ROLE_ID)),
+		check('permission_role_name_valid', validText(table.name)),
 		check(
-			'permission_group_rank_valid',
-			sql`typeof(${table.rank}) = 'integer' and ${table.rank} between -9007199254740991 and 9007199254740991`,
+			'permission_role_rank_valid',
+			sql`${table.rank} is null or (${table.roleId} > 1 and ${safeInteger(table.rank, 0)})`,
 		),
 	],
 )
 
-export const permissionMembers = sqliteTable(
-	'permission_members',
-	{
-		subjectKey: text('subject_key').notNull(),
-		scopeKey: text('scope_key').notNull(),
-		groupId: integer('group_id')
-			.notNull()
-			.references(() => permissionGroups.groupId, { onDelete: 'cascade' }),
-	},
-	(table) => [
-		primaryKey({ columns: [table.subjectKey, table.scopeKey, table.groupId] }),
-		index('permission_members_by_group').on(table.groupId, table.subjectKey, table.scopeKey),
-		check(
-			'permission_member_subject_valid',
-			sql`${validText(table.subjectKey)} and ${table.subjectKey} <> ''`,
-		),
-		check('permission_member_scope_valid', validText(table.scopeKey)),
-	],
-)
-
-const ruleColumns = () => ({
-	definitionKey: text('definition_key').notNull(),
-	scopeKey: text('scope_key').notNull(),
-	pattern: text().notNull(),
-	effect: text({ enum: ['allow', 'deny'] }).notNull(),
+const selectorColumns = () => ({
+	selectorJson: text('selector_json').notNull(),
+	selectorHash: text('selector_hash').notNull(),
+	primaryScopeKey: text('primary_scope_key'),
+	primaryScopeVal: text('primary_scope_val'),
+	expiresAt: integer('expires_at'),
 })
 
-export const subjectRules = sqliteTable(
-	'subject_rules',
-	{ subjectKey: text('subject_key').notNull(), ...ruleColumns() },
+function selectorChecks(
+	name: string,
+	table: {
+		selectorJson: AnySQLiteColumn
+		selectorHash: AnySQLiteColumn
+		primaryScopeKey: AnySQLiteColumn
+		primaryScopeVal: AnySQLiteColumn
+		expiresAt: AnySQLiteColumn
+	},
+) {
+	const { selectorJson, selectorHash, primaryScopeKey, primaryScopeVal, expiresAt } = table
+	return [
+		check(
+			`${name}_json_valid`,
+			sql`json_valid(${selectorJson}) and json_type(${selectorJson}) = 'array'`,
+		),
+		check(
+			`${name}_hash_valid`,
+			sql`(${selectorJson} = '[]' and ${selectorHash} = '') or
+			(${selectorJson} <> '[]' and length(${selectorHash}) = 64 and ${selectorHash} not glob '*[^0-9a-f]*')`,
+		),
+		check(
+			`${name}_scope_valid`,
+			sql`
+			case when json_array_length(${selectorJson}) = 1 and json_array_length(${selectorJson}, '$[0].values') = 1
+				then ${primaryScopeKey} is not null and ${primaryScopeVal} is not null
+					and ${validText(primaryScopeKey)} and ${validText(primaryScopeVal)}
+					and ${primaryScopeKey} = json_extract(${selectorJson}, '$[0].key')
+					and ${primaryScopeVal} = json_extract(${selectorJson}, '$[0].values[0]')
+				else ${primaryScopeKey} is null and ${primaryScopeVal} is null
+			end
+		`,
+		),
+		check(`${name}_expiry_valid`, sql`${expiresAt} is null or (${safeInteger(expiresAt, 0)})`),
+	]
+}
+
+export const permissionGrants = sqliteTable(
+	'permission_grants',
+	{
+		grantId: integer('grant_id').primaryKey({ autoIncrement: true }),
+		ownerKind: text('owner_kind', { enum: ['subject', 'role'] }).notNull(),
+		ownerId: text('owner_id').notNull(),
+		definitionKey: text('definition_key').notNull(),
+		pattern: text().notNull(),
+		effect: text({ enum: ['allow', 'deny'] }).notNull(),
+		...selectorColumns(),
+	},
 	(table) => [
-		primaryKey({ columns: [table.subjectKey, table.definitionKey, table.scopeKey, table.pattern] }),
-		check(
-			'subject_rule_subject_valid',
-			sql`${validText(table.subjectKey)} and ${table.subjectKey} <> ''`,
+		check('permission_grant_id_valid', safeInteger(table.grantId, 1)),
+		check('permission_grant_owner_kind_valid', sql`${table.ownerKind} in ('subject', 'role')`),
+		check('permission_grant_owner_id_valid', validText(table.ownerId)),
+		check('permission_grant_definition_valid', validText(table.definitionKey)),
+		check('permission_grant_pattern_valid', validText(table.pattern)),
+		check('permission_grant_effect_valid', sql`${table.effect} in ('allow', 'deny')`),
+		...selectorChecks('permission_grant', table),
+		uniqueIndex('uq_grants_logical').on(
+			table.ownerKind,
+			table.ownerId,
+			table.definitionKey,
+			table.pattern,
+			table.selectorHash,
 		),
-		check('subject_rule_scope_valid', validText(table.scopeKey)),
-		check(
-			'subject_rule_definition_valid',
-			sql`${validText(table.definitionKey)} and ${table.definitionKey} <> ''`,
+		index('idx_grants_by_owner_scope').on(
+			table.ownerKind,
+			table.ownerId,
+			table.primaryScopeKey,
+			table.primaryScopeVal,
+			table.grantId,
 		),
-		check(
-			'subject_rule_pattern_valid',
-			sql`${validText(table.pattern)} and ${table.pattern} <> ''`,
-		),
-		check('subject_rule_effect_valid', sql`${table.effect} in ('allow','deny')`),
+		index('idx_grants_by_primary_scope')
+			.on(table.primaryScopeKey, table.primaryScopeVal, table.grantId)
+			.where(sql`${table.primaryScopeKey} is not null`),
+		index('idx_grants_by_expiry')
+			.on(table.expiresAt)
+			.where(sql`${table.expiresAt} is not null`),
 	],
 )
 
-export const groupRules = sqliteTable(
-	'group_rules',
+export const permissionMemberships = sqliteTable(
+	'permission_memberships',
 	{
-		groupId: integer('group_id')
+		membershipId: integer('membership_id').primaryKey({ autoIncrement: true }),
+		subjectKey: text('subject_key').notNull(),
+		roleId: integer('role_id')
 			.notNull()
-			.references(() => permissionGroups.groupId, { onDelete: 'cascade' }),
-		...ruleColumns(),
+			.references(() => permissionRoles.roleId, { onDelete: 'cascade' }),
+		...selectorColumns(),
 	},
 	(table) => [
-		primaryKey({ columns: [table.groupId, table.definitionKey, table.scopeKey, table.pattern] }),
-		check('group_rule_scope_valid', validText(table.scopeKey)),
+		check('permission_membership_id_valid', safeInteger(table.membershipId, 1)),
+		check('permission_membership_subject_valid', validText(table.subjectKey)),
 		check(
-			'group_rule_definition_valid',
-			sql`${validText(table.definitionKey)} and ${table.definitionKey} <> ''`,
+			'permission_membership_role_valid',
+			sql`${table.roleId} > 1 and ${safeInteger(table.roleId, 2)}`,
 		),
-		check('group_rule_pattern_valid', sql`${validText(table.pattern)} and ${table.pattern} <> ''`),
-		check('group_rule_effect_valid', sql`${table.effect} in ('allow','deny')`),
+		...selectorChecks('permission_membership', table),
+		uniqueIndex('uq_memberships_logical').on(table.subjectKey, table.roleId, table.selectorHash),
+		index('idx_memberships_by_subject_scope').on(
+			table.subjectKey,
+			table.primaryScopeKey,
+			table.primaryScopeVal,
+			table.membershipId,
+		),
+		index('idx_memberships_by_role').on(table.roleId, table.subjectKey, table.membershipId),
+		index('idx_memberships_by_primary_scope')
+			.on(table.primaryScopeKey, table.primaryScopeVal, table.membershipId)
+			.where(sql`${table.primaryScopeKey} is not null`),
+		index('idx_memberships_by_expiry')
+			.on(table.expiresAt)
+			.where(sql`${table.expiresAt} is not null`),
 	],
 )
 
 export const PermissionsDatabase = defineDatabase({
-	schema: { policyState, permissionGroups, permissionMembers, subjectRules, groupRules },
+	schema: { policyState, permissionRoles, permissionGrants, permissionMemberships },
 })

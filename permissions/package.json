@@ -44,6 +44,7 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"lru-cache": "catalog:prod",
 		"valibot": "catalog:validation"
 	},
 	"devDependencies": {
@@ -61,6 +62,7 @@
 		"capnweb": "catalog:prod",
 		"drizzle-kit": "catalog:backend",
 		"drizzle-orm": "catalog:backend",
+		"miniflare": "catalog:dev",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
 		"typescript": "catalog:dev",

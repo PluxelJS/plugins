@@ -5,29 +5,39 @@ import { createTestHost, type TestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import type { WorkbenchPrincipal } from '@pluxel/workbench'
 import { expect, it } from 'vitest'
-import { Permissions, type PermissionHandle, type PermissionRequest } from '../src/index.ts'
+import {
+	Permissions,
+	codecs,
+	defineScopeKey,
+	type PermissionHandle,
+	type PermissionRequest,
+} from '../src/index.ts'
 import { PermissionsWorkbench, type PermissionWriteDto } from '../src/workbench.ts'
 import { workbenchAccess } from '../src/workbench-target.ts'
 
 const reader = { provider: 'auth', subject: 'reader' } as const
 const writer = { provider: 'auth', subject: 'writer' } as const
 const whitelist = { readers: [reader], writers: [writer] }
+const guild = defineScopeKey('discord.guild', codecs.bigintId)
+const channel = defineScopeKey('discord.channel', codecs.integerId)
+const bigId = 91023456789012345678901234n
 
 @Plugin()
 class WorkbenchReports extends BasePlugin {
 	private exportAction!: PermissionHandle
-
 	constructor(private readonly permissions: Permissions) {
 		super()
 	}
 
 	protected override init() {
+		this.permissions.registerScope(guild)
+		this.permissions.registerScope(channel)
 		this.exportAction = this.permissions.declare({ action: 'report.export' })
-		this.permissions.declare({ action: 'report.read' })
+		this.permissions.declare({ action: 'report.read', defaultEffect: 'allow' })
 	}
 
-	checkExport(request: PermissionRequest) {
-		return this.permissions.check(this.exportAction, request)
+	can(request: PermissionRequest) {
+		return this.permissions.can(this.exportAction, request)
 	}
 }
 
@@ -45,7 +55,7 @@ function saved<T extends { readonly policyRevision: number }>(dto: PermissionWri
 	return dto.value
 }
 
-it('selects Workbench read and write access from exact authenticated principal keys', () => {
+it('selects read and write access by exact authenticated principal', () => {
 	expect(workbenchAccess(writer, undefined)).toBe('write')
 	expect(workbenchAccess(writer, whitelist)).toBe('write')
 	expect(workbenchAccess(reader, whitelist)).toBe('read')
@@ -53,162 +63,169 @@ it('selects Workbench read and write access from exact authenticated principal k
 	expect(workbenchAccess(writer, {})).toBe('none')
 })
 
-it('explains and edits the persisted policy through real Workbench RPC', async () => {
+it('round-trips multidimensional typed selectors, edits by stable IDs, and renders the decision facts through real RPC', async () => {
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
 		services: [elysia(), libsql({ directory: directory.path })],
 	})
-	await host.start(Permissions.nodeAddress(), { initialConfig: { workbench: whitelist } })
+	const permissions = await host.start(Permissions.nodeAddress(), {
+		initialConfig: { workbench: whitelist },
+	})
 	const reports = await host.start(WorkbenchReports.nodeAddress())
 	using reading = await openPermissions(host, reader)
 	using editing = await openPermissions(host)
 
 	const api = editing.api
-	const readerApi = reading.api
-	expect(await readerApi.accessDto()).toEqual({ writable: false })
+	const read = reading.api
 	expect(await api.accessDto()).toEqual({ writable: true })
-	let { policyRevision } = await readerApi.listGroupsDto({})
+	expect(await read.accessDto()).toEqual({ writable: false })
 	await expect(
-		readerApi.createGroupDto({ name: 'Hidden', expectedRevision: policyRevision }),
+		read.createRoleDto({ name: 'Unauthorised', expectedRevision: 0 }),
 	).resolves.toMatchObject({
 		ok: false,
 		error: { code: 'FORBIDDEN' },
 	})
-	const [newParent, newChild] = ['Reviewers', 'Project reviewers']
-	const parent = saved(
-		await api.createGroupDto({ name: newParent, expectedRevision: policyRevision }),
-	)
-	const child = saved(
-		await api.createGroupDto({
-			name: newChild,
-			parentGroupId: parent.groupId,
-			rank: 20,
-			expectedRevision: parent.policyRevision,
-		}),
-	)
-	const owner = { kind: 'group', groupId: parent.groupId } as const
+	const scopes = await read.listScopesDto({})
+	expect(scopes.items).toEqual([
+		{ key: 'discord.channel', codec: 'integerId' },
+		{ key: 'discord.guild', codec: 'bigintId' },
+		{ key: 'scope', codec: 'stringId' },
+	])
+	expect(await read.listRolesDto({})).toMatchObject({
+		policyRevision: 0,
+		items: [{ roleId: 1, rank: null, isBase: true, name: '@everyone' }],
+	})
+	const role = saved(await api.createRoleDto({ name: 'Editor', rank: 12, expectedRevision: 0 }))
+	const owner = { kind: 'role', roleId: role.roleId } as const
 	const definition = WorkbenchReports.address()
-	const input = {
-		definition,
-		action: 'report.export',
-		subjectKey: 'chatbot:42',
-		scopeKey: 'project:A',
-	}
-	const catalog = await api.listActionsDto({ definition, query: 'report.' })
-	expect(catalog.items.map(({ action }) => action)).toEqual(['report.export', 'report.read'])
-	const misspelledScope = { ...input, scope: 'project:B' }
-	await expect(readerApi.explainDto(misspelledScope)).rejects.toThrow(
-		'Unexpected permission test field: scope',
-	)
-	await expect(readerApi.explainDto(input)).resolves.toMatchObject({
-		effect: 'deny',
-		source: { kind: 'declared-default' },
+	const context = [
+		{ key: 'discord.guild', values: [String(bigId)] },
+		{ key: 'discord.channel', values: ['5'] },
+	]
+	const input = { definition, subjectKey: 'member:A', action: 'report.export', context }
+	const badInput = { ...input, scopeKey: 'old' }
+	await expect(read.explainDto(badInput)).rejects.toThrow(/Unexpected.*scopeKey/)
+	await expect(
+		read.explainDto({ ...input, context: [{ key: 'discord.guild', values: ['01'] }] }),
+	).rejects.toThrow(/canonical decimal/)
+	await expect(
+		read.explainDto({ ...input, context: [{ key: 'discord.guild', values: ['1', '2'] }] }),
+	).rejects.toThrow(/one value/)
+	await expect(read.explainDto(input)).resolves.toMatchObject({
+		decision: { allowed: false, reason: 'default-deny' },
 	})
 
-	const allow = { kind: 'set', definition, pattern: 'report.*', effect: 'allow' } as const
-	await expect(
-		api.applyRuleChangesDto({
-			owner,
-			changes: [allow, { ...allow, pattern: 'undeclared' }],
-			expectedRevision: child.policyRevision,
-		}),
-	).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_POLICY' } })
-	expect(await api.listRulesDto({ owner, scopeKey: undefined, cursor: undefined })).toEqual({
-		items: [],
-		nextCursor: null,
-		policyRevision: child.policyRevision,
-	})
-	const rules = saved(
-		await api.applyRuleChangesDto({
-			owner,
-			changes: [allow, { ...allow, pattern: 'report.read' }],
-			expectedRevision: child.policyRevision,
-		}),
-	)
-	const bound = saved(
-		await api.addGroupMemberDto({
-			groupId: child.groupId,
-			subjectKey: input.subjectKey,
-			scopeKey: input.scopeKey,
-			expectedRevision: rules.policyRevision,
+	const assigned = saved(
+		await api.applyChangesDto({
+			expectedRevision: role.policyRevision,
+			changes: [
+				{
+					kind: 'assign-role',
+					subjectKey: input.subjectKey,
+					roleId: role.roleId,
+					selector: [context[0]!],
+				},
+				{
+					kind: 'set-grant',
+					owner,
+					definition,
+					pattern: 'report.*',
+					effect: 'allow',
+					selector: [context[1]!],
+				},
+			],
 		}),
 	)
-	await expect(readerApi.listGroupMembersDto({ groupId: child.groupId })).resolves.toMatchObject({
-		items: [{ groupId: child.groupId, subjectKey: input.subjectKey, scopeKey: input.scopeKey }],
-		policyRevision: bound.policyRevision,
-	})
-	const inherited = await readerApi.explainDto(input)
-	expect(inherited).toMatchObject({
-		effect: 'allow',
-		catalogRevision: catalog.catalogRevision,
-		policyRevision: bound.policyRevision,
+	const explanation = await read.explainDto(input)
+	expect(explanation).toMatchObject({
+		policyRevision: assigned.policyRevision,
+		maxRank: 12,
+		expiresAt: null,
+		decision: { allowed: true, reason: 'rule' },
 		source: {
-			kind: 'group-rule',
-			group: { groupId: child.groupId, rank: 20, bindingScopeKey: input.scopeKey },
-			rule: { owner, definition, pattern: 'report.*', effect: 'allow' },
-			inheritance: [child.groupId, parent.groupId],
+			kind: 'grant',
+			tier: 'role',
+			rank: 12,
+			grant: { owner, selector: [context[1]!], pattern: 'report.*', effect: 'allow' },
+			membership: { subjectKey: input.subjectKey, selector: [context[0]!] },
 		},
 	})
-	expect(inherited.source.kind === 'group-rule' && inherited.source.rule.scopeKey).toBeUndefined()
-	await expect(
-		reports.checkExport({ subjectKey: input.subjectKey, scopeKey: input.scopeKey }),
-	).resolves.toBe(true)
-	await expect(readerApi.explainDto({ ...input, scopeKey: 'project:B' })).resolves.toMatchObject({
-		effect: 'deny',
-		source: { kind: 'declared-default' },
+	expect(
+		explanation.steps.slice(0, 6).map((step) => (step.kind === 'tier' ? step.tier : step.kind)),
+	).toEqual(['catalog', 'super-subject', 'subject', 'role', 'base', 'default'])
+	if (explanation.source.kind !== 'grant') throw new Error('Expected the winning grant')
+	const { grantId } = explanation.source.grant
+	const { membershipId } = explanation.source.membership!
+	const snapshot = await read.subjectAccessDto({ subjectKey: input.subjectKey, context })
+	expect(snapshot.roles).toEqual([
+		{ roleId: role.roleId, rank: 12, expiresAt: null, isBase: false },
+		{ roleId: 1, rank: null, expiresAt: null, isBase: true },
+	])
+	expect(snapshot.maxRank).toBe(12)
+	const rawContext = permissions.context(
+		permissions.registerScope(guild).value(bigId),
+		permissions.registerScope(channel).value(5),
+	)
+	expect(await reports.can({ subjectKey: input.subjectKey, context: rawContext })).toBe(true)
+	const effective = await permissions.effectivePermissions({
+		subjectKey: input.subjectKey,
+		context: rawContext,
 	})
+	expect(effective.map(({ action }) => action)).toEqual(['report.export', 'report.read'])
+	expect(await read.listByScopeDto({ key: 'discord.guild', value: String(bigId) })).toMatchObject({
+		items: [{ kind: 'membership', membership: { membershipId, selector: [context[0]!] } }],
+	})
+	expect(await read.listGrantsDto({ owner })).toMatchObject({ items: [{ grantId }] })
 
-	const override = {
-		...allow,
-		pattern: 'report.export',
-		scopeKey: input.scopeKey,
-		effect: 'deny',
-	} as const
-	const subject = { kind: 'subject', subjectKey: input.subjectKey } as const
-	await expect(
-		api.applyRuleChangesDto({
-			owner: subject,
-			changes: [override],
-			expectedRevision: rules.policyRevision,
-		}),
-	).resolves.toMatchObject({
-		ok: false,
-		error: { code: 'REVISION_CONFLICT', currentRevision: bound.policyRevision },
-	})
-	policyRevision = saved(
-		await api.applyRuleChangesDto({
-			owner: subject,
-			changes: [override],
-			expectedRevision: bound.policyRevision,
-		}),
-	).policyRevision
-	await expect(readerApi.explainDto(input)).resolves.toMatchObject({
-		effect: 'deny',
-		policyRevision,
-		source: { kind: 'subject-rule', rule: { owner: subject, pattern: override.pattern } },
-	})
-	policyRevision = saved(
-		await api.applyRuleChangesDto({
-			owner: subject,
+	const expiresAt = Date.now() + 30_000
+	const withMute = saved(
+		await api.applyChangesDto({
+			expectedRevision: 2,
 			changes: [
-				{ kind: 'revoke', definition, pattern: override.pattern, scopeKey: override.scopeKey },
+				{
+					kind: 'set-grant',
+					owner: { kind: 'subject', subjectKey: input.subjectKey },
+					definition,
+					pattern: 'report.export',
+					effect: 'deny',
+					selector: context,
+					expiresAt,
+				},
 			],
+		}),
+	)
+	const blocked = await read.explainDto(input)
+	expect(blocked.decision).toEqual({ allowed: false, reason: 'explicit-deny', until: expiresAt })
+	expect(blocked.source).toMatchObject({
+		kind: 'grant',
+		tier: 'subject',
+		grant: { selector: context.toReversed() },
+	})
+	expect(await reports.can({ subjectKey: input.subjectKey, context: rawContext })).toBe(false)
+	if (blocked.source.kind !== 'grant') throw new Error('Expected the subject denial')
+	const { policyRevision } = saved(
+		await api.applyChangesDto({
+			expectedRevision: withMute.policyRevision,
+			changes: [{ kind: 'revoke-grant', grantId: blocked.source.grant.grantId }],
+		}),
+	)
+	saved(
+		await api.clearScopePolicyDto({
+			key: 'discord.guild',
+			value: String(bigId),
 			expectedRevision: policyRevision,
 		}),
-	).policyRevision
-	await expect(readerApi.explainDto(input)).resolves.toMatchObject({
-		effect: 'allow',
-		policyRevision,
-		source: { kind: 'group-rule', rule: { owner, pattern: 'report.*' } },
-	})
+	)
+	expect(await read.listRoleMembersDto({ roleId: role.roleId })).toMatchObject({ items: [] })
+	expect(await reports.can({ subjectKey: input.subjectKey, context: rawContext })).toBe(false)
 	reading[Symbol.dispose]()
-	await expect(Promise.resolve().then(() => readerApi.explainDto(input))).rejects.toThrow(
+	await expect(Promise.resolve().then(() => read.explainDto(input))).rejects.toThrow(
 		/disposed|clos|abort/i,
 	)
 })
 
-it('keeps local policy management available with every Workbench principal denied', async () => {
+it('keeps local administration usable when Workbench denies every principal', async () => {
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
@@ -217,6 +234,6 @@ it('keeps local policy management available with every Workbench principal denie
 	const permissions = await host.start(Permissions.nodeAddress(), {
 		initialConfig: { workbench: {} },
 	})
-	await expect(permissions.listGroups()).resolves.toMatchObject({ policyRevision: 0 })
+	await expect(permissions.listRoles()).resolves.toMatchObject({ policyRevision: 0 })
 	await expect(openPermissions(host)).rejects.toThrow('openEntry rejected the request')
 })

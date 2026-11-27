@@ -2,7 +2,12 @@ import { Alert, Button, Code, Group, Loader, Text } from '@mantine/core'
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import type { WorkbenchQueryResult } from '@pluxel/workbench/react'
 import { useRef, useState } from 'react'
-import type { PermissionEditReceipt, PermissionRuleKey, PermissionRuleOwner } from '../contracts.ts'
+import type {
+	PermissionEditReceipt,
+	PermissionGrant,
+	PermissionOwner,
+	SerializedScopeSelector,
+} from '../contracts.ts'
 import type { PermissionWriteDto } from '../workbench.ts'
 
 const EMPTY_CURSORS: readonly string[] = []
@@ -77,31 +82,27 @@ export function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : '无法完成这次请求。'
 }
 
-export function scopeText(scopeKey?: string): string {
-	return scopeKey ?? '全局'
+export function scopeText(selector: SerializedScopeSelector): string {
+	return selector.length > 0
+		? selector.map(({ key, values }) => `${key} = ${values.join(' / ')}`).join(' · ')
+		: '全局'
 }
 
-export function ownerText(owner: PermissionRuleOwner): string {
-	return owner.kind === 'group' ? `权限组 #${owner.groupId}` : owner.subjectKey
+export function ownerText(owner: PermissionOwner): string {
+	return owner.kind === 'role' ? `角色 #${owner.roleId}` : owner.subjectKey
 }
 
-export function ownerKey(owner: PermissionRuleOwner): string {
-	return owner.kind === 'group' ? `group:${owner.groupId}` : `subject:${owner.subjectKey}`
-}
-
-export function ruleKey(rule: PermissionRuleKey): string {
-	return JSON.stringify([
-		formatPluginDefinitionReference(rule.definition),
-		rule.pattern,
-		rule.scopeKey ?? null,
-	])
+export function expiryText(expiry: number | null): string {
+	if (expiry === null) return '永久'
+	const date = new Date(expiry)
+	return Number.isNaN(date.getTime()) ? `${expiry} ms` : date.toLocaleString()
 }
 
 export function definitionLabel(address: PluginDefinitionAddress): string {
 	return formatPluginDefinitionReference(address)
 }
 
-export function RuleAddress({ rule }: { rule: PermissionRuleKey }) {
+export function GrantAddress({ rule }: { rule: Pick<PermissionGrant, 'pattern' | 'definition'> }) {
 	return (
 		<>
 			<Code style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{rule.pattern}</Code>
@@ -137,7 +138,7 @@ export function usePolicyEdit(onRevision: (revision?: number) => void, onUncerta
 			switch (failure.code) {
 				case 'REVISION_CONFLICT':
 					onRevision(failure.currentRevision)
-					setError(`策略已更新到版本 ${failure.currentRevision}。请核对新版本后再提交。`)
+					setError(`策略已更新到版本 ${failure.currentRevision}。请从列表核对新版本后再提交。`)
 					break
 				case 'COMMIT_UNKNOWN':
 					onRevision()

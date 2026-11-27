@@ -1,25 +1,21 @@
 import type { WorkbenchPrincipal } from '@pluxel/workbench'
 import { assertWorkbenchDto } from '@pluxel/workbench/server'
 import { RpcTarget } from 'capnweb'
-import type { PermissionEditReceipt, PermissionEditResult } from './contracts.ts'
+import type { PermissionEditReceipt, PermissionEditResult, PolicyChange } from './contracts.ts'
 import type { Permissions } from './index.ts'
 import { fields } from './input.ts'
-import type {
-	PermissionsWorkbenchApi,
-	PermissionTestInput,
-	PermissionWriteDto,
-} from './workbench.ts'
+import type { ScopeRegistry } from './scope.ts'
+import type { PermissionsWorkbenchApi, PermissionWriteDto, PolicyChangeDto } from './workbench.ts'
 
 type PrincipalKey = Pick<WorkbenchPrincipal, 'provider' | 'subject'>
-
-type WorkbenchPermissionsConfig = Readonly<{
+type AccessConfig = Readonly<{
 	readers?: readonly PrincipalKey[]
 	writers?: readonly PrincipalKey[]
 }>
 
 export function workbenchAccess(
 	principal: WorkbenchPrincipal,
-	config: WorkbenchPermissionsConfig | undefined,
+	config: AccessConfig | undefined,
 ): 'none' | 'read' | 'write' {
 	if (config === undefined) return 'write'
 	const matches = (candidate: PrincipalKey) =>
@@ -28,105 +24,169 @@ export function workbenchAccess(
 	return config.readers?.some(matches) ? 'read' : 'none'
 }
 
-type Dispatch = Pick<
-	Permissions,
-	| 'listActions'
-	| 'listGroups'
-	| 'listRules'
-	| 'listGroupMembers'
-	| 'listSubjectGroups'
-	| 'explain'
-	| 'applyRuleChanges'
-	| 'createGroup'
-	| 'updateGroup'
-	| 'deleteGroup'
-	| 'addGroupMember'
-	| 'removeGroupMember'
-	| 'replaceSubjectGroups'
-	| 'clearSubjectPolicy'
->
-type Input<Method extends keyof PermissionsWorkbenchApi> = PermissionsWorkbenchApi[Method] extends (
-	input: infer Input,
-) => unknown
-	? Input
-	: never
+type Input<M extends keyof PermissionsWorkbenchApi> = Parameters<PermissionsWorkbenchApi[M]>[0]
 
 export class PermissionsWorkbenchTarget extends RpcTarget implements PermissionsWorkbenchApi {
-	readonly #permissions: Dispatch
+	readonly #permissions: Permissions
+	readonly #scopes: ScopeRegistry
 	readonly #signal: AbortSignal
 	readonly #writable: boolean
 
-	constructor(permissions: Dispatch, access: 'none' | 'read' | 'write', signal: AbortSignal) {
+	constructor(
+		permissions: Permissions,
+		scopes: ScopeRegistry,
+		access: 'none' | 'read' | 'write',
+		signal: AbortSignal,
+	) {
 		super()
 		if (access === 'none') throw new Error('当前管理会话无权查看权限策略。')
 		signal.throwIfAborted()
 		this.#permissions = permissions
+		this.#scopes = scopes
 		this.#signal = signal
 		this.#writable = access === 'write'
 	}
 
 	accessDto() {
 		this.#signal.throwIfAborted()
-		return { writable: this.#writable }
+		const dto = { writable: this.#writable }
+		assertWorkbenchDto(dto, 'Permissions access')
+		return dto
 	}
 
 	listActionsDto(input: Input<'listActionsDto'>) {
 		return this.#read(() => this.#permissions.listActions(input))
 	}
 
-	listGroupsDto(input: Input<'listGroupsDto'>) {
-		return this.#read(() => this.#permissions.listGroups(input))
+	listScopesDto(input: Input<'listScopesDto'>) {
+		return this.#read(() => this.#permissions.listScopes(input))
 	}
 
-	listRulesDto(input: Input<'listRulesDto'>) {
-		return this.#read(() => this.#permissions.listRules(input))
+	listRolesDto(input: Input<'listRolesDto'>) {
+		return this.#read(() => this.#permissions.listRoles(input))
 	}
 
-	listGroupMembersDto(input: Input<'listGroupMembersDto'>) {
-		return this.#read(() => this.#permissions.listGroupMembers(input))
+	listGrantsDto(input: Input<'listGrantsDto'>) {
+		return this.#read(() => this.#permissions.listGrants(input))
 	}
 
-	listSubjectGroupsDto(input: Input<'listSubjectGroupsDto'>) {
-		return this.#read(() => this.#permissions.listSubjectGroups(input))
+	listRoleMembersDto(input: Input<'listRoleMembersDto'>) {
+		return this.#read(() => this.#permissions.listRoleMembers(input))
 	}
 
-	explainDto(input: PermissionTestInput) {
+	listSubjectRolesDto(input: Input<'listSubjectRolesDto'>) {
+		return this.#read(() => this.#permissions.listSubjectRoles(input))
+	}
+
+	listByScopeDto(input: Input<'listByScopeDto'>) {
+		return this.#read(() => this.#permissions.listByScope(input))
+	}
+
+	explainDto(input: Input<'explainDto'>) {
 		return this.#read(() => {
-			fields(input, ' definition action subjectKey scopeKey ', 'permission test')
-			return this.#permissions.explain({ ...input, signal: this.#signal })
+			fields(input, ' definition action subjectKey context ', 'permission test')
+			const { context, ...request } = input
+			return this.#permissions.explain({
+				...request,
+				signal: this.#signal,
+				...(context === undefined ? {} : { context: this.#scopes.contextFromDto(context) }),
+			})
 		})
 	}
 
-	applyRuleChangesDto(input: Input<'applyRuleChangesDto'>) {
-		return this.#write(() => this.#permissions.applyRuleChanges(input))
+	subjectAccessDto(input: Input<'subjectAccessDto'>) {
+		return this.#read(async () => {
+			fields(input, ' subjectKey context ', 'subject access')
+			const { subjectKey, context } = input
+			const view = await this.#permissions.access({
+				subjectKey,
+				signal: this.#signal,
+				...(context === undefined ? {} : { context: this.#scopes.contextFromDto(context) }),
+			})
+			return {
+				policyRevision: view.policyRevision,
+				catalogRevision: view.catalogRevision,
+				maxRank: view.maxRank(),
+				expiresAt: finite(view.expiresAt),
+				roles: view.roles().map(({ roleId, rank, expiresAt, isBase }) => ({
+					roleId,
+					rank,
+					expiresAt: finite(expiresAt),
+					isBase,
+				})),
+			}
+		})
 	}
 
-	createGroupDto(input: Input<'createGroupDto'>) {
-		return this.#write(() => this.#permissions.createGroup(input))
+	applyChangesDto(input: Input<'applyChangesDto'>) {
+		return this.#write(() => {
+			fields(input, ' expectedRevision changes ', 'policy edit')
+			if (!Array.isArray(input.changes)) throw new TypeError('changes must be an array')
+			return this.#permissions.applyChanges({
+				expectedRevision: input.expectedRevision,
+				changes: Array.from(input.changes, (change: PolicyChangeDto) => this.#change(change)),
+			})
+		})
 	}
 
-	updateGroupDto(input: Input<'updateGroupDto'>) {
-		return this.#write(() => this.#permissions.updateGroup(input))
+	createRoleDto(input: Input<'createRoleDto'>) {
+		return this.#write(() => this.#permissions.createRole(input))
 	}
 
-	deleteGroupDto(input: Input<'deleteGroupDto'>) {
-		return this.#write(() => this.#permissions.deleteGroup(input))
+	updateRoleDto(input: Input<'updateRoleDto'>) {
+		return this.#write(() => this.#permissions.updateRole(input))
 	}
 
-	addGroupMemberDto(input: Input<'addGroupMemberDto'>) {
-		return this.#write(() => this.#permissions.addGroupMember(input))
+	deleteRoleDto(input: Input<'deleteRoleDto'>) {
+		return this.#write(() => this.#permissions.deleteRole(input))
 	}
 
-	removeGroupMemberDto(input: Input<'removeGroupMemberDto'>) {
-		return this.#write(() => this.#permissions.removeGroupMember(input))
-	}
-
-	replaceSubjectGroupsDto(input: Input<'replaceSubjectGroupsDto'>) {
-		return this.#write(() => this.#permissions.replaceSubjectGroups(input))
+	replaceSubjectRolesDto(input: Input<'replaceSubjectRolesDto'>) {
+		return this.#write(() => {
+			fields(input, ' subjectKey roleIds selector expectedRevision ')
+			const { selector, ...request } = input
+			return this.#permissions.replaceSubjectRoles({
+				...request,
+				...(selector === undefined ? {} : { selector: this.#scopes.selectorFromDto(selector) }),
+			})
+		})
 	}
 
 	clearSubjectPolicyDto(input: Input<'clearSubjectPolicyDto'>) {
 		return this.#write(() => this.#permissions.clearSubjectPolicy(input))
+	}
+
+	clearScopePolicyDto(input: Input<'clearScopePolicyDto'>) {
+		return this.#write(() => this.#permissions.clearScopePolicy(input))
+	}
+
+	pruneExpiredDto(input: Input<'pruneExpiredDto'>) {
+		return this.#write(() => this.#permissions.pruneExpired(input))
+	}
+
+	#change(change: PolicyChangeDto): PolicyChange {
+		switch (change?.kind) {
+			case 'set-grant':
+			case 'revoke-grant-by-key':
+			case 'assign-role':
+			case 'revoke-membership-by-key': {
+				// Check the RPC object before copying so invalid prototype fields cannot disappear.
+				const names = {
+					'set-grant': ' kind owner definition pattern selector effect expiresAt ',
+					'revoke-grant-by-key': ' kind owner definition pattern selector ',
+					'assign-role': ' kind subjectKey roleId selector expiresAt ',
+					'revoke-membership-by-key': ' kind subjectKey roleId selector ',
+				}
+				fields(change, names[change.kind], 'policy change')
+				const { selector, ...request } = change
+				return {
+					...request,
+					...(selector === undefined ? {} : { selector: this.#scopes.selectorFromDto(selector) }),
+				}
+			}
+			default:
+				return change
+		}
 	}
 
 	async #read<T>(operation: () => T | Promise<T>): Promise<T> {
@@ -141,14 +201,16 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		operation: () => Promise<PermissionEditResult<T>>,
 	): Promise<PermissionWriteDto<T>> {
 		this.#signal.throwIfAborted()
-		if (!this.#writable) {
-			return { ok: false, error: { code: 'FORBIDDEN', message: '当前管理会话只有查阅权限。' } }
-		}
-		const result = await operation()
-		const dto: PermissionWriteDto<T> = result.isErr()
-			? { ok: false, error: result.error }
-			: { ok: true, value: result.value }
-		assertWorkbenchDto(dto, 'Permissions mutation result')
-		return dto
+		const result: PermissionWriteDto<T> = this.#writable
+			? await operation().then((value) =>
+					value.isErr() ? { ok: false, error: value.error } : { ok: true, value: value.value },
+				)
+			: { ok: false, error: { code: 'FORBIDDEN', message: '当前管理会话只有查阅权限。' } }
+		assertWorkbenchDto(result, 'Permissions mutation result')
+		return result
 	}
+}
+
+function finite(value: number): number | null {
+	return value === Infinity ? null : value
 }

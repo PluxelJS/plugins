@@ -105,11 +105,100 @@ interface Term {
 	readonly values: readonly ScopeValue[]
 }
 
+interface ContextEntry {
+	readonly ordinal: number
+	readonly value: ScopeValue
+}
+
+interface ValueEntry extends ContextEntry {
+	readonly owner: object
+	readonly key: string
+}
+
+const tokenIssuer = Symbol('Permissions scope tokens')
+let readValue: (token: ScopeValueToken, owner: object) => ValueEntry
+let readContext: (token: PermissionContext, owner: object) => ContextValues
+
+class ValueToken {
+	readonly #entry: ValueEntry
+
+	constructor(issuer: symbol, entry: ValueEntry) {
+		if (issuer !== tokenIssuer) throw new TypeError('Expected a registered scope value')
+		this.#entry = entry
+	}
+
+	static {
+		Object.freeze(this.prototype)
+		readValue = (token, owner) => {
+			if (token && typeof token === 'object' && #entry in token && token.#entry.owner === owner)
+				return token.#entry
+			throw new TypeError('Context value belongs to another Permissions node or generation')
+		}
+	}
+}
+
+/** The first two values avoid an entries array and an iterator on ordinary events. */
+export class ContextValues {
+	readonly size: number
+	#restByOrdinal: ReadonlyMap<number, ScopeValue> | undefined
+
+	constructor(
+		readonly first: ContextEntry | undefined,
+		readonly second: ContextEntry | undefined,
+		readonly rest: readonly ContextEntry[] | undefined,
+	) {
+		this.size = rest ? rest.length + 2 : second ? 2 : first ? 1 : 0
+	}
+
+	at(index: number): ContextEntry {
+		if (index === 0) return this.first!
+		if (index === 1) return this.second!
+		return this.rest![index - 2]!
+	}
+
+	get(ordinal: number): ScopeValue | undefined {
+		const { first, second, rest } = this
+		if (first?.ordinal === ordinal) return first.value
+		if (second?.ordinal === ordinal) return second.value
+		if (!rest) return undefined
+		if (rest.length > 6) {
+			// Bound lookup cost when a Selector tests many different dimensions.
+			if (!this.#restByOrdinal) {
+				const values = new Map<number, ScopeValue>()
+				for (const entry of rest) values.set(entry.ordinal, entry.value)
+				this.#restByOrdinal = values
+			}
+			return this.#restByOrdinal.get(ordinal)
+		}
+		for (const entry of rest) if (entry.ordinal === ordinal) return entry.value
+		return undefined
+	}
+}
+
+class ContextToken {
+	readonly #owner: object
+	readonly #values: ContextValues
+
+	constructor(issuer: symbol, owner: object, values: ContextValues) {
+		if (issuer !== tokenIssuer) throw new TypeError('Expected a Permissions context')
+		this.#owner = owner
+		this.#values = values
+	}
+
+	static {
+		Object.freeze(this.prototype)
+		readContext = (token, owner) => {
+			if (token && typeof token === 'object' && #owner in token && token.#owner === owner)
+				return token.#values
+			throw new TypeError('Context belongs to another Permissions node or generation')
+		}
+	}
+}
+
 const definitions = new WeakSet<object>()
 const selectors = new WeakMap<ScopeSelector, readonly Term[]>()
-const contextTokens = new WeakMap<ScopeValueToken, { scope: RegisteredScope; value: ScopeValue }>()
 const MAX_VALUES = 128
-const emptyContext: ReadonlyMap<number, ScopeValue> = new Map()
+const emptyContext = new ContextValues(undefined, undefined, undefined)
 
 export function defineScopeKey<T extends ScopeValue>(
 	key: string,
@@ -152,7 +241,10 @@ export function allOf(...terms: readonly ScopeSelector[]): ScopeSelector {
 
 export class ScopeRegistry {
 	readonly #byName = new Map<string, RegisteredScope>()
-	readonly #contexts = new WeakMap<PermissionContext, ReadonlyMap<number, ScopeValue>>()
+	readonly #identity = {}
+	readonly #empty = Object.freeze(
+		new ContextToken(tokenIssuer, this.#identity, emptyContext),
+	) as unknown as PermissionContext
 	readonly defaultScope: ScopeKey<string>
 
 	constructor(private readonly changed: () => void) {
@@ -169,12 +261,17 @@ export class ScopeRegistry {
 				throw new TypeError(`Conflicting codecs for scope key ${key}`)
 			return existing.token as ScopeKey<T>
 		}
+		const owner = this.#identity
+		const ordinal = this.#byName.size
 		const token: ScopeKey<T> = Object.freeze({
 			key,
 			value(value: T) {
-				const valueToken = Object.freeze({}) as ScopeValueToken
-				contextTokens.set(valueToken, { scope, value: codec.normalize(value) })
-				return valueToken
+				return new ValueToken(tokenIssuer, {
+					owner,
+					ordinal,
+					key,
+					value: codec.normalize(value),
+				}) as unknown as ScopeValueToken
 			},
 			eq(value: T) {
 				return selector([{ scope, values: [codec.normalize(value)] }])
@@ -188,7 +285,7 @@ export class ScopeRegistry {
 		// All codecs accept and validate an unknown input at runtime. The registry is heterogeneous.
 		const scope: RegisteredScope = {
 			key,
-			ordinal: this.#byName.size,
+			ordinal,
 			codec: {
 				name: codec.name,
 				encodeText: (value) => codec.encodeText(codec.normalize(value)),
@@ -203,37 +300,51 @@ export class ScopeRegistry {
 	}
 
 	context(tokens: readonly ScopeValueToken[]): PermissionContext {
-		const map = new Map<number, ScopeValue>()
-		for (const token of tokens) {
-			const term = contextTokens.get(token)
-			if (!term || this.#byName.get(term.scope.key) !== term.scope)
-				throw new TypeError('Context value belongs to another Permissions node or generation')
-			if (map.has(term.scope.ordinal)) throw new TypeError(`Duplicate scope key: ${term.scope.key}`)
-			map.set(term.scope.ordinal, term.value)
+		if (tokens.length === 0) return this.#empty
+		const first = readValue(tokens[0]!, this.#identity)
+		const second = tokens.length > 1 ? readValue(tokens[1]!, this.#identity) : undefined
+		if (second?.ordinal === first.ordinal) throw new TypeError(`Duplicate scope key: ${second.key}`)
+		let rest: ContextEntry[] | undefined
+		if (tokens.length > 2) {
+			rest = []
+			const used = new Set([first.ordinal, second!.ordinal])
+			for (let index = 2; index < tokens.length; index++) {
+				const entry = readValue(tokens[index]!, this.#identity)
+				if (used.has(entry.ordinal)) throw new TypeError(`Duplicate scope key: ${entry.key}`)
+				used.add(entry.ordinal)
+				rest.push(entry)
+			}
 		}
-		return this.bindContext(map)
+		return this.bindContext(first, second, rest)
 	}
 
-	private bindContext(map: Map<number, ScopeValue>): PermissionContext {
-		const context = Object.freeze({}) as PermissionContext
-		this.#contexts.set(context, map)
-		return context
+	private bindContext(
+		first: ContextEntry | undefined,
+		second: ContextEntry | undefined,
+		rest: readonly ContextEntry[] | undefined,
+	): PermissionContext {
+		return new ContextToken(
+			tokenIssuer,
+			this.#identity,
+			new ContextValues(first, second, rest),
+		) as unknown as PermissionContext
 	}
 
-	contextValues(context: PermissionContext | undefined): ReadonlyMap<number, ScopeValue> {
-		if (context === undefined) return emptyContext
-		const map = this.#contexts.get(context)
-		if (!map) throw new TypeError('Context belongs to another Permissions node or generation')
-		return map
+	contextValues(context: PermissionContext | undefined): ContextValues {
+		return context === undefined ? emptyContext : readContext(context, this.#identity)
 	}
 
 	contextFromDto(input: SerializedScopeSelector): PermissionContext {
-		const map = new Map<number, ScopeValue>()
-		for (const { scope, values } of this.decodeDto(input)) {
+		const entries = this.decodeDto(input).map(({ scope, values }) => {
 			if (values.length !== 1) throw new TypeError('Context requires one value per scope key')
-			map.set(scope.ordinal, values[0]!)
-		}
-		return this.bindContext(map)
+			return { ordinal: scope.ordinal, value: values[0]! }
+		})
+		if (entries.length === 0) return this.#empty
+		return this.bindContext(
+			entries[0],
+			entries[1],
+			entries.length > 2 ? entries.slice(2) : undefined,
+		)
 	}
 
 	selectorFromDto(input: SerializedScopeSelector): ScopeSelector {
@@ -291,7 +402,7 @@ export class ScopeRegistry {
 		return terms
 	}
 
-	contextResources(context: ReadonlyMap<number, ScopeValue>): readonly PermissionScopeResource[] {
+	contextResources(context: ContextValues): readonly PermissionScopeResource[] {
 		const pairs: PermissionScopeResource[] = []
 		for (const scope of this.#byName.values()) {
 			const value = context.get(scope.ordinal)
@@ -313,10 +424,7 @@ export class ScopeRegistry {
 	}
 }
 
-export function matchesScope(
-	terms: readonly ScopeTerm[],
-	context: ReadonlyMap<number, ScopeValue>,
-): boolean {
+export function matchesScope(terms: readonly ScopeTerm[], context: ContextValues): boolean {
 	for (const { ordinal, values, set } of terms) {
 		const value = context.get(ordinal)
 		if (value === undefined || !(set ? set.has(value) : values.includes(value))) return false

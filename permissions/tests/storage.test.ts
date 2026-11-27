@@ -24,9 +24,11 @@ import {
 	PolicyStore,
 	roleOwner,
 	StorageCommitUnknown,
+	subjectOwner,
 	type StoredChange,
 } from '../src/policy-store.ts'
-import { ReadQueue } from '../src/owner-cache.ts'
+import { OwnerCache, ReadQueue } from '../src/owner-cache.ts'
+import { PermissionCatalog } from '../src/catalog.ts'
 import { ScopeRegistry } from '../src/scope.ts'
 
 @Plugin()
@@ -318,4 +320,29 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 	expect(queuedRan).toBe(true)
 	await reads.stop()
 	await expect(reads.run(async () => {})).rejects.toMatchObject({ code: 'NOT_READY' })
+})
+
+it('separates numeric role keys from subject keys and drops the base reference on LRU eviction', async () => {
+	const reads = new ReadQueue()
+	const catalog = new PermissionCatalog()
+	const cache = new OwnerCache(
+		reads,
+		catalog,
+		() => 0,
+		{ maxOwners: 1 },
+		() => {},
+	)
+	const version = { policyRevision: 0, catalogRevision: catalog.revision, writeSeq: 0 }
+	const read = async () => [{ grants: [], memberships: [] }]
+	const verify = () => {}
+	const [base] = await cache.load([roleOwner(BASE_ROLE_ID)], version, read, verify, undefined)
+	expect(cache.get(BASE_ROLE_ID)).toBe(base)
+	expect(cache.get('1')).toBeUndefined()
+	const [subject] = await cache.load([subjectOwner('1')], version, read, verify, undefined)
+	expect(cache.get('1')).toBe(subject)
+	expect(cache.get(BASE_ROLE_ID)).toBeUndefined()
+	await cache.load([roleOwner(BASE_ROLE_ID)], version, read, verify, undefined)
+	cache.invalidate(new Set([BASE_ROLE_ID]))
+	expect(cache.get(BASE_ROLE_ID)).toBeUndefined()
+	await reads.stop()
 })

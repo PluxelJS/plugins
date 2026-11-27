@@ -1,7 +1,13 @@
 import type { PermissionCatalog } from './catalog.ts'
 import { addWord, compactMask, EMPTY_MASK, mergeMasks, type CompactMask } from './compact-mask.ts'
 import type { PermissionEffect } from './contracts.ts'
-import { matchesScope, storedSelector, type ScopeTerm, type ScopeValue } from './scope.ts'
+import {
+	matchesScope,
+	storedSelector,
+	type ContextValues,
+	type ScopeTerm,
+	type ScopeValue,
+} from './scope.ts'
 
 export const MAX_OWNER_ROWS = 2_000
 export const MAX_OWNER_BYTES = 2 * 1024 * 1024
@@ -33,11 +39,34 @@ interface ScopeIndex<T, Exact> {
 	readonly exact: ReadonlyMap<number, ReadonlyMap<ScopeValue, Exact>>
 	readonly guarded: ReadonlyMap<number, ReadonlyMap<ScopeValue, readonly Bucket<T>[]>>
 	readonly unscopedTimed: readonly Bucket<T>[]
+	readonly hasConditional: boolean
+	readonly hasTimed: boolean
 }
 
-type MembershipIndex = ScopeIndex<number, readonly number[]>
+export interface RoleMembership {
+	readonly roleId: number
+	readonly expiresAt: number
+}
+
+type MembershipIndex = ScopeIndex<RoleMembership, readonly RoleMembership[]>
+const NO_MEMBERSHIPS: readonly RoleMembership[] = []
+
+function mergePermanentRoles(roles: readonly RoleMembership[]): readonly RoleMembership[] {
+	if (roles.length === 0) return NO_MEMBERSHIPS
+	if (roles.length === 1) return roles
+	return [...new Map(roles.map((role) => [role.roleId, role])).values()]
+}
+
+export interface SourceTier {
+	readonly masks: readonly CompactMask[]
+	readonly expiries: readonly number[] | null
+	readonly expiresAt: number
+}
+
+const noTiers: readonly SourceTier[] = []
 
 export interface OwnerIndex extends ScopeIndex<CompactMask, CompactMask> {
+	readonly globalTiers: readonly SourceTier[]
 	readonly memberships: MembershipIndex
 	readonly hasWildcards: boolean
 	readonly hasUnresolvedRules: boolean
@@ -96,8 +125,10 @@ function buildIndex<T, Exact>(
 	const guarded: IndexMap<Bucket<T>[]> = new Map()
 	const unscopedTimed: Bucket<T>[] = []
 	const counts = frequencies(buckets)
+	let hasTimed = false
 	for (const bucket of buckets) {
 		const { selector, expiresAt, value } = bucket
+		if (expiresAt !== Infinity) hasTimed = true
 		if (selector.length === 0) {
 			if (expiresAt === Infinity) global.push(value)
 			else unscopedTimed.push(bucket)
@@ -112,7 +143,14 @@ function buildIndex<T, Exact>(
 	for (const [ordinal, byValue] of exactEntries) {
 		exact.set(ordinal, new Map([...byValue].map(([value, entries]) => [value, merge(entries)])))
 	}
-	return { global: merge(global), exact, guarded, unscopedTimed }
+	return {
+		global: merge(global),
+		exact,
+		guarded,
+		unscopedTimed,
+		hasConditional: exact.size > 0 || guarded.size > 0 || unscopedTimed.length > 0,
+		hasTimed,
+	}
 }
 
 export function specificity(pattern: string): number {
@@ -155,7 +193,7 @@ export function compileOwner(
 ): OwnerIndex {
 	const grouped = new Map<string, Map<number, GrantFact[]>>()
 	const grantBuckets: Bucket<CompactMask>[] = []
-	const memberBuckets: Bucket<number>[] = []
+	const memberBuckets: Bucket<RoleMembership>[] = []
 	const referencedRoleIds = new Set<number>()
 	let hasWildcards = false
 	let hasUnresolvedRules = false
@@ -188,12 +226,13 @@ export function compileOwner(
 		const expiresAt = expiry(row.expiresAt)
 		if (expiresAt <= now) continue
 		const selector = catalog.scopes.compile(storedSelector(row.selectorJson))
-		if (selector) memberBuckets.push({ selector, expiresAt, value: row.roleId })
+		if (selector)
+			memberBuckets.push({ selector, expiresAt, value: { roleId: row.roleId, expiresAt } })
 		else hasUnregisteredScopes = true
 	}
 
 	const index = buildIndex(grantBuckets, mergeMasks)
-	const members = buildIndex(memberBuckets, (entries) => entries)
+	const members = buildIndex(memberBuckets, mergePermanentRoles)
 	const masks = new Set<CompactMask>()
 	const scopes = new Set<readonly ScopeTerm[]>()
 	let size = 2048 + referencedRoleIds.size * 96
@@ -209,8 +248,8 @@ export function compileOwner(
 	const chargeMask = (mask: CompactMask) => {
 		if (mask !== EMPTY_MASK) masks.add(mask)
 	}
-	const chargeMembers = (ids: readonly number[]) => {
-		size += ids.length * 96
+	const chargeMembers = (bindings: readonly RoleMembership[]) => {
+		size += bindings.length * 96
 	}
 	function charge<T, Exact>(
 		compiled: ScopeIndex<T, Exact>,
@@ -239,7 +278,9 @@ export function compileOwner(
 		}
 	}
 	charge(index, chargeMask, chargeMask)
-	charge(members, chargeMembers, () => {})
+	charge(members, chargeMembers, () => {
+		size += 48
+	})
 	for (const terms of scopes) {
 		for (const term of terms) {
 			size += 96
@@ -247,8 +288,13 @@ export function compileOwner(
 		}
 	}
 	for (const mask of masks) size += 128 + (mask.data ? 256 + mask.data.byteLength : 0)
+	if (index.global !== EMPTY_MASK) size += 128
 	return {
 		...index,
+		globalTiers:
+			index.global === EMPTY_MASK
+				? noTiers
+				: [{ masks: [index.global], expiries: null, expiresAt: Infinity }],
 		memberships: members,
 		hasWildcards,
 		hasUnresolvedRules,
@@ -259,16 +305,19 @@ export function compileOwner(
 }
 
 function visitGuarded<T, Exact>(
-	index: ScopeIndex<T, Exact>,
-	context: ReadonlyMap<number, ScopeValue>,
+	index: Pick<ScopeIndex<T, Exact>, 'unscopedTimed' | 'guarded'>,
+	context: ContextValues,
 	now: number,
 	visit: (value: T, expiresAt: number) => boolean | void,
 ): boolean {
 	for (const bucket of index.unscopedTimed) {
 		if (now < bucket.expiresAt && visit(bucket.value, bucket.expiresAt)) return true
 	}
-	for (const [ordinal, value] of context) {
-		const buckets = index.guarded.get(ordinal)?.get(value)
+	const { guarded } = index
+	if (guarded.size === 0) return false
+	for (let offset = 0; offset < context.size; offset++) {
+		const entry = context.at(offset)
+		const buckets = guarded.get(entry.ordinal)?.get(entry.value)
 		if (!buckets) continue
 		for (const bucket of buckets) {
 			if (
@@ -282,35 +331,62 @@ function visitGuarded<T, Exact>(
 	return false
 }
 
-export function visitMasks(
+/** Enumerate context-dependent buckets. The global mask is available on the owner itself. */
+export function visitConditionalMasks(
 	index: OwnerIndex,
-	context: ReadonlyMap<number, ScopeValue>,
+	context: ContextValues,
 	now: number,
 	visit: (mask: CompactMask, expiresAt: number) => boolean | void,
 ): boolean {
-	if (index.global !== EMPTY_MASK && visit(index.global, Infinity)) return true
-	for (const [ordinal, value] of context) {
-		const exact = index.exact.get(ordinal)?.get(value)
-		if (exact && visit(exact, Infinity)) return true
+	const { exact } = index
+	if (exact.size > 0) {
+		for (let offset = 0; offset < context.size; offset++) {
+			const entry = context.at(offset)
+			const mask = exact.get(entry.ordinal)?.get(entry.value)
+			if (mask && visit(mask, Infinity)) return true
+		}
 	}
 	return visitGuarded(index, context, now, visit)
 }
 
 export function activeMemberships(
-	index: OwnerIndex,
-	context: ReadonlyMap<number, ScopeValue>,
+	subject: OwnerIndex,
+	context: ContextValues,
 	now: number,
-): Map<number, number> {
-	const result = new Map<number, number>()
-	const add = (roleId: number, expiresAt: number) => {
-		if (expiresAt > (result.get(roleId) ?? 0)) result.set(roleId, expiresAt)
+): readonly RoleMembership[] {
+	const membership = subject.memberships
+	if (!membership.hasConditional || (context.size === 0 && membership.unscopedTimed.length === 0))
+		return membership.global
+
+	let result: RoleMembership[] | undefined
+	let byRole: Map<number, RoleMembership> | undefined
+	const add = (next: RoleMembership) => {
+		if (!result && !byRole && membership.global.length > 8)
+			byRole = new Map(membership.global.map((role) => [role.roleId, role]))
+		if (byRole) {
+			const previous = byRole.get(next.roleId)
+			if (!previous || previous.expiresAt < next.expiresAt) byRole.set(next.roleId, next)
+			return
+		}
+		result ??= membership.global.slice()
+		for (let index = 0; index < result.length; index++) {
+			const current = result[index]!
+			if (current.roleId !== next.roleId) continue
+			if (current.expiresAt < next.expiresAt) result[index] = next
+			return
+		}
+		result.push(next)
+		// Avoid repeated searches when many overlapping roles match one context.
+		if (result.length > 8) byRole = new Map(result.map((role) => [role.roleId, role]))
 	}
-	const memberships = index.memberships
-	for (const id of memberships.global) add(id, Infinity)
-	for (const [ordinal, value] of context) {
-		const exact = memberships.exact.get(ordinal)?.get(value)
-		if (exact) for (const id of exact) add(id, Infinity)
+	const { exact } = membership
+	if (exact.size > 0) {
+		for (let offset = 0; offset < context.size; offset++) {
+			const entry = context.at(offset)
+			const roles = exact.get(entry.ordinal)?.get(entry.value)
+			if (roles) for (const role of roles) add(role)
+		}
 	}
-	visitGuarded(memberships, context, now, add)
-	return result
+	visitGuarded(membership, context, now, add)
+	return byRole ? [...byRole.values()] : (result ?? membership.global)
 }

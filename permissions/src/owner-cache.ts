@@ -1,8 +1,14 @@
 import { LRUCache } from 'lru-cache'
 import { compileOwner, MAX_OWNER_BYTES, MAX_OWNER_ROWS, type OwnerIndex } from './compiler.ts'
 import type { PermissionCatalog } from './catalog.ts'
-import { PermissionEngineError } from './contracts.ts'
-import { chunks, ownerKey, type OwnerFacts, type StoredOwner } from './policy-store.ts'
+import { BASE_ROLE_ID, PermissionEngineError } from './contracts.ts'
+import {
+	chunks,
+	ownerKey,
+	type OwnerFacts,
+	type OwnerKey,
+	type StoredOwner,
+} from './policy-store.ts'
 
 const READ_CONCURRENCY = 32
 const READ_WAITERS = 1024
@@ -127,8 +133,9 @@ export interface ReadVersion {
 }
 
 export class OwnerCache {
-	readonly #entries: LRUCache<string, CachedOwner>
-	readonly #inFlight = new Map<string, Promise<CachedOwner>>()
+	readonly #entries: LRUCache<OwnerKey, CachedOwner>
+	readonly #inFlight = new Map<OwnerKey, { version: ReadVersion; promise: Promise<CachedOwner> }>()
+	#baseRole: CachedOwner | undefined
 	readonly #maxBytes: number
 	#nextOversizeWarning = -Infinity
 
@@ -144,26 +151,29 @@ export class OwnerCache {
 			max: budget?.maxOwners ?? 4096,
 			maxSize: this.#maxBytes,
 			sizeCalculation: (entry) => entry.size,
+			dispose: (_entry, key) => {
+				if (key === BASE_ROLE_ID) this.#baseRole = undefined
+			},
 		})
 	}
 
-	get(owner: StoredOwner): CachedOwner | undefined {
-		return this.#entries.get(ownerKey(owner))
+	get(key: OwnerKey): CachedOwner | undefined {
+		return key === BASE_ROLE_ID ? this.#baseRole : this.#entries.get(key)
 	}
 
 	clear(): void {
 		this.#entries.clear()
 	}
 
-	invalidate(affected: ReadonlySet<string>): void {
+	invalidate(affected: ReadonlySet<OwnerKey>): void {
 		for (const key of affected) this.#entries.delete(key)
 	}
 
 	roleDeleted(roleId: number): void {
-		this.#entries.delete(`role:${roleId}`)
+		this.#entries.delete(roleId)
 		for (const [key, entry] of this.#entries) {
 			if (
-				key.startsWith('subject:') &&
+				typeof key === 'string' &&
 				('oversized' in entry || entry.referencedRoleIds.has(roleId))
 			) {
 				this.#entries.delete(key)
@@ -192,29 +202,27 @@ export class OwnerCache {
 	): Promise<CachedOwner[]> {
 		const misses: {
 			owner: StoredOwner
-			key: string
-			flightKey: string
+			key: OwnerKey
 			flight: ReturnType<typeof Promise.withResolvers<CachedOwner>>
 		}[] = []
 		let joined = false
 		const results = owners.map((owner) => {
 			const key = ownerKey(owner)
-			const cached = this.#entries.get(key)
+			const cached = this.get(key)
 			if (cached) return cached
-			const flightKey = JSON.stringify([
-				key,
-				version.policyRevision,
-				version.catalogRevision,
-				version.writeSeq,
-			])
-			const pending = this.#inFlight.get(flightKey)
-			if (pending) {
+			const pending = this.#inFlight.get(key)
+			if (
+				pending &&
+				pending.version.policyRevision === version.policyRevision &&
+				pending.version.catalogRevision === version.catalogRevision &&
+				pending.version.writeSeq === version.writeSeq
+			) {
 				joined = true
-				return pending
+				return pending.promise
 			}
 			const flight = Promise.withResolvers<CachedOwner>()
-			this.#inFlight.set(flightKey, flight.promise)
-			misses.push({ owner, key, flightKey, flight })
+			this.#inFlight.set(key, { version, promise: flight.promise })
+			misses.push({ owner, key, flight })
 			return flight.promise
 		})
 		for (const batch of chunks(misses, ROLE_READ_BATCH)) {
@@ -224,12 +232,17 @@ export class OwnerCache {
 				verify()
 				const entries = facts.map((rows, index) => this.compile(batch[index]!.key, rows, now))
 				verify()
-				for (const [index, { key }] of batch.entries()) this.#entries.set(key, entries[index]!)
+				for (const [index, { key }] of batch.entries()) {
+					// Preserve base-role recency when publishing, while keeping it in the LRU budget.
+					if (this.#baseRole && key !== BASE_ROLE_ID) this.#entries.get(BASE_ROLE_ID)
+					this.#entries.set(key, entries[index]!)
+					if (key === BASE_ROLE_ID) this.#baseRole = this.#entries.peek(BASE_ROLE_ID)
+				}
 				return entries
 			})
 			const clear = () => {
-				for (const { flight, flightKey } of batch) {
-					if (this.#inFlight.get(flightKey) === flight.promise) this.#inFlight.delete(flightKey)
+				for (const { flight, key } of batch) {
+					if (this.#inFlight.get(key)?.promise === flight.promise) this.#inFlight.delete(key)
 				}
 			}
 			void loaded.then(
@@ -250,8 +263,8 @@ export class OwnerCache {
 		return this.reads.wait(waiting, signal)
 	}
 
-	private compile(key: string, rows: OwnerFacts, now: number): CachedOwner {
-		const keySize = 48 + 2 * key.length
+	private compile(key: OwnerKey, rows: OwnerFacts, now: number): CachedOwner {
+		const keySize = typeof key === 'string' ? 48 + 2 * key.length : 8
 		let compiled: OwnerIndex | undefined
 		if (rows.grants.length + rows.memberships.length <= MAX_OWNER_ROWS) {
 			compiled = compileOwner(rows.grants, rows.memberships, this.catalog, now)

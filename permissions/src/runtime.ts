@@ -1,7 +1,12 @@
 import type { Context } from '@pluxel/core'
 import { Result } from '@pluxel/core/better-result'
 import { PermissionCatalog, type ActionSlot, type Registration } from './catalog.ts'
-import { activeMemberships, compileOwner, type OwnerIndex } from './compiler.ts'
+import {
+	activeMemberships,
+	compileOwner,
+	type OwnerIndex,
+	type RoleMembership,
+} from './compiler.ts'
 import {
 	BASE_ROLE_ID,
 	PermissionEngineError,
@@ -13,9 +18,11 @@ import {
 import {
 	AccessView,
 	bindPolicy,
+	sortRoles,
 	directCan,
 	type BindingInput,
 	type BoundPolicy,
+	type SelectedRole,
 } from './evaluator.ts'
 import { InvalidPolicy } from './input.ts'
 import { OwnerCache, ReadQueue, waitFor, type ReadVersion } from './owner-cache.ts'
@@ -26,11 +33,12 @@ import {
 	StorageRevisionConflict,
 	subjectOwner,
 	type OwnerFacts,
+	type OwnerKey,
 	type PolicyStore,
 	type StoredOwner,
 	type StoredRole,
 } from './policy-store.ts'
-import type { ScopeValue } from './scope.ts'
+import type { ContextValues } from './scope.ts'
 
 export interface PolicySnapshot {
 	readonly revision: number
@@ -43,8 +51,16 @@ interface ReadStamp extends ReadVersion {
 
 export interface RequestKeys {
 	readonly subjectKey: string
-	readonly context: ReadonlyMap<number, ScopeValue>
+	readonly context: ContextValues
 	readonly signal: AbortSignal | undefined
+}
+
+interface ColdOwners {
+	readonly subject: OwnerIndex
+	readonly base: OwnerIndex
+	readonly memberships: readonly RoleMembership[]
+	readonly indexes: readonly OwnerIndex[]
+	readonly now: number
 }
 
 interface RuntimeOptions {
@@ -57,13 +73,14 @@ interface RuntimeOptions {
 interface WriteResult<T> {
 	readonly receipt: T
 	readonly roles?: ReadonlyMap<number, PermissionRole>
-	readonly affected?: ReadonlySet<string>
+	readonly affected?: ReadonlySet<OwnerKey>
 	readonly deletedRole?: number
 }
 
 const RETRY = Symbol('Permissions read crossed a publication boundary')
 const ATTEMPTS = 3
 const MAX_PENDING_WRITES = 128
+const NO_ROLES: readonly SelectedRole[] = []
 
 export function publicRole(row: StoredRole): PermissionRole {
 	return Object.freeze({ ...row, isBase: row.roleId === BASE_ROLE_ID })
@@ -80,6 +97,10 @@ export class PermissionRuntime {
 	readonly #reads = new ReadQueue()
 	readonly #publication = { revision: 0 }
 	readonly #cache: OwnerCache
+	readonly #cachedRole = (id: number): OwnerIndex | undefined => {
+		const entry = this.#cache.get(id)
+		return entry && !('oversized' in entry) ? entry : undefined
+	}
 	readonly #warn: NonNullable<RuntimeOptions['warn']>
 	#active = true
 	#view: PolicySnapshot | undefined
@@ -147,13 +168,59 @@ export class PermissionRuntime {
 	}
 
 	can(registration: Registration, request: RequestKeys): boolean | Promise<boolean> {
-		this.current()
+		const snapshot = this.current()
 		if (!registration.active) return false
-		if (this.isSuperSubject(request.subjectKey)) return true
-		return this.withSelection(
-			request,
-			registration.action,
-			(selection) => registration.active && directCan(selection, registration.action),
+		const { subjectKey, context, signal } = request
+		if (this.isSuperSubject(subjectKey)) return true
+		const action = registration.action
+		const subject = this.#cache.get(subjectKey)
+		const base = this.#cachedRole(BASE_ROLE_ID)
+		if (subject && base && !('oversized' in subject)) {
+			const now = this.selectionTime(subject, base)
+			const memberships = activeMemberships(subject, context, now)
+			const allowed = directCan(
+				{
+					subject,
+					base,
+					memberships,
+					roles: snapshot.roles,
+					context,
+					now,
+					getIndex: this.#cachedRole,
+					clock: this.clock,
+				},
+				action,
+			)
+			if (allowed !== undefined) return allowed
+		}
+
+		return this.stable(
+			(stamp) =>
+				this.loadCold(
+					stamp,
+					request,
+					action,
+					({ subject: loadedSubject, base: loadedBase, memberships, indexes, now }) => {
+						if (!registration.active) return false
+						const allowed = directCan(
+							{
+								subject: loadedSubject,
+								base: loadedBase,
+								memberships,
+								roles: stamp.snapshot.roles,
+								context,
+								now,
+								getIndex: (_id, offset) => indexes[offset],
+								clock: this.clock,
+							},
+							action,
+						)
+						if (allowed === undefined)
+							throw new Error('Permissions read did not load an active role')
+						return allowed
+					},
+				),
+			signal,
 		)
 	}
 
@@ -161,64 +228,63 @@ export class PermissionRuntime {
 		request: RequestKeys,
 		owner: Context | undefined,
 	): PermissionAccess | Promise<PermissionAccess> {
-		return this.withBinding(
-			request,
-			(binding, stamp) =>
-				new AccessView({
-					subjectKey: request.subjectKey,
-					binding,
-					owner,
-					catalog: this.catalog,
-					version: {
-						policyRevision: stamp.policyRevision,
-						catalogRevision: stamp.catalogRevision,
-						publication: this.#publication,
-						revisionAtBinding: this.#publication.revision,
-					},
-					clock: this.clock,
+		const snapshot = this.current()
+		const isSuperSubject = this.isSuperSubject(request.subjectKey)
+		const hot = this.selectHot(snapshot, request, isSuperSubject)
+		if (hot) {
+			const binding = bindPolicy(hot)
+			if (this.bindingFresh(binding))
+				return this.createAccess(request, owner, snapshot.revision, binding)
+		}
+		return this.stable(
+			(stamp) =>
+				this.loadCold(stamp, request, undefined, (owners) => {
+					const binding = this.bindCold(owners, stamp.snapshot, request.context, isSuperSubject)
+					if (!this.bindingFresh(binding)) throw RETRY
+					return this.createAccess(request, owner, stamp.policyRevision, binding)
 				}),
+			request.signal,
 		)
 	}
 
-	withBinding<T>(
-		request: RequestKeys,
-		project: (binding: BoundPolicy, stamp: ReadStamp) => T,
-	): T | Promise<T> {
-		return this.withSelection(request, undefined, (selection, stamp) => {
-			const binding = bindPolicy(selection)
-			if (binding.expiresAt !== Infinity && this.clock() >= binding.expiresAt) throw RETRY
-			return project(binding, stamp)
-		})
+	withBinding<T>(request: RequestKeys, project: (binding: BoundPolicy) => T): T | Promise<T> {
+		const snapshot = this.current()
+		const isSuperSubject = this.isSuperSubject(request.subjectKey)
+		const hot = this.selectHot(snapshot, request, isSuperSubject)
+		if (hot) {
+			const binding = bindPolicy(hot)
+			if (this.bindingFresh(binding)) return project(binding)
+		}
+		return this.stable(
+			(stamp) =>
+				this.loadCold(stamp, request, undefined, (owners) => {
+					const binding = this.bindCold(owners, stamp.snapshot, request.context, isSuperSubject)
+					if (!this.bindingFresh(binding)) throw RETRY
+					return project(binding)
+				}),
+			request.signal,
+		)
 	}
 
-	private withSelection<T>(
+	private bindingFresh(binding: BoundPolicy): boolean {
+		return binding.expiresAt === Infinity || this.clock() < binding.expiresAt
+	}
+
+	private createAccess(
 		request: RequestKeys,
-		action: ActionSlot | undefined,
-		project: (selection: BindingInput, stamp: ReadStamp) => T,
-	): T | Promise<T> {
-		const stamp = this.stamp()
-		const hot = this.selectHot(stamp.snapshot, request)
-		if (hot) {
-			try {
-				return project(hot, stamp)
-			} catch (error) {
-				if (error !== RETRY) throw error
-			}
-		}
-		return this.stable(async (latest) => {
-			const selection = await this.selectCold(latest, request, action)
-			this.verify(latest)
-			// Expiry can only remove roles between source selection and projection.
-			const now = this.clock()
-			return project(
-				{
-					...selection,
-					now,
-					memberships: activeMemberships(selection.subject, selection.context, now),
-				},
-				latest,
-			)
-		}, request.signal)
+		owner: Context | undefined,
+		policyRevision: number,
+		binding: BoundPolicy,
+	): AccessView {
+		return new AccessView({
+			subjectKey: request.subjectKey,
+			binding,
+			owner,
+			catalog: this.catalog,
+			policyRevision,
+			publication: this.#publication,
+			clock: this.clock,
+		})
 	}
 
 	async mutate<T extends PermissionEditReceipt>(
@@ -339,40 +405,77 @@ export class PermissionRuntime {
 		return value
 	}
 
-	private selectHot(snapshot: PolicySnapshot, request: RequestKeys): BindingInput | undefined {
-		const subject = this.#cache.get(subjectOwner(request.subjectKey))
-		if (!subject || 'oversized' in subject) return
-		const now = this.clock()
-		const memberships = activeMemberships(subject, request.context, now)
-		const indexes = new Map<number, OwnerIndex>()
-		for (const id of [...memberships.keys(), BASE_ROLE_ID]) {
-			const index = this.#cache.get(roleOwner(id))
-			if (!index || 'oversized' in index) return
-			indexes.set(id, index)
-		}
-		return this.selection(snapshot, request, subject, indexes, now, memberships)
+	private selectionTime(subject: OwnerIndex, base: OwnerIndex): number {
+		return subject.hasTimed || subject.memberships.hasTimed || base.hasTimed
+			? this.clock()
+			: -Infinity
 	}
 
-	private async selectCold(
+	private selectHot(
+		snapshot: PolicySnapshot,
+		request: RequestKeys,
+		isSuperSubject: boolean,
+	): BindingInput | undefined {
+		const subject = this.#cache.get(request.subjectKey)
+		const base = this.#cachedRole(BASE_ROLE_ID)
+		if (!subject || !base || 'oversized' in subject) return
+		const context = request.context
+		let now = this.selectionTime(subject, base)
+		const memberships = activeMemberships(subject, context, now)
+		if (memberships.length === 0)
+			return { subject, base, roles: NO_ROLES, context, now, isSuperSubject }
+		const roles: SelectedRole[] = []
+		for (const { roleId: id, expiresAt } of memberships) {
+			const index = this.#cachedRole(id)
+			if (!index) return
+			const role = snapshot.roles.get(id)
+			if (!role) throw new Error('Permissions snapshot is missing an active role')
+			roles.push({ role, index, expiresAt })
+			if (now === -Infinity && index.hasTimed) now = this.clock()
+		}
+		sortRoles(roles)
+		return { subject, base, roles, context, now, isSuperSubject }
+	}
+
+	private async loadCold<T>(
 		stamp: ReadStamp,
 		request: RequestKeys,
 		action: ActionSlot | undefined,
-	): Promise<BindingInput> {
-		const [subject] = await this.indexes(stamp, [subjectOwner(request.subjectKey)], request, action)
+		project: (owners: ColdOwners) => T,
+	): Promise<T> {
+		const [loaded] = await this.indexes(stamp, [subjectOwner(request.subjectKey)], request, action)
 		this.verify(stamp)
-		const now = this.clock()
-		const memberships = activeMemberships(subject!, request.context, now)
-		const ids = [...memberships.keys(), BASE_ROLE_ID]
-		const indexes = await this.indexes(stamp, ids.map(roleOwner), request, action)
+		const subject = loaded!
+		const memberships = activeMemberships(subject, request.context, this.clock())
+		const owners = memberships.map(({ roleId }) => roleOwner(roleId))
+		owners.push(roleOwner(BASE_ROLE_ID))
+		const indexes = await this.indexes(stamp, owners, request, action)
 		this.verify(stamp)
-		return this.selection(
-			stamp.snapshot,
-			request,
-			subject!,
-			new Map(ids.map((id, i) => [id, indexes[i]!])),
-			now,
+		return project({
+			subject,
+			base: indexes[memberships.length]!,
 			memberships,
-		)
+			indexes,
+			now: this.clock(),
+		})
+	}
+
+	private bindCold(
+		{ subject, base, memberships, indexes, now }: ColdOwners,
+		snapshot: PolicySnapshot,
+		context: ContextValues,
+		isSuperSubject: boolean,
+	): BoundPolicy {
+		const roles: SelectedRole[] = []
+		for (let offset = 0; offset < memberships.length; offset++) {
+			const { roleId, expiresAt } = memberships[offset]!
+			if (now >= expiresAt) continue
+			const role = snapshot.roles.get(roleId)
+			if (!role) throw new Error('Permissions snapshot is missing an active role')
+			roles.push({ role, index: indexes[offset]!, expiresAt })
+		}
+		sortRoles(roles)
+		return bindPolicy({ subject, base, roles, context, now, isSuperSubject })
 	}
 
 	private async indexes(
@@ -428,25 +531,6 @@ export class PermissionRuntime {
 			)
 		}
 		return indexes
-	}
-
-	private selection(
-		snapshot: PolicySnapshot,
-		request: RequestKeys,
-		subject: OwnerIndex,
-		roleIndexes: ReadonlyMap<number, OwnerIndex>,
-		now: number,
-		memberships = activeMemberships(subject, request.context, now),
-	): BindingInput {
-		return {
-			subject,
-			roleIndexes,
-			roles: snapshot.roles,
-			memberships,
-			context: request.context,
-			now,
-			isSuperSubject: this.isSuperSubject(request.subjectKey),
-		}
 	}
 
 	private stamp(): ReadStamp {

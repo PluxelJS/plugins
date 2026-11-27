@@ -16,8 +16,16 @@ import {
 	type PermissionRole,
 	type SerializedScopeSelector,
 } from '../src/contracts.ts'
-import { AccessView, bindPolicy, directCan, effectiveWords } from '../src/evaluator.ts'
-import { allOf, codecs, defineScopeKey, ScopeRegistry } from '../src/scope.ts'
+import { AccessView, bindPolicy, sortRoles, directCan, effectiveWords } from '../src/evaluator.ts'
+import { requestKeys } from '../src/input.ts'
+import {
+	allOf,
+	codecs,
+	defineScopeKey,
+	ScopeRegistry,
+	type PermissionContext,
+	type ScopeValueToken,
+} from '../src/scope.ts'
 import { sha256 } from '../src/sha256.ts'
 
 const report = parsePluginDefinitionReference('package:permissions-test::Reports')
@@ -202,31 +210,45 @@ function bind(
 			compileOwner(facts.roleGrants.get(id) ?? [], [], catalog, now),
 		]),
 	)
+	const memberships = activeMemberships(subject, values, now)
+	const selected = memberships.map(({ roleId: id, expiresAt }) => ({
+		role: roles.get(id)!,
+		index: indexes.get(id)!,
+		expiresAt,
+	}))
+	sortRoles(selected)
 	const selection = {
 		context: values,
 		subject,
-		roleIndexes: indexes,
-		roles,
-		memberships: activeMemberships(subject, values, now),
+		base: indexes.get(BASE_ROLE_ID)!,
+		roles: selected,
 		now,
 		isSuperSubject,
 	}
 	const binding = bindPolicy(selection)
-	const catalogRevision = catalog.revision
 	const view = new AccessView({
 		binding,
 		catalog,
 		clock,
 		owner: account.caller,
 		subjectKey: 'account',
-		version: {
-			policyRevision: 1,
-			catalogRevision,
-			publication: f.publication,
-			revisionAtBinding: f.publication.revision,
-		},
+		policyRevision: 1,
+		publication: f.publication,
 	})
-	return { view, binding, selection }
+	return {
+		view,
+		binding,
+		direct: {
+			subject,
+			base: indexes.get(BASE_ROLE_ID)!,
+			memberships,
+			roles,
+			context: values,
+			now,
+			clock,
+			getIndex: (id: number) => indexes.get(id),
+		},
+	}
 }
 
 it('uses all four mask shapes and preserves bit 31 and unsigned words', () => {
@@ -280,6 +302,70 @@ it('validates typed scope inputs and hashes canonical UTF-8 selectors with synch
 	]) {
 		expect(sha256(payload)).toBe(createHash('sha256').update(payload).digest('hex'))
 	}
+})
+
+it('keeps context payloads scoped and validates hidden request fields', () => {
+	const scopes = new ScopeRegistry(() => {})
+	const other = new ScopeRegistry(() => {})
+	const guild = scopes.register(defineScopeKey('guild', codecs.stringId))
+	const channel = scopes.register(defineScopeKey('channel', codecs.integerId))
+	const resource = scopes.register(defineScopeKey('resource', codecs.bigintId))
+	const values = [
+		guild.value('server🌍'),
+		channel.value(7),
+		resource.value(123n),
+		scopes.defaultScope.value('test'),
+	]
+	const context = scopes.context(values)
+	values[0] = guild.value('different')
+	expect(scopes.contextResources(scopes.contextValues(context))).toEqual([
+		{ key: 'scope', value: 'test' },
+		{ key: 'guild', value: 'server🌍' },
+		{ key: 'channel', value: '7' },
+		{ key: 'resource', value: '123' },
+	])
+	expect(() => scopes.context([...values, guild.value('again')])).toThrow(/Duplicate scope key/)
+	expect(() => other.context([values[0]!])).toThrow(/another Permissions node/)
+	expect(() => other.contextValues(context)).toThrow(/another Permissions node/)
+
+	const forgedValue = Object.create(Object.getPrototypeOf(values[0]!)) as ScopeValueToken
+	const forgedContext = Object.create(Object.getPrototypeOf(context)) as PermissionContext
+	expect(() => scopes.context([forgedValue])).toThrow(TypeError)
+	expect(() => scopes.contextValues(forgedContext)).toThrow(TypeError)
+
+	const extra = Array.from({ length: 8 }, (_, index) =>
+		scopes.register(defineScopeKey(`extra-${index}`, codecs.integerId)),
+	)
+	const wide = scopes.context([...values, ...extra.map((key, index) => key.value(index))])
+	expect(scopes.contextResources(scopes.contextValues(wide))).toHaveLength(12)
+	expect(scopes.contextValues(wide).get(11)).toBe(7)
+	expect(scopes.contextValues(wide).get(12)).toBeUndefined()
+
+	const request = { subjectKey: 'account', context }
+	expect(requestKeys(scopes, request).subjectKey).toBe('account')
+	const hidden = Object.defineProperty({ ...request }, 'scope', { value: 'unknown' })
+	expect(() => requestKeys(scopes, hidden)).toThrow(/Unexpected request field: scope/)
+	const symbol = { ...request, [Symbol('extra')]: true }
+	expect(() => requestKeys(scopes, symbol)).toThrow(/Unexpected request field/)
+})
+
+it('merges overlapping memberships by latest expiry when many roles match', () => {
+	const { catalog, guild, channel } = fixture()
+	const context = catalog.scopes.contextValues(
+		catalog.scopes.context([guild.value(1), channel.value(1n)]),
+	)
+	const bindings = Array.from({ length: 12 }, (_, index) => membership(index + 2, G1, 100))
+	bindings.push(membership(2, C1, 200), membership(3, C1, 90), membership(5))
+	const subject = compileOwner([], bindings, catalog, 10)
+	const active = activeMemberships(subject, context, 10)
+	expect(active).toHaveLength(12)
+	expect(active.filter(({ roleId }) => roleId === 2)).toEqual([{ roleId: 2, expiresAt: 200 }])
+	expect(active.filter(({ roleId }) => roleId === 3)).toEqual([{ roleId: 3, expiresAt: 100 }])
+	expect(
+		activeMemberships(subject, context, 100)
+			.map(({ roleId }) => roleId)
+			.toSorted((a, b) => a - b),
+	).toEqual([2, 5])
 })
 
 it('locks six layers and uses the latest effective expiry among winning denies', () => {
@@ -363,6 +449,34 @@ it('compares ranks strictly, including zero, and rejects stale comparison target
 	expect(() => zero.outranks(normal)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 })
 
+it('keeps batched word results scoped to a fresh view even when a filter callback advances time', () => {
+	const f = fixture()
+	let now = 1
+	const view = bind(
+		f,
+		{
+			direct: [grant(f.actions[0]!, '*', 'allow', [], 2)],
+			members: [],
+			roleGrants: new Map(),
+		},
+		{},
+		() => now,
+	).view
+	const offsets = [0, 32, 64, 0]
+	const handles = offsets.map((index) => f.handles[index]!)
+	const expected = handles.map((handle) => view.can(handle))
+	expect(view.checkMany(handles)).toEqual(expected)
+	expect(view.filterAllowed(offsets, (index) => f.handles[index]!)).toEqual(
+		offsets.filter((_, index) => expected[index]),
+	)
+	expect(() =>
+		view.filterAllowed(offsets, (index) => {
+			if (index === 32) now = 2
+			return f.handles[index]!
+		}),
+	).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+})
+
 describe('seeded exhaustive scan oracle', () => {
 	for (const seed of [1, 77, 20261127]) {
 		it(`compares every action across contexts and expiry boundaries for seed ${seed}`, () => {
@@ -418,7 +532,7 @@ describe('seeded exhaustive scan oracle', () => {
 					const context = { ...(guild && { guild }), ...(channel && { channel }) }
 					for (const now of [99, 100, 109, 110, 200]) {
 						const root = now === 109 && guild === '3'
-						const { view, binding, selection } = bind(f, facts, context, () => now, root)
+						const { view, binding, direct } = bind(f, facts, context, () => now, root)
 						const decisions = f.actions.map((action) => oracle(facts, action, context, now, root))
 						const expected = decisions.map(({ allowed }) => allowed)
 						const many = view.checkMany(f.handles)
@@ -429,7 +543,7 @@ describe('seeded exhaustive scan oracle', () => {
 							now,
 							cached: f.handles.map((handle) => view.can(handle)),
 							many,
-							direct: f.actions.map((action) => directCan(selection, action)),
+							direct: f.actions.map((action) => root || directCan(direct, action)),
 							all: f.actions.map(({ word, bit }) => root || (allWords[word]! & bit) !== 0),
 							decisions: f.handles.map((handle) => view.decide(handle)),
 						}

@@ -1,23 +1,30 @@
 import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
-import type { PermissionEffect, PermissionOwner } from './contracts.ts'
+import type { PermissionEffect, PermissionOwner, PermissionRequest } from './contracts.ts'
+import type { ScopeRegistry } from './scope.ts'
 
-export function fields(input: unknown, names: string, label = 'request'): void {
+function requirePlainObject(input: unknown, label: string): asserts input is object {
 	if (!input || typeof input !== 'object') throw new TypeError(`${label} must be an object`)
 	const prototype = Object.getPrototypeOf(input)
 	if (prototype !== Object.prototype && prototype !== null)
 		throw new TypeError(`${label} must be a plain object`)
+}
+
+export function fields(input: unknown, names: string, label = 'request'): void {
+	requirePlainObject(input, label)
 	for (const key of Reflect.ownKeys(input)) {
 		if (typeof key !== 'string' || !key || key.includes(' ') || !names.includes(` ${key} `))
 			throw new TypeError(`Unexpected ${label} field: ${String(key)}`)
 	}
 }
 
+const nativeIsWellFormed = String.prototype.isWellFormed
+
 export function isText(value: unknown): value is string {
 	return (
 		typeof value === 'string' &&
 		value.length > 0 &&
-		!/[\ud800-\udfff]/u.test(value) &&
-		!value.includes('\0')
+		!value.includes('\0') &&
+		(nativeIsWellFormed ? nativeIsWellFormed.call(value) : !/[\ud800-\udfff]/u.test(value))
 	)
 }
 
@@ -72,6 +79,21 @@ export function requestSignal(signal: AbortSignal | undefined): AbortSignal | un
 		signal.throwIfAborted()
 	}
 	return signal
+}
+
+export function requestKeys(scopes: ScopeRegistry, input: PermissionRequest) {
+	requirePlainObject(input, 'request')
+	const names = Reflect.ownKeys(input)
+	for (let index = 0; index < names.length; index++) {
+		const key = names[index]
+		if (key !== 'subjectKey' && key !== 'context' && key !== 'signal')
+			throw new TypeError(`Unexpected request field: ${String(key)}`)
+	}
+	return {
+		subjectKey: textKey(input.subjectKey, 'subjectKey'),
+		context: scopes.contextValues(input.context),
+		signal: requestSignal(input.signal),
+	}
 }
 
 export function compareText(a: string, b: string): number {

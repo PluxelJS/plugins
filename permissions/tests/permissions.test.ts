@@ -414,6 +414,7 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 	try {
 		await started.promise
 		const halfHot = reports.access(request)
+		const halfHotCan = reports.can(request)
 		const cold = reports.access({ subjectKey: 'cold' })
 		expect(await reports.access({ subjectKey: 'hot' })).toMatchObject({ policyRevision: 3 })
 		expect(await reports.can({ subjectKey: 'hot' })).toBe(true)
@@ -422,6 +423,7 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 		expect(saved(await writing).policyRevision).toBe(4)
 		const rebound = await halfHot
 		expect(rebound.can(reports.exportAction)).toBe(true)
+		expect(await halfHotCan).toBe(true)
 		expect(await cold).toMatchObject({ policyRevision: 4 })
 	} finally {
 		release.resolve()

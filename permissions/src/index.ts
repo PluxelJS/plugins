@@ -43,7 +43,7 @@ import {
 	integer,
 	InvalidPolicy,
 	permissionOwner,
-	requestSignal,
+	requestKeys,
 	revision as expectedPolicyRevision,
 	roleId,
 	textKey,
@@ -64,7 +64,7 @@ import {
 	validateChanges,
 } from './policy-input.ts'
 import { PolicyStore, storedOwner } from './policy-store.ts'
-import { PermissionRuntime, publicRole, type RequestKeys } from './runtime.ts'
+import { PermissionRuntime, publicRole } from './runtime.ts'
 import type {
 	PermissionContext,
 	ScopeKey,
@@ -167,13 +167,13 @@ export class Permissions extends BasePlugin {
 	async can(handle: PermissionHandle, request: PermissionRequest): Promise<boolean> {
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		const registration = runtime.catalog.registration(handle, this.ctx.caller)
-		return runtime.can(registration, requestKeys(runtime, request))
+		return runtime.can(registration, requestKeys(runtime.catalog.scopes, request))
 	}
 
 	/** Bind a synchronous view for the current event. Reacquire it after it becomes stale. */
 	async access(request: PermissionRequest): Promise<PermissionAccess> {
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		return runtime.access(requestKeys(runtime, request), this.ctx.caller)
+		return runtime.access(requestKeys(runtime.catalog.scopes, request), this.ctx.caller)
 	}
 
 	explain(input: PermissionAddress & PermissionRequest): Promise<PermissionExplanation> {
@@ -184,7 +184,7 @@ export class Permissions extends BasePlugin {
 			runtime,
 			definitionKey(definition),
 			parseAction(action),
-			requestKeys(runtime, request),
+			requestKeys(runtime.catalog.scopes, request),
 		)
 	}
 
@@ -196,7 +196,7 @@ export class Permissions extends BasePlugin {
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		return effectivePermissions(
 			runtime,
-			requestKeys(runtime, request),
+			requestKeys(runtime.catalog.scopes, request),
 			definition === undefined ? undefined : definitionKey(definition),
 		)
 	}
@@ -567,15 +567,6 @@ export class Permissions extends BasePlugin {
 				),
 			}
 		})
-	}
-}
-
-function requestKeys(runtime: PermissionRuntime, input: PermissionRequest): RequestKeys {
-	fields(input, ' subjectKey context signal ')
-	return {
-		subjectKey: textKey(input.subjectKey, 'subjectKey'),
-		context: runtime.catalog.scopes.contextValues(input.context),
-		signal: requestSignal(input.signal),
 	}
 }
 

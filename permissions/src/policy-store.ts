@@ -76,7 +76,7 @@ interface MembershipQuery {
 
 export interface StoredEdit {
 	readonly revision: number
-	readonly affected: ReadonlySet<string>
+	readonly affected: ReadonlySet<OwnerKey>
 }
 
 export function storedOwner(owner: PermissionOwner): StoredOwner {
@@ -86,8 +86,10 @@ export function storedOwner(owner: PermissionOwner): StoredOwner {
 	}
 }
 
-export function ownerKey(owner: StoredOwner): string {
-	return `${owner.ownerKind}:${owner.ownerId}`
+export type OwnerKey = string | number
+
+export function ownerKey(owner: StoredOwner): OwnerKey {
+	return owner.ownerKind === 'role' ? Number(owner.ownerId) : owner.ownerId
 }
 
 export function subjectOwner(subjectKey: string): StoredOwner {
@@ -313,7 +315,7 @@ export class PolicyStore {
 			if (grantOwners.length > 0) writes.push(db.delete(G).where(and(grants, fence)))
 			if (subjects.length > 0) writes.push(db.delete(M).where(and(memberships, fence)))
 			const affected = new Set(grantOwners.map(ownerKey))
-			for (const { subjectKey } of subjects) affected.add(ownerKey(subjectOwner(subjectKey)))
+			for (const { subjectKey } of subjects) affected.add(subjectKey)
 			const committed = await commit(db, expected, writes)
 			return { revision: committed.revision, affected }
 		})
@@ -544,7 +546,7 @@ async function apply(
 	const grantsByKey = new Map(grants.map((row) => [grantKey(row), row]))
 	const membersById = new Map(memberships.map((row) => [row.membershipId, row]))
 	const membersByKey = new Map(memberships.map((row) => [membershipKey(row), row]))
-	const affected = new Set<string>()
+	const affected = new Set<OwnerKey>()
 	const seen = new Set<string>()
 	const grantDeletes: number[] = []
 	const memberDeletes: number[] = []
@@ -607,7 +609,7 @@ async function apply(
 				)
 				if (old) {
 					memberDeletes.push(old.membershipId)
-					affected.add(ownerKey(subjectOwner(old.subjectKey)))
+					affected.add(old.subjectKey)
 				}
 				break
 			}
@@ -620,7 +622,7 @@ async function apply(
 					throw new Error('Permissions selector hash collision')
 				if (!old || old.expiresAt !== row.expiresAt) {
 					memberSets.push(row)
-					affected.add(ownerKey(subjectOwner(row.subjectKey)))
+					affected.add(row.subjectKey)
 				}
 				break
 			}

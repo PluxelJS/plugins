@@ -128,6 +128,8 @@ Worker 保留 NodeCompiler、最新成功 document 与文件内容索引。物�
 
 `/tiptap/document` 与 `/tiptap/document/react` 通过纯文档树和引用目录接线。宿主同步按差异替换并保留原生选区。默认本地历史与显式远端历史按装配选择。`/document/react` 持有页图跟随、原生内部链接、滚动与高亮，页内矩形命中与 `/browser` 共用。宿主提供页图 URL、当前修订与面板打开行为。预览在草稿或修订过期时暂停原有几何交互。
 
+右键或键盘打开格式面板时，控件取得焦点，正文以 ProseMirror 装饰显示当前文字选区。格式命令使用同一原生选区，面板关闭即撤掉这层高亮。
+
 native 输出源于同次排版。实际纳入编译的工作区源码产生跨度，包括通过 `/inputs/` 文件表提交的章节。标签目标来自 native introspector，链接矩形与 Position/Location/URL 来自 `FrameItem::Link`。宿主按该次快照的已公开路径映射成章和编辑器位置，固定目标可只对应页内坐标。章节跟随使用同修订的实际映射区间或相邻段尾光标，跨过不可见内容时保留阅读位置。`document/types.ts` 定义编辑位置、引用与导航 DTO。
 
 文件工作区以磁盘文件快照和 CAS 提交为存储边界。浏览器示例保存普通文件表；外部消费者 [Electron Studio](https://github.com/PluxelJS/lab/tree/main/experiments/electron-studio) 的工作区、存储与桌面验收由 Pluxel Lab 维护。它们共享 source 核心，不能用隔离 test host 证明在线状态。

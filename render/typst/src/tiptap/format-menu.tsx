@@ -1,14 +1,24 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react'
 import { posToDOMRect, type ChainedCommands, type Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import {
 	NodeSelection,
+	Plugin,
 	PluginKey,
 	Selection,
 	TextSelection,
 	type Transaction,
 } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { useEditorState } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { EditorUi, Icon, ToolButton, allowedMark, allowedNode, canEdit } from './editor-ui'
@@ -401,9 +411,11 @@ function FormatTools({ editor }: { editor: Editor }) {
 			</div>
 			<div role="group" aria-label="段落格式" className="typst-format-paragraph">
 				<BlockPicker editor={editor} />
-				<ListTools editor={editor} />
 				<AlignmentPicker editor={editor} />
-				<ListIndentTools editor={editor} />
+				<div className="typst-format-list">
+					<ListTools editor={editor} />
+					<ListIndentTools editor={editor} />
+				</div>
 			</div>
 			{allowedMark(ui, editor, 'textStyle') && (
 				<TypographyTools
@@ -531,7 +543,7 @@ export function FormatContextMenu({ editor }: { editor: Editor }) {
 				if (!active.current || !focusPending.current) return
 				focusPending.current = false
 				const first = dialog.current?.querySelector<HTMLElement>(
-					'.typst-link-form input:not(:disabled), .typst-format-tools button:not(:disabled), .typst-table-style-controls button:not(:disabled), .typst-table-actions button:not(:disabled)',
+					'.typst-link-form input:not(:disabled), .typst-format-tools :is(button, select):not(:disabled), .typst-table-style-controls button:not(:disabled), .typst-table-actions button:not(:disabled)',
 				)
 				;(first ?? dialog.current)?.focus({ preventScroll: true })
 			},
@@ -559,6 +571,12 @@ export function FormatContextMenu({ editor }: { editor: Editor }) {
 	useEffect(() => {
 		if (!canOpen()) close()
 	}, [ui, canOpen, close])
+	useLayoutEffect(() => {
+		if (!open || editor.isDestroyed) return
+		const dom = editor.view.dom
+		dom.classList.add('typst-format-open')
+		return () => dom.classList.remove('typst-format-open')
+	}, [editor, open])
 	useEffect(() => {
 		if (!open || !dialog.current) return
 		const observer = new ResizeObserver(() => {
@@ -574,6 +592,22 @@ export function FormatContextMenu({ editor }: { editor: Editor }) {
 		const dom = editor.view.dom
 		const document = dom.ownerDocument
 		const window = document.defaultView!
+		const selectionHighlight = new PluginKey('typstFormatSelection')
+		// The dialog takes browser focus. Draw the current editor selection while it is open.
+		editor.registerPlugin(
+			new Plugin({
+				key: selectionHighlight,
+				props: {
+					decorations({ doc, selection }) {
+						if (!active.current || !(selection instanceof TextSelection) || selection.empty)
+							return null
+						return DecorationSet.create(doc, [
+							Decoration.inline(selection.from, selection.to, { class: 'typst-selection' }),
+						])
+					},
+				},
+			}),
+		)
 		const nativeInput = (event: Event) =>
 			event.target instanceof Element &&
 			Boolean(event.target.closest('.typst-content-block, input, textarea, select'))
@@ -732,6 +766,7 @@ export function FormatContextMenu({ editor }: { editor: Editor }) {
 			document.removeEventListener('keydown', escape)
 			window.removeEventListener('blur', blur)
 			editor.off('transaction', changed)
+			editor.unregisterPlugin(selectionHighlight)
 		}
 	}, [canOpen, close, editor, openAt])
 	const table = selectedTable(editor.state.selection)

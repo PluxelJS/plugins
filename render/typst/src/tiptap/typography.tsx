@@ -434,8 +434,7 @@ export function TypographyTools(props: TypographyProps & { fontFamilies: readonl
 			<button
 				type="button"
 				className="typst-tool-button typst-typography-reset"
-				aria-label="清除排版"
-				title="清除字体、字号、文字颜色与背景颜色，保留其他格式"
+				title="恢复模板的字体、字号、文字颜色和底色"
 				disabled={disabled || !Object.values(attributes).some((value) => value !== '')}
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={() => {
@@ -443,7 +442,7 @@ export function TypographyTools(props: TypographyProps & { fontFamilies: readonl
 						chain().unsetMark('textStyle').run()
 				}}
 			>
-				清除排版
+				恢复模板排版
 			</button>
 		</div>
 	)

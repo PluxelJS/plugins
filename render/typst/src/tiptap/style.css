@@ -184,12 +184,14 @@
 .typst-typography {
 	display: grid;
 	gap: 8px;
-	padding: 8px 0;
+	padding-top: 8px;
 }
 .typst-typography > .typst-tool-group {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+	gap: 4px 8px;
 	padding: 0;
 	border: 0;
-	justify-content: space-between;
 }
 .typst-type-picker {
 	display: flex;
@@ -391,6 +393,7 @@
 	color: var(--typst-text);
 }
 .typst-typography .typst-typography-reset {
+	justify-self: start;
 	font-size: 11px;
 	color: var(--typst-muted);
 }
@@ -602,8 +605,11 @@
 	background: #bbd3ff85;
 }
 
-.typst-editor-content .typst-selection {
-	background: #93b4e94d;
+.typst-editor-content .typst-format-open:not(:focus-within) .typst-selection {
+	background-color: light-dark(#bdd6ff, #355885);
+}
+.typst-editor-content .typst-format-open:not(:focus-within) .typst-selection::selection {
+	background-color: transparent;
 }
 .typst-editor-content .ProseMirror-selectednode:not(.typst-content-block) {
 	outline: 2px solid #93b4e9;
@@ -1083,11 +1089,33 @@
 .typst-format-marks .typst-tool-button {
 	flex: 1;
 }
-.typst-format-paragraph .typst-block-picker {
-	flex: 1;
+.typst-format-paragraph .typst-block-picker,
+.typst-format-paragraph .typst-alignment-picker {
+	flex: 1 1 106px;
+	min-width: 0;
 }
-.typst-format-paragraph select {
-	max-width: none;
+.typst-format-paragraph .typst-block-picker {
+	border: 1px solid var(--typst-border);
+}
+.typst-format-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+}
+.typst-format-list:empty {
+	display: none;
+}
+.typst-format-context .typst-type-picker {
+	min-width: 0;
+	margin: 0;
+	white-space: nowrap;
+}
+.typst-format-context .typst-type-picker select {
+	width: 100%;
+	height: auto;
+	min-height: 30px;
+	padding: 4px 6px;
+	border-color: var(--typst-border);
 }
 .typst-format-trigger,
 .typst-insert-trigger {

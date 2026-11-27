@@ -10,7 +10,7 @@ jobs:
   verify:
     permissions:
       contents: read
-    uses: PluxelJS/pluxel/.github/workflows/plugin-build.yml@081913cc08e1b852f302c094a55c014bacf23178
+    uses: PluxelJS/pluxel/.github/workflows/plugin-build.yml@b484abebad6ac5b150ce7e4414e62d440d271e67
     with:
-      framework-ref: 081913cc08e1b852f302c094a55c014bacf23178
+      framework-ref: b484abebad6ac5b150ce7e4414e62d440d271e67
       pack-artifact: false

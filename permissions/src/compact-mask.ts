@@ -65,7 +65,7 @@ function sparseOffset(data: Uint32Array, word: number): number {
 		return -1
 	}
 	let left = 0
-	let right = data.length / 3 - 1
+	let right = ((data.length / 3) >>> 0) - 1
 	while (left <= right) {
 		const middle = (left + right) >>> 1
 		const offset = middle * 3
@@ -109,7 +109,7 @@ export function visitMaskWords(
 	if (mask.kind === INLINE) visit(mask.word0, mask.allow0, mask.deny0)
 	if (mask.kind === DENSE) {
 		const data = mask.data!
-		for (let i = 0; i < data.length; i += 2) visit(mask.word0 + i / 2, data[i]!, data[i + 1]!)
+		for (let i = 0; i < data.length; i += 2) visit(mask.word0 + (i >>> 1), data[i]!, data[i + 1]!)
 	}
 	if (mask.kind === SPARSE) {
 		const data = mask.data!

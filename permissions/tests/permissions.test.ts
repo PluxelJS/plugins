@@ -431,6 +431,49 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 	}
 })
 
+it('keeps decisive subject rules independent of cold role indexes', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
+	const permissions = host.require(Permissions.nodeAddress())
+	const reports = host.require(Reports.nodeAddress())
+	const role = saved(await permissions.createRole({ name: 'Reader', rank: 0, expectedRevision: 0 }))
+	const rule = { definition: definition(), pattern: 'report.export' } as const
+	saved(
+		await permissions.applyChanges({
+			expectedRevision: 1,
+			changes: [
+				{ kind: 'assign-role', subjectKey, roleId: role.roleId },
+				{ kind: 'set-grant', ...rule, owner: subject, effect: 'allow' },
+				{
+					kind: 'set-grant',
+					...rule,
+					owner: { kind: 'role', roleId: role.roleId },
+					effect: 'deny',
+				},
+			],
+		}),
+	)
+	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
+	expect(await reports.can(request)).toBe(true)
+	expect(read.mock.calls.map(([owners]) => owners)).toEqual([
+		[{ ownerKind: 'subject', ownerId: subjectKey }],
+	])
+	read.mockClear()
+	expect(await reports.can(request)).toBe(true)
+	expect(read).not.toHaveBeenCalled()
+
+	const view = await reports.access(request)
+	expect(view.can(reports.exportAction)).toBe(true)
+	expect(view.hasRole(role.roleId)).toBe(true)
+	expect(view.roles().map(({ roleId }) => roleId)).toEqual([role.roleId, BASE_ROLE_ID])
+	expect(view.maxRank()).toBe(0)
+	expect(read.mock.calls.flatMap(([owners]) => owners).map(({ ownerKind }) => ownerKind)).toEqual([
+		'role',
+		'role',
+	])
+})
+
 it('cancels one subscriber, discards an old single-flight across a commit, and drains an admitted read on stop', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)

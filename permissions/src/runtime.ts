@@ -19,7 +19,8 @@ import {
 	AccessView,
 	bindPolicy,
 	sortRoles,
-	directCan,
+	canFromRoles,
+	ownerEffect,
 	type BindingInput,
 	type BoundPolicy,
 	type SelectedRole,
@@ -81,6 +82,7 @@ const RETRY = Symbol('Permissions read crossed a publication boundary')
 const ATTEMPTS = 3
 const MAX_PENDING_WRITES = 128
 const NO_ROLES: readonly SelectedRole[] = []
+const NO_ROLE_INDEXES: readonly OwnerIndex[] = []
 
 export function publicRole(row: StoredRole): PermissionRole {
 	return Object.freeze({ ...row, isBase: row.roleId === BASE_ROLE_ID })
@@ -174,22 +176,19 @@ export class PermissionRuntime {
 		if (this.isSuperSubject(subjectKey)) return true
 		const action = registration.action
 		const subject = this.#cache.get(subjectKey)
-		const base = this.#cachedRole(BASE_ROLE_ID)
-		if (subject && base && !('oversized' in subject)) {
-			const now = this.selectionTime(subject, base)
-			const memberships = activeMemberships(subject, context, now)
-			const allowed = directCan(
-				{
-					subject,
-					base,
-					memberships,
-					roles: snapshot.roles,
-					context,
-					now,
-					getIndex: this.#cachedRole,
-					clock: this.clock,
-				},
+		if (subject && !('oversized' in subject)) {
+			let now = subject.hasTimed ? this.clock() : -Infinity
+			const direct = ownerEffect(subject, context, now, action.word, action.bit)
+			if (direct !== 0) return direct === 1
+			if (now === -Infinity && subject.memberships.hasTimed) now = this.clock()
+			const allowed = canFromRoles(
 				action,
+				context,
+				now,
+				activeMemberships(subject, context, now),
+				snapshot.roles,
+				this.#cachedRole,
+				this.clock,
 			)
 			if (allowed !== undefined) return allowed
 		}
@@ -200,24 +199,29 @@ export class PermissionRuntime {
 					stamp,
 					request,
 					action,
-					({ subject: loadedSubject, base: loadedBase, memberships, indexes, now }) => {
+					({ subject: loadedSubject, memberships, indexes, now }) => {
 						if (!registration.active) return false
-						const allowed = directCan(
-							{
-								subject: loadedSubject,
-								base: loadedBase,
-								memberships,
-								roles: stamp.snapshot.roles,
-								context,
-								now,
-								getIndex: (_id, offset) => indexes[offset],
-								clock: this.clock,
-							},
+						if (loadedSubject.hasTimed) {
+							const direct = ownerEffect(loadedSubject, context, now, action.word, action.bit)
+							if (direct !== 0) return direct === 1
+						}
+						const allowed = canFromRoles(
 							action,
+							context,
+							now,
+							memberships,
+							stamp.snapshot.roles,
+							(_id, offset) => indexes[offset],
+							this.clock,
 						)
 						if (allowed === undefined)
 							throw new Error('Permissions read did not load an active role')
 						return allowed
+					},
+					(loadedSubject, now) => {
+						if (!registration.active) return false
+						const direct = ownerEffect(loadedSubject, context, now, action.word, action.bit)
+						return direct === 0 ? undefined : direct === 1
 					},
 				),
 			signal,
@@ -276,15 +280,15 @@ export class PermissionRuntime {
 		policyRevision: number,
 		binding: BoundPolicy,
 	): AccessView {
-		return new AccessView({
-			subjectKey: request.subjectKey,
+		return new AccessView(
+			request.subjectKey,
 			binding,
+			this.catalog,
 			owner,
-			catalog: this.catalog,
 			policyRevision,
-			publication: this.#publication,
-			clock: this.clock,
-		})
+			this.#publication,
+			this.clock,
+		)
 	}
 
 	async mutate<T extends PermissionEditReceipt>(
@@ -423,18 +427,28 @@ export class PermissionRuntime {
 		let now = this.selectionTime(subject, base)
 		const memberships = activeMemberships(subject, context, now)
 		if (memberships.length === 0)
-			return { subject, base, roles: NO_ROLES, context, now, isSuperSubject }
+			return {
+				subject,
+				base,
+				roles: NO_ROLES,
+				roleIndexes: NO_ROLE_INDEXES,
+				context,
+				now,
+				isSuperSubject,
+			}
 		const roles: SelectedRole[] = []
+		const roleIndexes: OwnerIndex[] = []
 		for (const { roleId: id, expiresAt } of memberships) {
 			const index = this.#cachedRole(id)
 			if (!index) return
 			const role = snapshot.roles.get(id)
 			if (!role) throw new Error('Permissions snapshot is missing an active role')
-			roles.push({ role, index, expiresAt })
+			roles.push({ role, expiresAt, source: roleIndexes.length })
+			roleIndexes.push(index)
 			if (now === -Infinity && index.hasTimed) now = this.clock()
 		}
 		sortRoles(roles)
-		return { subject, base, roles, context, now, isSuperSubject }
+		return { subject, base, roles, roleIndexes, context, now, isSuperSubject }
 	}
 
 	private async loadCold<T>(
@@ -442,11 +456,15 @@ export class PermissionRuntime {
 		request: RequestKeys,
 		action: ActionSlot | undefined,
 		project: (owners: ColdOwners) => T,
+		beforeRoles?: (subject: OwnerIndex, now: number) => T | undefined,
 	): Promise<T> {
 		const [loaded] = await this.indexes(stamp, [subjectOwner(request.subjectKey)], request, action)
 		this.verify(stamp)
 		const subject = loaded!
-		const memberships = activeMemberships(subject, request.context, this.clock())
+		const now = this.clock()
+		const direct = beforeRoles?.(subject, now)
+		if (direct !== undefined) return direct
+		const memberships = activeMemberships(subject, request.context, now)
 		const owners = memberships.map(({ roleId }) => roleOwner(roleId))
 		owners.push(roleOwner(BASE_ROLE_ID))
 		const indexes = await this.indexes(stamp, owners, request, action)
@@ -472,10 +490,10 @@ export class PermissionRuntime {
 			if (now >= expiresAt) continue
 			const role = snapshot.roles.get(roleId)
 			if (!role) throw new Error('Permissions snapshot is missing an active role')
-			roles.push({ role, index: indexes[offset]!, expiresAt })
+			roles.push({ role, expiresAt, source: offset })
 		}
 		sortRoles(roles)
-		return bindPolicy({ subject, base, roles, context, now, isSuperSubject })
+		return bindPolicy({ subject, base, roles, roleIndexes: indexes, context, now, isSuperSubject })
 	}
 
 	private async indexes(

@@ -21,8 +21,8 @@ import type { ContextValues } from './scope.ts'
 
 export interface SelectedRole {
 	readonly role: PermissionRole
-	readonly index: OwnerIndex
 	readonly expiresAt: number
+	readonly source: number
 }
 
 function compareRoles(a: SelectedRole, b: SelectedRole): number {
@@ -47,7 +47,7 @@ export function sortRoles(roles: SelectedRole[]): void {
 
 export interface BoundPolicy {
 	readonly tiers: readonly SourceTier[]
-	readonly explicitRoles: readonly ActiveRole[]
+	readonly explicitRoles: readonly SelectedRole[]
 	readonly maxRank: number | null
 	readonly isSuperSubject: boolean
 	readonly expiresAt: number
@@ -58,6 +58,7 @@ export interface BindingInput {
 	readonly base: OwnerIndex
 	/** Explicit roles in descending decision order. */
 	readonly roles: readonly SelectedRole[]
+	readonly roleIndexes: readonly OwnerIndex[]
 	readonly context: ContextValues
 	readonly now: number
 	readonly isSuperSubject: boolean
@@ -66,7 +67,6 @@ export interface BindingInput {
 const BASE_ONLY_ROLES: readonly ActiveRole[] = Object.freeze([
 	Object.freeze({ roleId: BASE_ROLE_ID, rank: null, expiresAt: Infinity, isBase: true }),
 ])
-const NO_EXPLICIT_ROLES: readonly ActiveRole[] = []
 
 class TierBuilder implements SourceTier {
 	readonly masks: CompactMask[] = []
@@ -101,7 +101,7 @@ function ownerTiers(index: OwnerIndex, context: ContextValues, now: number): rea
 }
 
 export function bindPolicy(input: BindingInput): BoundPolicy {
-	const { subject, base, roles, context, now, isSuperSubject } = input
+	const { subject, base, roles, roleIndexes, context, now, isSuperSubject } = input
 	const subjectTiers = ownerTiers(subject, context, now)
 	const baseTiers = ownerTiers(base, context, now)
 	let expiresAt = Math.min(
@@ -115,29 +115,34 @@ export function bindPolicy(input: BindingInput): BoundPolicy {
 				: baseTiers.length === 0
 					? subjectTiers
 					: [subjectTiers[0]!, baseTiers[0]!]
-		return { tiers, explicitRoles: NO_EXPLICIT_ROLES, expiresAt, maxRank: null, isSuperSubject }
+		return { tiers, explicitRoles: roles, expiresAt, maxRank: null, isSuperSubject }
 	}
 
 	const tiers = subjectTiers.slice()
-	const explicitRoles: ActiveRole[] = []
-	let maxRank: number | null = null
-	let tier = new TierBuilder()
-	let level = roles[0]!.role.rank ?? 0
-	for (const { role, index, expiresAt: until } of roles) {
-		const { roleId: id, rank } = role
-		if ((rank ?? 0) !== level) {
+	const maxRank = roles.find(({ role }) => role.rank !== null)?.role.rank ?? null
+	for (let first = 0; first < roles.length;) {
+		const selected = roles[first]!
+		const level = selected.role.rank ?? 0
+		let next = first + 1
+		while (next < roles.length && (roles[next]!.role.rank ?? 0) === level) next++
+		const index = roleIndexes[selected.source]!
+		if (next === first + 1 && selected.expiresAt === Infinity && !index.hasConditional) {
+			const tier = index.globalTiers[0]
+			if (tier) tiers.push(tier)
+		} else {
+			const tier = new TierBuilder()
+			for (let offset = first; offset < next; offset++) {
+				const { source, expiresAt: until } = roles[offset]!
+				tier.collect(roleIndexes[source]!, context, now, until)
+				expiresAt = Math.min(expiresAt, until)
+			}
 			if (tier.masks.length > 0) tiers.push(tier)
-			tier = new TierBuilder()
-			level = rank ?? 0
+			expiresAt = Math.min(expiresAt, tier.expiresAt)
 		}
-		explicitRoles.push({ roleId: id, rank, expiresAt: until, isBase: false })
-		if (rank !== null && maxRank === null) maxRank = rank
-		tier.collect(index, context, now, until)
-		expiresAt = Math.min(expiresAt, until, tier.expiresAt)
+		first = next
 	}
-	if (tier.masks.length > 0) tiers.push(tier)
 	if (baseTiers.length > 0) tiers.push(baseTiers[0]!)
-	return { tiers, explicitRoles, expiresAt, maxRank, isSuperSubject }
+	return { tiers, explicitRoles: roles, expiresAt, maxRank, isSuperSubject }
 }
 
 /** -1 denies, 0 leaves the bit unset, and 1 allows. */
@@ -154,7 +159,7 @@ function maskEffect(mask: CompactMask, word: number, bit: number): -1 | 0 | 1 {
 	return (data[offset]! & bit) !== 0 ? 1 : 0
 }
 
-function ownerEffect(
+export function ownerEffect(
 	index: OwnerIndex,
 	context: ContextValues,
 	now: number,
@@ -173,24 +178,19 @@ function ownerEffect(
 	return denied ? -1 : allowed ? 1 : 0
 }
 
-interface DirectInput {
-	readonly subject: OwnerIndex
-	readonly base: OwnerIndex
-	readonly memberships: readonly RoleMembership[]
-	readonly roles: ReadonlyMap<number, PermissionRole>
-	readonly getIndex: (roleId: number, offset: number) => OwnerIndex | undefined
-	readonly context: ContextValues
-	readonly now: number
-	readonly clock: () => number
-}
-
 /** Finds the highest responding rank while checking that every active role is available. */
-export function directCan(input: DirectInput, action: ActionSlot): boolean | undefined {
-	const { subject, base, memberships, roles, context, getIndex } = input
+export function canFromRoles(
+	action: ActionSlot,
+	context: ContextValues,
+	now: number,
+	memberships: readonly RoleMembership[],
+	roles: ReadonlyMap<number, PermissionRole>,
+	getIndex: (roleId: number, offset: number) => OwnerIndex | undefined,
+	clock: () => number,
+): boolean | undefined {
+	const base = getIndex(BASE_ROLE_ID, memberships.length)
+	if (!base) return undefined
 	const { word, bit } = action
-	let now = input.now
-	const direct = ownerEffect(subject, context, now, word, bit)
-
 	let bestRank = -1
 	let winner = 0
 	for (let offset = 0; offset < memberships.length; offset++) {
@@ -198,21 +198,20 @@ export function directCan(input: DirectInput, action: ActionSlot): boolean | und
 		if (now >= expiresAt) continue
 		const index = getIndex(id, offset)
 		if (!index) return undefined
-		if (direct !== 0) continue
 		const role = roles.get(id)
 		if (!role) throw new Error('Permissions snapshot is missing an active role')
 		const rank = role.rank ?? 0
 		if (rank < bestRank || (rank === bestRank && winner === -1)) continue
 
-		if (now === -Infinity && index.hasTimed) now = input.clock()
+		if (now === -Infinity && index.hasTimed) now = clock()
 		const effect = ownerEffect(index, context, now, word, bit)
 		if (effect !== 0) {
 			bestRank = rank
 			winner = effect
 		}
 	}
-	if (direct !== 0) return direct === 1
 	if (winner !== 0) return winner === 1
+	if (now === -Infinity && base.hasTimed) now = clock()
 	const baseEffect = ownerEffect(base, context, now, word, bit)
 	return baseEffect === 0 ? action.defaultAllow : baseEffect === 1
 }
@@ -316,14 +315,12 @@ export function effectiveWords(tiers: readonly SourceTier[], defaults: Uint32Arr
 	return result
 }
 
-interface ViewInput {
-	readonly subjectKey: string
-	readonly binding: BoundPolicy
-	readonly catalog: PermissionCatalog
-	readonly owner: Context | undefined
-	readonly policyRevision: number
-	readonly publication: { readonly revision: number }
-	readonly clock: () => number
+class BatchWords {
+	word0 = -1
+	word1 = -1
+	value0 = 0
+	value1 = 0
+	overflow: Map<number, number> | undefined
 }
 
 export class AccessView implements PermissionAccess {
@@ -332,7 +329,7 @@ export class AccessView implements PermissionAccess {
 	readonly #catalogRevision: number
 	readonly #catalog: PermissionCatalog
 	readonly #owner: Context | undefined
-	readonly #publication: ViewInput['publication']
+	readonly #publication: { readonly revision: number }
 	readonly #revisionAtBinding: number
 	readonly #clock: () => number
 	readonly #tiers: readonly SourceTier[]
@@ -340,7 +337,7 @@ export class AccessView implements PermissionAccess {
 	readonly #expiresAt: number
 	readonly #isSuperSubject: boolean
 	readonly #maxRank: number | null
-	readonly #explicitRoles: readonly ActiveRole[]
+	readonly #explicitRoles: readonly SelectedRole[]
 	#publicRoles: readonly ActiveRole[] | undefined
 	// Word IDs are validity markers, so zero is a cacheable value.
 	#word0 = -1
@@ -348,15 +345,15 @@ export class AccessView implements PermissionAccess {
 	#word1 = -1
 	#value1 = 0
 
-	constructor({
-		subjectKey,
-		binding,
-		catalog,
-		owner,
-		policyRevision,
-		publication,
-		clock,
-	}: ViewInput) {
+	constructor(
+		subjectKey: string,
+		binding: BoundPolicy,
+		catalog: PermissionCatalog,
+		owner: Context | undefined,
+		policyRevision: number,
+		publication: { readonly revision: number },
+		clock: () => number,
+	) {
 		this.#subjectKey = subjectKey
 		this.#policyRevision = policyRevision
 		this.#catalogRevision = catalog.revision
@@ -434,93 +431,94 @@ export class AccessView implements PermissionAccess {
 		return decide(this.#tiers, registration.action)
 	}
 
-	#batch(items: readonly PermissionHandle[]): boolean[]
-	#batch<T>(items: readonly T[], permissionOf: (item: T) => PermissionHandle): T[]
-	#batch<T>(
-		items: readonly (T | PermissionHandle)[],
-		permissionOf?: (item: T) => PermissionHandle,
-	): (T | boolean)[] {
-		this.#assertFresh()
-		if (!Array.isArray(items)) throw new TypeError('Permission batch must use an array')
-		const result: (T | boolean)[] = []
-		const count = items.length
-		let word0 = -1
-		let word1 = -1
-		let value0 = 0
-		let value1 = 0
-		let overflow: Map<number, number> | undefined
-		for (let index = 0; index < count; index++) {
-			if (permissionOf && !(index in items)) continue
-			const item = items[index] as T
-			const handle = permissionOf ? permissionOf(item) : (item as PermissionHandle)
-			if (permissionOf) this.#assertFresh()
-			const registration = this.#catalog.registration(handle, this.#owner)
-			let allowed = false
-			if (registration.active) {
-				if (this.#isSuperSubject) allowed = true
-				else {
-					const { word, bit } = registration.action
-					let value: number
-					if (word === word0) value = value0
-					else if (word === word1) value = value1
-					else {
-						const cached = overflow?.get(word)
-						value =
-							cached ??
-							(word === this.#word0
-								? this.#value0
-								: word === this.#word1
-									? this.#value1
-									: this.#resolve(word))
-						if (word0 === -1) {
-							word0 = word
-							value0 = value
-						} else if (word1 === -1) {
-							word1 = word
-							value1 = value
-						} else if (cached === undefined) {
-							overflow ??= new Map()
-							overflow.set(word, value)
-						}
-					}
-					allowed = (value & bit) !== 0
-				}
-			}
-			if (!permissionOf) result.push(allowed)
-			else if (allowed) result.push(item)
+	#batchCan(handle: PermissionHandle, words: BatchWords): boolean {
+		const registration = this.#catalog.registration(handle, this.#owner)
+		if (!registration.active) return false
+		if (this.#isSuperSubject) return true
+		const { word, bit } = registration.action
+		if (word === words.word0) return (words.value0 & bit) !== 0
+		if (word === words.word1) return (words.value1 & bit) !== 0
+		const cached = words.overflow?.get(word)
+		if (cached !== undefined) return (cached & bit) !== 0
+		const value =
+			word === this.#word0
+				? this.#value0
+				: word === this.#word1
+					? this.#value1
+					: this.#resolve(word)
+		if (words.word0 === -1) {
+			words.word0 = word
+			words.value0 = value
+		} else if (words.word1 === -1) {
+			words.word1 = word
+			words.value1 = value
+		} else {
+			words.overflow ??= new Map()
+			words.overflow.set(word, value)
 		}
+		return (value & bit) !== 0
+	}
+
+	#finishBatch({ word0, value0, word1, value1, overflow }: BatchWords): void {
 		this.#assertFresh()
 		// Keep the view's locality when a batch spans more than its two slots.
-		if (!overflow && word0 !== -1) {
-			if (word1 !== -1) {
-				this.#word1 = word1
-				this.#value1 = value1
-				this.#word0 = word0
-				this.#value0 = value0
-			} else if (word0 !== this.#word0 && word0 !== this.#word1) {
-				this.#word1 = this.#word0
-				this.#value1 = this.#value0
-				this.#word0 = word0
-				this.#value0 = value0
-			}
+		if (overflow || word0 === -1) return
+		if (word1 !== -1) {
+			this.#word1 = word1
+			this.#value1 = value1
+			this.#word0 = word0
+			this.#value0 = value0
+		} else if (word0 !== this.#word0 && word0 !== this.#word1) {
+			this.#word1 = this.#word0
+			this.#value1 = this.#value0
+			this.#word0 = word0
+			this.#value0 = value0
 		}
-		return result
 	}
 
 	checkMany(handles: readonly PermissionHandle[]): readonly boolean[] {
-		return this.#batch(handles)
+		this.#assertFresh()
+		if (!Array.isArray(handles)) throw new TypeError('Permission batch must use an array')
+		const count = handles.length
+		const result = Array<boolean>(count)
+		const words = new BatchWords()
+		for (let index = 0; index < count; index++) {
+			result[index] = this.#batchCan(handles[index]!, words)
+		}
+		this.#finishBatch(words)
+		return result
 	}
 
 	filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => PermissionHandle): T[] {
 		if (typeof permissionOf !== 'function') throw new TypeError('permissionOf must be a function')
-		return this.#batch(items, permissionOf)
+		this.#assertFresh()
+		if (!Array.isArray(items)) throw new TypeError('Permission batch must use an array')
+		const count = items.length
+		const result: T[] = []
+		const words = new BatchWords()
+		for (let index = 0; index < count; index++) {
+			if (!(index in items)) continue
+			const item = items[index] as T
+			const handle = permissionOf(item)
+			this.#assertFresh()
+			if (this.#batchCan(handle, words)) result.push(item)
+		}
+		this.#finishBatch(words)
+		return result
 	}
 
 	roles(): readonly ActiveRole[] {
 		this.#assertFresh()
 		if (this.#explicitRoles.length === 0) return BASE_ONLY_ROLES
 		return (this.#publicRoles ??= Object.freeze([
-			...this.#explicitRoles.map((role) => Object.freeze(role)),
+			...this.#explicitRoles.map(({ role, expiresAt }) =>
+				Object.freeze({
+					roleId: role.roleId,
+					rank: role.rank,
+					expiresAt,
+					isBase: false,
+				}),
+			),
 			BASE_ONLY_ROLES[0]!,
 		]))
 	}
@@ -528,7 +526,7 @@ export class AccessView implements PermissionAccess {
 	hasRole(id: number): boolean {
 		this.#assertFresh()
 		roleId(id)
-		return id === BASE_ROLE_ID || this.#explicitRoles.some((role) => role.roleId === id)
+		return id === BASE_ROLE_ID || this.#explicitRoles.some(({ role }) => role.roleId === id)
 	}
 
 	maxRank(): number | null {

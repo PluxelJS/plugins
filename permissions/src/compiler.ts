@@ -27,6 +27,7 @@ export interface MembershipFact {
 }
 
 type IndexMap<T> = Map<number, Map<ScopeValue, T>>
+type ScopePostings<T> = Readonly<Record<number, ReadonlyMap<ScopeValue, T> | undefined>>
 
 interface Bucket<T> {
 	readonly selector: readonly ScopeTerm[]
@@ -36,8 +37,8 @@ interface Bucket<T> {
 
 interface ScopeIndex<T, Exact> {
 	readonly global: Exact
-	readonly exact: ReadonlyMap<number, ReadonlyMap<ScopeValue, Exact>>
-	readonly guarded: ReadonlyMap<number, ReadonlyMap<ScopeValue, readonly Bucket<T>[]>>
+	readonly exact: ScopePostings<Exact> | undefined
+	readonly guarded: ScopePostings<readonly Bucket<T>[]> | undefined
 	readonly unscopedTimed: readonly Bucket<T>[]
 	readonly hasConditional: boolean
 	readonly hasTimed: boolean
@@ -50,6 +51,7 @@ export interface RoleMembership {
 
 type MembershipIndex = ScopeIndex<RoleMembership, readonly RoleMembership[]>
 const NO_MEMBERSHIPS: readonly RoleMembership[] = []
+const NO_TERMS: readonly ScopeTerm[] = []
 
 function mergePermanentRoles(roles: readonly RoleMembership[]): readonly RoleMembership[] {
 	if (roles.length === 0) return NO_MEMBERSHIPS
@@ -81,6 +83,14 @@ function addPosting<T>(map: IndexMap<T[]>, ordinal: number, value: ScopeValue, e
 	const posting = byValue.get(value)
 	if (posting) posting.push(entry)
 	else byValue.set(value, [entry])
+}
+
+function scopePostings<T>(map: IndexMap<T>): ScopePostings<T> | undefined {
+	if (map.size === 0) return undefined
+	// Numeric properties give direct lookup without reserving space through the highest ordinal.
+	const postings: Record<number, ReadonlyMap<ScopeValue, T>> = Object.create(null)
+	for (const [ordinal, entries] of map) postings[ordinal] = entries
+	return postings
 }
 
 function frequencies<T>(buckets: readonly Bucket<T>[]): IndexMap<number> {
@@ -137,7 +147,10 @@ function buildIndex<T, Exact>(
 			for (const item of term.values) addPosting(exactEntries, term.ordinal, item, value)
 		} else {
 			const term = anchor(selector, counts)
-			for (const item of term.values) addPosting(guarded, term.ordinal, item, bucket)
+			const remaining =
+				selector.length === 1 ? NO_TERMS : selector.filter((candidate) => candidate !== term)
+			const posting = { selector: remaining, expiresAt, value }
+			for (const item of term.values) addPosting(guarded, term.ordinal, item, posting)
 		}
 	}
 	for (const [ordinal, byValue] of exactEntries) {
@@ -145,8 +158,8 @@ function buildIndex<T, Exact>(
 	}
 	return {
 		global: merge(global),
-		exact,
-		guarded,
+		exact: scopePostings(exact),
+		guarded: scopePostings(guarded),
 		unscopedTimed,
 		hasConditional: exact.size > 0 || guarded.size > 0 || unscopedTimed.length > 0,
 		hasTimed,
@@ -257,14 +270,16 @@ export function compileOwner(
 		item: (value: T) => void,
 	) {
 		exact(compiled.global)
-		for (const map of compiled.exact.values()) {
+		for (const map of Object.values(compiled.exact ?? {})) {
+			if (!map) continue
 			for (const [value, entry] of map) {
 				chargeValue(value)
 				exact(entry)
 			}
 		}
 		const buckets = new Set(compiled.unscopedTimed)
-		for (const map of compiled.guarded.values()) {
+		for (const map of Object.values(compiled.guarded ?? {})) {
+			if (!map) continue
 			for (const [value, entries] of map) {
 				chargeValue(value)
 				size += entries.length * 96
@@ -314,15 +329,15 @@ function visitGuarded<T, Exact>(
 		if (now < bucket.expiresAt && visit(bucket.value, bucket.expiresAt)) return true
 	}
 	const { guarded } = index
-	if (guarded.size === 0) return false
+	if (!guarded) return false
 	for (let offset = 0; offset < context.size; offset++) {
 		const entry = context.at(offset)
-		const buckets = guarded.get(entry.ordinal)?.get(entry.value)
+		const buckets = guarded[entry.ordinal]?.get(entry.value)
 		if (!buckets) continue
 		for (const bucket of buckets) {
 			if (
 				now < bucket.expiresAt &&
-				matchesScope(bucket.selector, context) &&
+				(bucket.selector.length === 0 || matchesScope(bucket.selector, context)) &&
 				visit(bucket.value, bucket.expiresAt)
 			)
 				return true
@@ -339,10 +354,10 @@ export function visitConditionalMasks(
 	visit: (mask: CompactMask, expiresAt: number) => boolean | void,
 ): boolean {
 	const { exact } = index
-	if (exact.size > 0) {
+	if (exact) {
 		for (let offset = 0; offset < context.size; offset++) {
 			const entry = context.at(offset)
-			const mask = exact.get(entry.ordinal)?.get(entry.value)
+			const mask = exact[entry.ordinal]?.get(entry.value)
 			if (mask && visit(mask, Infinity)) return true
 		}
 	}
@@ -380,10 +395,10 @@ export function activeMemberships(
 		if (result.length > 8) byRole = new Map(result.map((role) => [role.roleId, role]))
 	}
 	const { exact } = membership
-	if (exact.size > 0) {
+	if (exact) {
 		for (let offset = 0; offset < context.size; offset++) {
 			const entry = context.at(offset)
-			const roles = exact.get(entry.ordinal)?.get(entry.value)
+			const roles = exact[entry.ordinal]?.get(entry.value)
 			if (roles) for (const role of roles) add(role)
 		}
 	}

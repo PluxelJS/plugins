@@ -322,7 +322,7 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 	await expect(reads.run(async () => {})).rejects.toMatchObject({ code: 'NOT_READY' })
 })
 
-it('separates numeric role keys from subject keys and drops the base reference on LRU eviction', async () => {
+it('separates numeric role keys from subject keys even when only one entry fits', async () => {
 	const reads = new ReadQueue()
 	const catalog = new PermissionCatalog()
 	const cache = new OwnerCache(
@@ -346,3 +346,44 @@ it('separates numeric role keys from subject keys and drops the base reference o
 	expect(cache.get(BASE_ROLE_ID)).toBeUndefined()
 	await reads.stop()
 })
+
+it.each([{ maxOwners: 4 }, { maxBytes: 8_500 }])(
+	'keeps roles warm through subject churn while enforcing the shared budget %j',
+	async (budget) => {
+		const reads = new ReadQueue()
+		const catalog = new PermissionCatalog()
+		const cache = new OwnerCache(
+			reads,
+			catalog,
+			() => 0,
+			budget,
+			() => {},
+		)
+		const version = { policyRevision: 0, catalogRevision: catalog.revision, writeSeq: 0 }
+		const read = async () => [{ grants: [], memberships: [] }]
+		const verify = () => {}
+		const load = (owner: ReturnType<typeof roleOwner>) =>
+			cache.load([owner], version, read, verify, undefined)
+		const [base] = await load(roleOwner(BASE_ROLE_ID))
+		const [editor] = await load(roleOwner(2))
+		for (let index = 0; index < 12; index++) await load(subjectOwner(`guest-${index}`))
+		expect(cache.get(BASE_ROLE_ID)).toBe(base)
+		expect(cache.get(2)).toBe(editor)
+		expect(cache.get('guest-9')).toBeUndefined()
+		expect(cache.get('guest-10')).toBeDefined()
+		const newest = cache.get('guest-11')
+		expect(newest).toBeDefined()
+
+		await load(roleOwner(3))
+		await load(roleOwner(4))
+		expect(cache.get('guest-10')).toBeUndefined()
+		expect(cache.get('guest-11')).toBe(newest)
+		expect(cache.get(2)).toBeUndefined()
+		expect(cache.get(BASE_ROLE_ID)).toBe(base)
+
+		cache.invalidate(new Set([BASE_ROLE_ID, 3, 4]))
+		for (let index = 0; index < 3; index++) await load(subjectOwner(`new-${index}`))
+		expect(cache.get('guest-11')).toBe(newest)
+		await reads.stop()
+	},
+)

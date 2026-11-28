@@ -133,10 +133,12 @@ export interface ReadVersion {
 }
 
 export class OwnerCache {
-	readonly #entries: LRUCache<OwnerKey, CachedOwner>
+	readonly #subjects: LRUCache<string, CachedOwner>
+	readonly #roles = new Map<number, CachedOwner>()
 	readonly #inFlight = new Map<OwnerKey, { version: ReadVersion; promise: Promise<CachedOwner> }>()
-	#baseRole: CachedOwner | undefined
 	readonly #maxBytes: number
+	#baseRole: CachedOwner | undefined
+	#roleBytes = 0
 	#nextOversizeWarning = -Infinity
 
 	constructor(
@@ -147,50 +149,81 @@ export class OwnerCache {
 		private readonly warn: () => void,
 	) {
 		this.#maxBytes = budget?.maxBytes ?? DEFAULT_MAX_BYTES
-		this.#entries = new LRUCache({
+		this.#subjects = new LRUCache({
 			max: budget?.maxOwners ?? 4096,
 			maxSize: this.#maxBytes,
 			sizeCalculation: (entry) => entry.size,
-			dispose: (_entry, key) => {
-				if (key === BASE_ROLE_ID) this.#baseRole = undefined
-			},
 		})
 	}
 
 	get(key: OwnerKey): CachedOwner | undefined {
-		return key === BASE_ROLE_ID ? this.#baseRole : this.#entries.get(key)
+		if (key === BASE_ROLE_ID) return this.#baseRole
+		return typeof key === 'number' ? this.#roles.get(key) : this.#subjects.get(key)
 	}
 
 	clear(): void {
-		this.#entries.clear()
+		this.#subjects.clear()
+		this.#roles.clear()
+		this.#baseRole = undefined
+		this.#roleBytes = 0
 	}
 
 	invalidate(affected: ReadonlySet<OwnerKey>): void {
-		for (const key of affected) this.#entries.delete(key)
+		for (const key of affected) {
+			if (typeof key === 'number') this.#deleteRole(key)
+			else this.#subjects.delete(key)
+		}
 	}
 
 	roleDeleted(roleId: number): void {
-		this.#entries.delete(roleId)
-		for (const [key, entry] of this.#entries) {
-			if (
-				typeof key === 'string' &&
-				('oversized' in entry || entry.referencedRoleIds.has(roleId))
-			) {
-				this.#entries.delete(key)
-			}
+		this.#deleteRole(roleId)
+		for (const [key, entry] of this.#subjects) {
+			if ('oversized' in entry || entry.referencedRoleIds.has(roleId)) this.#subjects.delete(key)
 		}
 	}
 
 	catalogChanged(kind: 'action-added' | 'action-removed' | 'scope-added'): void {
 		if (kind === 'action-removed') return
-		for (const [key, entry] of this.#entries) {
-			if (
-				kind === 'scope-added'
-					? entry.hasUnregisteredScopes
-					: entry.hasWildcards || entry.hasUnresolvedRules
-			)
-				this.#entries.delete(key)
+		const invalidated = (entry: CachedOwner) =>
+			kind === 'scope-added'
+				? entry.hasUnregisteredScopes
+				: entry.hasWildcards || entry.hasUnresolvedRules
+		for (const [key, entry] of this.#subjects) {
+			if (invalidated(entry)) this.#subjects.delete(key)
 		}
+		for (const [key, entry] of this.#roles) {
+			if (invalidated(entry)) this.#deleteRole(key)
+		}
+	}
+
+	#deleteRole(id: number): void {
+		const entry = this.#roles.get(id)
+		if (!entry) return
+		this.#roles.delete(id)
+		if (id === BASE_ROLE_ID) this.#baseRole = undefined
+		this.#roleBytes -= entry.size
+	}
+
+	#publish(key: OwnerKey, entry: CachedOwner): void {
+		if (entry.size > this.#maxBytes) return
+		const role = typeof key === 'number'
+		while (
+			this.#subjects.size + this.#roles.size >= this.#subjects.max ||
+			this.#subjects.calculatedSize + this.#roleBytes + entry.size > this.#maxBytes
+		) {
+			// Let a role admission retain the last subject if a role can be evicted instead.
+			if ((!role || this.#subjects.size > 1 || this.#roles.size === 0) && this.#subjects.pop())
+				continue
+			const oldestRole = this.#roles.keys()
+			let victim = oldestRole.next().value!
+			if (victim === BASE_ROLE_ID && this.#roles.size > 1) victim = oldestRole.next().value!
+			this.#deleteRole(victim)
+		}
+		if (role) {
+			this.#roles.set(key, entry)
+			if (key === BASE_ROLE_ID) this.#baseRole = entry
+			this.#roleBytes += entry.size
+		} else this.#subjects.set(key, entry)
 	}
 
 	load(
@@ -232,12 +265,7 @@ export class OwnerCache {
 				verify()
 				const entries = facts.map((rows, index) => this.compile(batch[index]!.key, rows, now))
 				verify()
-				for (const [index, { key }] of batch.entries()) {
-					// Preserve base-role recency when publishing, while keeping it in the LRU budget.
-					if (this.#baseRole && key !== BASE_ROLE_ID) this.#entries.get(BASE_ROLE_ID)
-					this.#entries.set(key, entries[index]!)
-					if (key === BASE_ROLE_ID) this.#baseRole = this.#entries.peek(BASE_ROLE_ID)
-				}
+				for (const [index, { key }] of batch.entries()) this.#publish(key, entries[index]!)
 				return entries
 			})
 			const clear = () => {

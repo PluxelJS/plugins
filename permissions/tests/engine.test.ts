@@ -16,7 +16,14 @@ import {
 	type PermissionRole,
 	type SerializedScopeSelector,
 } from '../src/contracts.ts'
-import { AccessView, bindPolicy, sortRoles, directCan, effectiveWords } from '../src/evaluator.ts'
+import {
+	AccessView,
+	bindPolicy,
+	sortRoles,
+	canFromRoles,
+	ownerEffect,
+	effectiveWords,
+} from '../src/evaluator.ts'
 import { requestKeys } from '../src/input.ts'
 import {
 	allOf,
@@ -211,10 +218,10 @@ function bind(
 		]),
 	)
 	const memberships = activeMemberships(subject, values, now)
-	const selected = memberships.map(({ roleId: id, expiresAt }) => ({
+	const selected = memberships.map(({ roleId: id, expiresAt }, source) => ({
 		role: roles.get(id)!,
-		index: indexes.get(id)!,
 		expiresAt,
+		source,
 	}))
 	sortRoles(selected)
 	const selection = {
@@ -222,31 +229,20 @@ function bind(
 		subject,
 		base: indexes.get(BASE_ROLE_ID)!,
 		roles: selected,
+		roleIndexes: memberships.map(({ roleId }) => indexes.get(roleId)!),
 		now,
 		isSuperSubject,
 	}
 	const binding = bindPolicy(selection)
-	const view = new AccessView({
-		binding,
-		catalog,
-		clock,
-		owner: account.caller,
-		subjectKey: 'account',
-		policyRevision: 1,
-		publication: f.publication,
-	})
+	const view = new AccessView('account', binding, catalog, account.caller, 1, f.publication, clock)
 	return {
 		view,
 		binding,
-		direct: {
-			subject,
-			base: indexes.get(BASE_ROLE_ID)!,
-			memberships,
-			roles,
-			context: values,
-			now,
-			clock,
-			getIndex: (id: number) => indexes.get(id),
+		direct: (action: ActionSlot) => {
+			const effect = ownerEffect(subject, values, now, action.word, action.bit)
+			return effect === 0
+				? canFromRoles(action, values, now, memberships, roles, (id) => indexes.get(id), clock)
+				: effect === 1
 		},
 	}
 }
@@ -368,6 +364,37 @@ it('merges overlapping memberships by latest expiry when many roles match', () =
 	).toEqual([2, 5])
 })
 
+it('checks the remaining dimensions of a guarded bucket at high scope ordinals', () => {
+	const { catalog, guild, actions } = fixture()
+	for (let index = 0; index < 128; index++)
+		catalog.scopes.register(defineScopeKey(`extra-${index}`, codecs.integerId))
+	const late = catalog.scopes.register(defineScopeKey('zone', codecs.integerId))
+	const action = actions[0]!
+	const separate = actions[1]!
+	const zone = scope('zone', '2', '7')
+	const compiled = compileOwner(
+		[
+			grant(action, action.action, 'allow', [...G1, ...zone], 100),
+			grant(separate, separate.action, 'deny', zone, 110),
+		],
+		[],
+		catalog,
+		90,
+	)
+	const effectOf = (value: number, selected: ActionSlot, now = 90) => {
+		const context = catalog.scopes.contextValues(
+			catalog.scopes.context([guild.value(1), late.value(value)]),
+		)
+		return ownerEffect(compiled, context, now, selected.word, selected.bit)
+	}
+	expect(effectOf(2, action)).toBe(1)
+	expect(effectOf(7, action)).toBe(1)
+	expect(effectOf(9, action)).toBe(0)
+	expect(effectOf(7, action, 100)).toBe(0)
+	expect(effectOf(7, separate, 100)).toBe(-1)
+	expect(effectOf(9, separate)).toBe(0)
+})
+
 it('locks six layers and uses the latest effective expiry among winning denies', () => {
 	const f = fixture()
 	const action = f.actions[0]!
@@ -469,12 +496,15 @@ it('keeps batched word results scoped to a fresh view even when a filter callbac
 	expect(view.filterAllowed(offsets, (index) => f.handles[index]!)).toEqual(
 		offsets.filter((_, index) => expected[index]),
 	)
+	const mapped: number[] = []
 	expect(() =>
 		view.filterAllowed(offsets, (index) => {
+			mapped.push(index)
 			if (index === 32) now = 2
 			return f.handles[index]!
 		}),
 	).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(mapped).toEqual([0, 32])
 })
 
 describe('seeded exhaustive scan oracle', () => {
@@ -543,7 +573,7 @@ describe('seeded exhaustive scan oracle', () => {
 							now,
 							cached: f.handles.map((handle) => view.can(handle)),
 							many,
-							direct: f.actions.map((action) => root || directCan(direct, action)),
+							direct: f.actions.map((action) => root || direct(action)),
 							all: f.actions.map(({ word, bit }) => root || (allWords[word]! & bit) !== 0),
 							decisions: f.handles.map((handle) => view.decide(handle)),
 						}

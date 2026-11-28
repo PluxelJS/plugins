@@ -43,6 +43,7 @@ const membership = (roleId, terms = [], expiresAt = null) => ({
 	selectorJson: JSON.stringify(terms),
 	expiresAt,
 })
+const globalMemberships = [membership(2), membership(3), membership(4)]
 const records = new Map([
 	['1', { grants: [grant('report.*', 'allow')], memberships: [] }],
 	['2', { grants: [grant(pattern(0), 'deny')], memberships: [] }],
@@ -57,7 +58,8 @@ const records = new Map([
 			memberships: [],
 		},
 	],
-	['global', { grants: [], memberships: [membership(2), membership(3), membership(4)] }],
+	['global', { grants: [], memberships: globalMemberships }],
+	['direct', { grants: [grant(pattern(0), 'allow')], memberships: globalMemberships }],
 	[
 		'scoped',
 		{
@@ -112,6 +114,7 @@ const request = { subjectKey: 'plain', context }
 const plain = prepare(scopes, request)
 const global = prepare(scopes, { subjectKey: 'global', context })
 const matching = prepare(scopes, { subjectKey: 'scoped', context })
+const direct = prepare(scopes, { subjectKey: 'direct', context })
 const handles = Array.from({ length: 160 }, (_, i) =>
 	runtime.catalog.declare(caller, pattern(i), 'deny'),
 )
@@ -120,7 +123,7 @@ const registration = runtime.catalog.registration(handle, caller)
 const twoWords = Array.from({ length: 16 }, (_, i) => handles[(i & 1) * 32 + ((i * 7) & 31)])
 const manyWords = Array.from({ length: 16 }, (_, i) => handles[(i % 5) * 32 + ((i * 7) & 31)])
 
-for (const input of [plain, global, matching])
+for (const input of [plain, global, matching, direct])
 	assert.equal(await runtime.can(registration, input), true)
 const view = await runtime.access(plain, caller)
 const roleView = await runtime.access(matching, caller)
@@ -172,6 +175,12 @@ const cases = [
 		'hot can, 3 scoped roles',
 		() => {
 			sink += Number(runtime.can(registration, matching))
+		},
+	],
+	[
+		'hot can, direct grant and 3 roles',
+		() => {
+			sink += Number(runtime.can(registration, direct))
 		},
 	],
 	[

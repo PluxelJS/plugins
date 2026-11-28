@@ -205,8 +205,10 @@ export class OwnerCache {
 	}
 
 	#publish(key: OwnerKey, entry: CachedOwner): void {
-		if (entry.size > this.#maxBytes) return
 		const role = typeof key === 'number'
+		if (role) this.#deleteRole(key)
+		else this.#subjects.delete(key)
+		if (entry.size > this.#maxBytes) return
 		while (
 			this.#subjects.size + this.#roles.size >= this.#subjects.max ||
 			this.#subjects.calculatedSize + this.#roleBytes + entry.size > this.#maxBytes
@@ -215,8 +217,10 @@ export class OwnerCache {
 			if ((!role || this.#subjects.size > 1 || this.#roles.size === 0) && this.#subjects.pop())
 				continue
 			const oldestRole = this.#roles.keys()
-			let victim = oldestRole.next().value!
-			if (victim === BASE_ROLE_ID && this.#roles.size > 1) victim = oldestRole.next().value!
+			let victim = oldestRole.next().value
+			if (victim === BASE_ROLE_ID) victim = oldestRole.next().value ?? victim
+			if (victim === undefined)
+				throw new Error('Permissions cache is over budget with no owner to evict')
 			this.#deleteRole(victim)
 		}
 		if (role) {

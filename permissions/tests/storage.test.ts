@@ -347,6 +347,33 @@ it('separates numeric role keys from subject keys even when only one entry fits'
 	await reads.stop()
 })
 
+it('charges a role replacement once when overlapping loads publish the same key', async () => {
+	const reads = new ReadQueue()
+	const catalog = new PermissionCatalog()
+	const cache = new OwnerCache(
+		reads,
+		catalog,
+		() => 0,
+		{ maxBytes: 4_500 },
+		() => {},
+	)
+	const version = { policyRevision: 0, catalogRevision: catalog.revision, writeSeq: 0 }
+	const read = async () => [{ grants: [], memberships: [] }]
+	const verify = () => {}
+	const base = roleOwner(BASE_ROLE_ID)
+	const first = cache.load([base], version, read, verify, undefined)
+	const second = cache.load([base], { ...version, writeSeq: 2 }, read, verify, undefined)
+	const [initial] = await first
+	const [replacement] = await second
+	expect(replacement).not.toBe(initial)
+	expect(cache.get(BASE_ROLE_ID)).toBe(replacement)
+
+	const [visitor] = await cache.load([subjectOwner('visitor')], version, read, verify, undefined)
+	expect(cache.get('visitor')).toBe(visitor)
+	expect(cache.get(BASE_ROLE_ID)).toBe(replacement)
+	await reads.stop()
+})
+
 it.each([{ maxOwners: 4 }, { maxBytes: 8_500 }])(
 	'keeps roles warm through subject churn while enforcing the shared budget %j',
 	async (budget) => {

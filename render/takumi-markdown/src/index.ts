@@ -147,10 +147,8 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 	}
 
 	override init(): void {
-		let math: MarkdownExtension | undefined
-		this.plugins.use(Typst, (typst) => {
-			math = createTypstMathExtension(typst, Object.freeze({ ...this.config.math }))
-		})
+		const typst = this.plugins.optional(Typst)
+		const math = typst && createTypstMathExtension(typst, Object.freeze({ ...this.config.math }))
 		const generation: MarkdownGeneration = {
 			controller: new AbortController(),
 			limits: createMarkdownRenderLimits(this.config),

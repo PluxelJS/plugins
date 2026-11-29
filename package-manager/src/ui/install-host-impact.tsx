@@ -161,6 +161,8 @@ function DependencyReview({
 				<Text
 					size="sm"
 					key={
+						kind +
+						':' +
 						formatPluginDefinitionReference(definition) +
 						':' +
 						formatPluginDefinitionReference(requirement)

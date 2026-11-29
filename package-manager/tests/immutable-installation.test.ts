@@ -547,11 +547,11 @@ function compiledPlugin(name: string, version: string, dependsOnP: boolean): str
 			: ''
 	return `import {BasePlugin,Plugin} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain';
  ${name === 'fixture-p' ? '' : `${dependsOnP ? "import {P} from 'fixture-p'; export {P};" : ''} ${name === 'fixture-a' ? "import {value as plain} from 'fixture-plain';" : "const plain = 'unrelated-b';"} import {ElysiaApp} from '@pluxel/services/elysia'; import {websocket} from 'elysia/websocket'; import {Workers,defineWorkerTask} from '@pluxel/services/workers'; const task=defineWorkerTask(import.meta.url,'./removed-source.ts','node-aaaaaaaaaaaaaaaa');`}
- ${previousProvider ? `export class PreviousProvider extends BasePlugin { version='1.0.0' }; Plugin({forkable:true})(PreviousProvider); __setPluginDefinition(PreviousProvider,{abiVersion:2,kind:'plugin',definition:${JSON.stringify(previousProvider)}});` : ''}
+ ${previousProvider ? `export class PreviousProvider extends BasePlugin { version='1.0.0' }; Plugin({forkable:true})(PreviousProvider); __setPluginDefinition(PreviousProvider,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(previousProvider)}});` : ''}
  class ${exportName} extends BasePlugin {
  version='${version}';
  late(){ return late() }
  resource(){ return resource() }
  ${name === 'fixture-p' ? '' : `${constructor} plain=plain; async init(){ this.workerValue=await this.ctx.service(Workers).run(task,null); this.ctx.service(ElysiaApp).use(websocket()).get('/${exportName.toLowerCase()}',()=>this.version).ws('/${exportName.toLowerCase()}/socket',{open:socket=>socket.send(this.version)}) }`}
- }; Plugin()(${exportName}); __setPluginDefinition(${exportName},{abiVersion:2,kind:'plugin',definition:${JSON.stringify(definition)},constructorRequires:${JSON.stringify(required)}}); export {${exportName}};`
+ }; Plugin()(${exportName}); __setPluginDefinition(${exportName},{abiVersion:3,kind:'plugin',definition:${JSON.stringify(definition)},constructorRequires:${JSON.stringify(required)}}); export {${exportName}};`
 }

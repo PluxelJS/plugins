@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
-import { Sqlite } from '@pluxel/services/sqlite'
+import { sqlite, Sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { migrateD1 } from '@pluxel/services/sqlite/d1/migrate'
 import { libsql } from '@pluxel/services/sqlite/libsql'
@@ -146,7 +146,7 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 
 it('fences a delayed batch at the same revision after a new Host activates', async () => {
 	await using directory = await createDiskFixture({})
-	const install = () => libsql({ directory: directory.path })
+	const install = () => sqlite(libsql({ directory: directory.path }))
 	await using firstHost = await createTestHost({ services: [install()] })
 	await using secondHost = await createTestHost({ services: [install()] })
 	const reached = Promise.withResolvers<void>()
@@ -225,7 +225,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 		})
 		let now = Date.now()
 		using _mockClock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-		await using host = await createTestHost({ services: [d1({ [owner]: binding })] })
+		await using host = await createTestHost({ services: [sqlite(d1({ [owner]: binding }))] })
 		const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
 		const initial = await permissions.createRole({ name: 'Editor', rank: 7, expectedRevision: 0 })
 		if (initial.isErr()) throw new Error(initial.error.message)

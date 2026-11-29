@@ -1,5 +1,6 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
+import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost, type TestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
@@ -67,7 +68,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), libsql({ directory: directory.path })],
+		services: [elysia(), sqlite(libsql({ directory: directory.path }))],
 	})
 	const permissions = await host.start(Permissions.nodeAddress(), {
 		initialConfig: { workbench: whitelist },
@@ -229,7 +230,7 @@ it('keeps local administration usable when Workbench denies every principal', as
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), libsql({ directory: directory.path })],
+		services: [elysia(), sqlite(libsql({ directory: directory.path }))],
 	})
 	const permissions = await host.start(Permissions.nodeAddress(), {
 		initialConfig: { workbench: {} },

@@ -1,4 +1,5 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
+import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
@@ -93,7 +94,7 @@ function saved<T extends PermissionEditReceipt>(result: PermissionEditResult<T>)
 }
 
 async function hostFor(directory: string) {
-	return createTestHost({ services: [libsql({ directory })] })
+	return createTestHost({ services: [sqlite(libsql({ directory }))] })
 }
 
 afterEach(() => vi.restoreAllMocks())

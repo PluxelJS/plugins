@@ -20,17 +20,20 @@ export function fields(input: unknown, names: string, label = 'request'): void {
 
 const nativeIsWellFormed = String.prototype.isWellFormed
 
-export function isText(value: unknown): value is string {
+export function isWellFormedText(value: unknown): value is string {
 	return (
 		typeof value === 'string' &&
 		value.length > 0 &&
-		!value.includes('\0') &&
 		(nativeIsWellFormed ? nativeIsWellFormed.call(value) : !/[\ud800-\udfff]/u.test(value))
 	)
 }
 
+export function isTextKey(value: unknown): value is string {
+	return isWellFormedText(value) && !value.includes('\0')
+}
+
 export function textKey(value: unknown, field: string): string {
-	if (!isText(value))
+	if (!isTextKey(value))
 		throw new TypeError(`${field} must be a non-empty, well-formed string without NUL`)
 	return value
 }

@@ -30,11 +30,12 @@ const actions = definePerm.actions({
 		description: (locale) => {
 			translated++
 			if (locale === 'bad') throw new Error('invalid translation')
+			if (locale === 'malformed') return '\ud800'
 			return locale === 'zh-TW' ? '匯出報表' : 'Export reports'
 		},
 		defaultEffect: 'deny',
 	},
-	read: { action: 'report.read', description: 'Read summary', defaultEffect: 'allow' },
+	read: { action: 'report.read', description: 'Read\0summary', defaultEffect: 'allow' },
 })
 const project = definePerm.scope('scope', String)
 
@@ -197,13 +198,19 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	expect(effective).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({ action: 'report.export', description: '匯出報表' }),
-			expect.objectContaining({ action: 'report.read', description: 'Read summary' }),
+			expect.objectContaining({ action: 'report.read', description: 'Read\0summary' }),
 		]),
 	)
 	await expect(read.listActionsDto({ locale: 'zh-TW' })).resolves.toMatchObject({
-		items: [{ action: 'report.export', description: '匯出報表' }, { action: 'report.read' }],
+		items: [
+			{ action: 'report.export', description: '匯出報表' },
+			{ action: 'report.read', description: 'Read\0summary' },
+		],
 	})
 	await expect(read.listActionsDto({ locale: 'bad' })).rejects.toThrow(/report\.export.*"bad"/)
+	await expect(read.listActionsDto({ locale: 'malformed' })).rejects.toThrow(
+		/report\.export.*"malformed"/,
+	)
 	expect(await read.listByScopeDto({ key: 'discord.guild', value: String(bigId) })).toMatchObject({
 		items: [{ kind: 'membership', membership: { membershipId, selector: [selector[0]!] } }],
 	})

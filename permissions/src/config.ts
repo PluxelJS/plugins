@@ -1,9 +1,9 @@
 import * as v from 'valibot'
-import { isText } from './input.ts'
+import { isTextKey } from './input.ts'
 
 const nonEmptyText = v.pipe(
 	v.string(),
-	v.check<string, string>(isText, 'Expected well-formed, non-empty text without NUL'),
+	v.check<string, string>(isTextKey, 'Expected well-formed, non-empty text without NUL'),
 )
 const principal = v.strictObject({ provider: nonEmptyText, subject: nonEmptyText })
 const positiveInt = v.pipe(v.number(), v.safeInteger(), v.minValue(1))

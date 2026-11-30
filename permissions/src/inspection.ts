@@ -16,7 +16,7 @@ import {
 	type PermissionTraceStep,
 } from './contracts.ts'
 import { AccessView } from './evaluator.ts'
-import { textKey } from './input.ts'
+import { isWellFormedText } from './input.ts'
 import {
 	chunks,
 	roleOwner,
@@ -35,11 +35,13 @@ export function publicAction(
 ): PermissionAction {
 	try {
 		const text = typeof description === 'string' ? description : description(locale)
+		if (!isWellFormedText(text))
+			throw new TypeError('Expected a non-empty, well-formed description')
 		return {
 			definition: structuredClone(definition),
 			action,
 			defaultEffect,
-			description: textKey(text, 'permission description'),
+			description: text,
 		}
 	} catch (cause) {
 		throw new TypeError(

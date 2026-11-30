@@ -256,6 +256,23 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 	}
 })
 
+it('rebinds a warm subject comparison after a catalog publication without rereading policy', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const permissions = await host.start(Permissions.nodeAddress(), {
+		initialConfig: { superSubjects: [subjectKey] },
+	})
+	const comparison = { subjectKey, outranks: { subjectKey: 'member:B' } }
+	const before = await permissions.subjectAccess(comparison)
+	expect(before.outranks).toBe(true)
+	const reads = vi.spyOn(PolicyStore.prototype, 'readOwners')
+
+	const pending = permissions.subjectAccess(comparison)
+	host.rootPerm.registerScope(guildDefinition)
+	await expect(pending).resolves.toEqual({ ...before, catalogRevision: before.catalogRevision + 1 })
+	expect(reads).not.toHaveBeenCalled()
+})
+
 it('publishes rank changes without evicting Owners and removes all polymorphic role grants and member caches on deletion', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)

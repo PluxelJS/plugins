@@ -262,6 +262,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 
 	bind(request: RequestKeys): AccessView | Promise<AccessView> {
 		const snapshot = this.current()
+		this.catalog.refresh()
 		const isSuperSubject = this.isSuperSubject(request.subjectKey)
 		const hot = this.selectHot(snapshot, request, isSuperSubject)
 		if (hot) {

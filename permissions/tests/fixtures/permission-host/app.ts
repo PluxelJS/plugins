@@ -21,9 +21,7 @@ export default defineHostApplication(({ env }) => ({
 	config: { document: false },
 	policy: { document: false },
 	async launch({ host }) {
-		const code = env.PROBE_CONTROL
-			? JSON.parse(await readFile(env.PROBE_CONTROL, 'utf8'))
-			: undefined
+		const code = JSON.parse(await readFile(env.PROBE_CONTROL!, 'utf8'))
 		const result = await verify(host, code)
 		console.log(`PERMISSION_HOST_RESULT ${JSON.stringify(result)}`)
 	},
@@ -33,11 +31,10 @@ type ScriptCode = Parameters<
 	ReturnType<typeof createNodeScriptOwner>['executor']['submit']
 >[0]['code']
 
-async function verify(host: PluginHost, code?: ScriptCode) {
+async function verify(host: PluginHost, code: ScriptCode) {
 	await using entry = createScriptScope({ ctx: host.ctx })
-	await using control = code ? createNodeScriptOwner({ ctx: host.ctx }) : undefined
+	await using control = createNodeScriptOwner({ ctx: host.ctx })
 	async function manage(operation: 'grant' | 'revoke') {
-		if (!code || !control) return manageInProcess(entry.sdk, operation)
 		await control.executor.submit(
 			{ runId: operation, code, input: { operation, definition: Reports.address() } },
 			'test-operator',
@@ -139,41 +136,4 @@ async function verify(host: PluginHost, code?: ScriptCode) {
 		granted,
 		revoked,
 	}
-}
-
-async function manageInProcess(
-	sdk: ReturnType<typeof createScriptScope>['sdk'],
-	operation: 'grant' | 'revoke',
-) {
-	const { instance } = await sdk.plugin(Permissions.nodeAddress()).instance()
-	const definition = Reports.address()
-	const owner = { kind: 'subject', subjectKey: 'discord:42' } as const
-	const pattern = 'report.export-details'
-	const selector = [{ key: 'discord.channel', values: ['7'] }]
-	const { policyRevision } = instance.status()
-	const receipt =
-		operation === 'grant'
-			? await instance.setGrant({
-					expectedRevision: policyRevision,
-					owner,
-					definition,
-					pattern,
-					selector,
-					effect: 'allow',
-				})
-			: await instance.revokeGrant({
-					expectedRevision: policyRevision,
-					owner,
-					definition,
-					pattern,
-					selector,
-				})
-	assert.ok(receipt.isOk(), JSON.stringify(receipt))
-	const trace = await instance.explain({
-		definition,
-		action: pattern,
-		subjectKey: owner.subjectKey,
-		scopes: [{ key: 'discord.channel', value: '7' }],
-	})
-	return { allowed: trace.allowed, policyRevision: trace.policyRevision }
 }

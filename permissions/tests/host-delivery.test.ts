@@ -100,7 +100,7 @@ await using host = await runHostApplication('native/app.mjs', {
 	async function exercise(delivery: 'native' | 'standalone') {
 		const env = {
 			...process.env,
-			PROBE_CONTROL: delivery === 'native' ? script : undefined,
+			PROBE_CONTROL: script,
 			PROBE_STORAGE: join(isolated.path, `${delivery}-sqlite`),
 		}
 		const output =

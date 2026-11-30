@@ -6,7 +6,7 @@ import type {
 	SerializedScopeSelector,
 } from '../contracts.ts'
 import { GrantList, MembershipList, type OpenEditor } from './edit-policy.tsx'
-import { managerScope, subjectAccessQuery, subjectRolesQuery } from './manager.scope.ts'
+import { managerScope, subjectRoleSummaryQuery, subjectRolesQuery } from './manager.scope.ts'
 import { ScopeInput, scopeResources } from './scope-input.tsx'
 import {
 	EditStatus,
@@ -86,7 +86,7 @@ function SubjectDetails({
 }) {
 	const { api, host } = managerScope.useWorkbench()
 	const { subjectKey } = request
-	const access = subjectAccessQuery.useQuery({ ...request, refresh })
+	const roleSummary = subjectRoleSummaryQuery.useQuery({ ...request, refresh })
 	const page = usePageCursor(`${subjectKey}:${refresh}`)
 	const members = subjectRolesQuery.useQuery({
 		subjectKey,
@@ -114,12 +114,12 @@ function SubjectDetails({
 
 	return (
 		<Stack gap="md">
-			<PageStatus query={access} />
-			{access.data && (
+			<PageStatus query={roleSummary} />
+			{roleSummary.data && (
 				<>
 					<Group justify="space-between">
 						<Text fw={600}>{subjectKey} 的有效角色</Text>
-						<Badge variant="light">最高等级 {access.data.maxRank ?? '无'}</Badge>
+						<Badge variant="light">最高等级 {roleSummary.data.maxRank ?? '无'}</Badge>
 					</Group>
 					<Table>
 						<Table.Thead>
@@ -130,7 +130,7 @@ function SubjectDetails({
 							</Table.Tr>
 						</Table.Thead>
 						<Table.Tbody>
-							{access.data.roles.map((role) => (
+							{roleSummary.data.roles.map((role) => (
 								<Table.Tr key={role.roleId}>
 									<Table.Td>
 										#{role.roleId}

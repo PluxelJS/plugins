@@ -1,13 +1,10 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { Result } from '@pluxel/core/better-result'
-import type { Perm } from '@pluxel/services/permissions'
+import type { Perm, PermissionEngine } from '@pluxel/services/permissions'
 
 export type PermissionEffect = 'allow' | 'deny'
 
-export interface PermissionAddress {
-	readonly definition: PluginDefinitionAddress
-	readonly action: string
-}
+export type PermissionAddress = PermissionEngine.Address
 
 export interface PermissionAction extends PermissionAddress {
 	readonly defaultEffect: PermissionEffect
@@ -17,12 +14,16 @@ export interface PermissionAction extends PermissionAddress {
 export interface PermissionWireRequest {
 	readonly subjectKey: string
 	readonly scopes?: readonly Perm.ScopeResource[]
+}
+
+/** A local request built from transport data, with the caller's cancellation signal. */
+export interface PermissionSubjectRequest extends PermissionWireRequest {
 	readonly signal?: AbortSignal
 	readonly context?: never
 }
 
 export type PermissionRequest =
-	| PermissionWireRequest
+	| PermissionSubjectRequest
 	| {
 			readonly context: Perm.Context
 			readonly subjectKey?: never
@@ -47,7 +48,7 @@ export interface ActiveRole {
 	readonly isBase: boolean
 }
 
-export interface PermissionSubjectAccess {
+export interface PermissionSubjectRoleSummary {
 	readonly policyRevision: number
 	readonly catalogRevision: number
 	readonly maxRank: number | null

@@ -184,12 +184,12 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	if (explanation.source.kind !== 'grant') throw new Error('Expected the winning grant')
 	const { grantId } = explanation.source.grant
 	const { membershipId } = explanation.source.membership!
-	const snapshot = await read.subjectAccessDto({ subjectKey: input.subjectKey, scopes })
-	expect(snapshot.roles).toEqual([
+	const summary = await read.subjectRoleSummaryDto({ subjectKey: input.subjectKey, scopes })
+	expect(summary.roles).toEqual([
 		{ roleId: role.roleId, rank: 12, expiresAt: null, isBase: false },
 		{ roleId: 1, rank: null, expiresAt: null, isBase: true },
 	])
-	expect(snapshot.maxRank).toBe(12)
+	expect(summary.maxRank).toBe(12)
 	const rawContext = reports.event(input.subjectKey)
 	const registrationTranslations = translated
 	expect(await reports.can(rawContext)).toBe(true)
@@ -319,6 +319,12 @@ it('shows actual preview access separately from a temporary policy denial over W
 	)
 	const context = reports.event(subjectKey)
 	expect(await reports.can(context)).toBe(true)
+	const address = { definition, action }
+	const missing = { definition, action: 'report.missing' }
+	expect(await permissions.can(address, context)).toBe(true)
+	expect(await permissions.can(missing, context)).toBe(false)
+	const access = await permissions.access(context)
+	expect(access.checkMany([address, missing])).toEqual([true, false])
 	const trace = await reading.api.explainDto({
 		subjectKey,
 		definition,

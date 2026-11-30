@@ -356,7 +356,7 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 		expect(await consumer.admin('legacy:east')).toBe(forkId === 'east')
 		expect(await consumer.admin('legacy:west')).toBe(forkId === 'west')
 		expect(
-			await permissions.subjectAccess({
+			await permissions.subjectRoleSummary({
 				subjectKey: 'legacy:east',
 				outranks: { subjectKey: 'legacy:west' },
 			}),

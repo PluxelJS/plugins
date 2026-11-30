@@ -1,5 +1,5 @@
 import { BasePlugin, Plugin, defineServiceRef, type PluginContext } from '@pluxel/core'
-import { PermissionEngine, PermissionEngineError } from '@pluxel/services/permissions'
+import { PermissionEngine, PermissionEngineError, type Perm } from '@pluxel/services/permissions'
 import { Sqlite } from '@pluxel/services/sqlite'
 import type { Workbench } from '@pluxel/workbench'
 import { parseAction } from './catalog.ts'
@@ -30,13 +30,15 @@ import {
 	type PermissionScopeResource,
 	type PermissionSelector,
 	type PermissionStatus,
-	type PermissionSubjectAccess,
+	type PermissionSubjectRoleSummary,
+	type PermissionSubjectRequest,
 	type PermissionVersionedEdit,
 	type PolicyChange,
 } from './contracts.ts'
 import { PermissionsDatabase } from './database.ts'
 import {
 	compareText,
+	decisionContext,
 	definitionKey,
 	effect,
 	fields,
@@ -55,7 +57,7 @@ import {
 	publicAction,
 	publicGrant,
 	publicMembership,
-	subjectAccess,
+	subjectRoleSummary,
 } from './inspection.ts'
 import { cursor, fetchPageSize, page, tuple } from './page.ts'
 import {
@@ -83,7 +85,14 @@ type GrantTarget = { readonly grantId: number } | PermissionGrantKey
 type MembershipTarget = { readonly membershipId: number } | PermissionMembershipKey
 
 type NodeInfo = PluginContext['pluginInfo']
-const generations = new WeakMap<NodeInfo, { runtime: PermissionRuntime; cursorNamespace: string }>()
+const generations = new WeakMap<
+	NodeInfo,
+	{
+		runtime: PermissionRuntime
+		decisions: PermissionEngine.Decisions
+		cursorNamespace: string
+	}
+>()
 
 function generation(info: NodeInfo) {
 	const state = generations.get(info)
@@ -105,9 +114,13 @@ export class Permissions extends BasePlugin {
 			warn: (message, cause) => this.ctx.logger.warn('{message}', { message, cause }),
 		})
 		this.ctx.effects.defer(() => runtime.stop(), { tag: 'permissions-runtime', phase: 'shutdown' })
-		slot.provide(runtime)
+		const decisions = slot.provide(runtime)
 		await runtime.start()
-		generations.set(this.ctx.pluginInfo, { runtime, cursorNamespace: crypto.randomUUID() })
+		generations.set(this.ctx.pluginInfo, {
+			runtime,
+			decisions,
+			cursorNamespace: crypto.randomUUID(),
+		})
 		const workbenchConfig = this.config.workbench
 		this.ctx.service(WorkbenchRef)?.publish(PermissionsWorkbench, {
 			manager: async ({ principal, signal }) => {
@@ -130,6 +143,23 @@ export class Permissions extends BasePlugin {
 			policyRevision: runtime.current().revision,
 			catalogRevision: runtime.catalog.refresh().catalogRevision,
 		}
+	}
+
+	/** Check the actual decision for a catalog address. An inactive action is denied. */
+	async can(
+		address: PermissionAddress,
+		context: Perm.Context | PermissionSubjectRequest,
+	): Promise<boolean> {
+		const { decisions, runtime } = generation(this.ctx.pluginInfo)
+		return decisions.can(address, decisionContext(runtime.catalog.scopes, context))
+	}
+
+	/** Bind address checks to one subject, scope set and policy revision in this process. */
+	async access(
+		context: Perm.Context | PermissionSubjectRequest,
+	): Promise<Perm.Access<PermissionAddress>> {
+		const { decisions, runtime } = generation(this.ctx.pluginInfo)
+		return decisions.access(decisionContext(runtime.catalog.scopes, context))
 	}
 
 	explain(input: PermissionAddress & PermissionRequest): Promise<PermissionExplanation> {
@@ -161,11 +191,11 @@ export class Permissions extends BasePlugin {
 		)
 	}
 
-	subjectAccess(
+	subjectRoleSummary(
 		input: PermissionRequest & {
 			readonly outranks?: PermissionRequest | { readonly rank: number | null }
 		},
-	): Promise<PermissionSubjectAccess> {
+	): Promise<PermissionSubjectRoleSummary> {
 		fields(input, ' subjectKey scopes context signal outranks ')
 		const { outranks, ...request } = input
 		const runtime = generation(this.ctx.pluginInfo).runtime
@@ -177,7 +207,7 @@ export class Permissions extends BasePlugin {
 				comparison = { rank: rankValue(outranks.rank) }
 			} else comparison = requestKeys(scopes, outranks)
 		}
-		return subjectAccess(runtime, requestKeys(scopes, request), comparison)
+		return subjectRoleSummary(runtime, requestKeys(scopes, request), comparison)
 	}
 
 	async listActions(

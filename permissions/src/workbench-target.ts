@@ -81,10 +81,10 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		})
 	}
 
-	subjectAccessDto(input: Input<'subjectAccessDto'>) {
+	subjectRoleSummaryDto(input: Input<'subjectRoleSummaryDto'>) {
 		return this.#read(() => {
-			fields(input, ' subjectKey scopes ', 'subject access')
-			return this.#permissions.subjectAccess({ ...input, signal: this.#signal })
+			fields(input, ' subjectKey scopes ', 'subject role summary')
+			return this.#permissions.subjectRoleSummary({ ...input, signal: this.#signal })
 		})
 	}
 

@@ -1,6 +1,11 @@
 import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
 import type { Perm, PermissionEngine } from '@pluxel/services/permissions'
-import type { PermissionEffect, PermissionOwner, PermissionRequest } from './contracts.ts'
+import type {
+	PermissionEffect,
+	PermissionOwner,
+	PermissionRequest,
+	PermissionSubjectRequest,
+} from './contracts.ts'
 import type { RequestKeys } from './runtime.ts'
 
 function requirePlainObject(input: unknown, label: string): asserts input is object {
@@ -82,6 +87,15 @@ export function contextKeys(scopes: PermissionEngine.Scopes, event: Perm.Context
 	const { subjectKey, signal } = event
 	signal?.throwIfAborted()
 	return { subjectKey, context, signal, event }
+}
+
+export function decisionContext(
+	scopes: PermissionEngine.Scopes,
+	input: Perm.Context | PermissionSubjectRequest,
+): Perm.Context {
+	if (input && typeof input === 'object' && 'toScopes' in input) return input
+	fields(input, ' subjectKey scopes signal ')
+	return scopes.contextFromDto(input.subjectKey, input.scopes, input.signal)
 }
 
 export function requestKeys(

@@ -88,15 +88,15 @@ export const byScopeQuery: WorkbenchQueryFamilyResource<
 	}),
 )
 
-export const subjectAccessQuery = managerScope.queryFamily(
-	({ api }, { refresh, ...input }: Input<'subjectAccessDto'> & Refresh) => ({
+export const subjectRoleSummaryQuery = managerScope.queryFamily(
+	({ api }, { refresh, ...input }: Input<'subjectRoleSummaryDto'> & Refresh) => ({
 		queryKey: [
 			'permissions',
-			'subject-access',
+			'subject-role-summary',
 			refresh,
 			input.subjectKey,
 			input.scopes?.map(({ key, value }) => [key, value]) ?? [],
 		],
-		queryFn: () => api.subjectAccessDto(input),
+		queryFn: () => api.subjectRoleSummaryDto(input),
 	}),
 )

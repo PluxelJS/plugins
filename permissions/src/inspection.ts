@@ -12,7 +12,7 @@ import {
 	type PermissionMembership,
 	type PermissionRuleSource,
 	type PermissionTier,
-	type PermissionSubjectAccess,
+	type PermissionSubjectRoleSummary,
 	type PermissionTraceStep,
 } from './contracts.ts'
 import { AccessView } from './evaluator.ts'
@@ -95,11 +95,11 @@ export function effectivePermissions(
 	return binding instanceof Promise ? binding.then(describe) : describe(binding)
 }
 
-export async function subjectAccess(
+export async function subjectRoleSummary(
 	runtime: PermissionRuntime,
 	request: RequestKeys,
 	comparison: RequestKeys | { readonly rank: number | null } | undefined,
-): Promise<PermissionSubjectAccess> {
+): Promise<PermissionSubjectRoleSummary> {
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const [actual, target] = await Promise.all([
 			runtime.bind(request),

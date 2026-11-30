@@ -34,9 +34,7 @@ export default (async (sdk, { input, signal }) => {
 		})
 		if (receipt.isErr()) return receipt.error
 	}
-	const trace = await instance.explain({
-		definition,
-		action,
+	const access = await instance.access({
 		subjectKey: owner.subjectKey,
 		scopes: [
 			{ key: 'discord.channel', value: '7' },
@@ -45,5 +43,5 @@ export default (async (sdk, { input, signal }) => {
 		],
 		signal,
 	})
-	return { allowed: trace.allowed, policyRevision: trace.policyRevision }
+	return { allowed: access.can({ definition, action }), policyRevision: access.policyRevision }
 }) satisfies Script

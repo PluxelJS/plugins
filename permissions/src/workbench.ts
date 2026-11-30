@@ -13,7 +13,7 @@ import type {
 	PermissionRole,
 	PermissionScope,
 	PermissionScopeEntry,
-	PermissionSubjectAccess,
+	PermissionSubjectRoleSummary,
 	PermissionWireRequest,
 	PolicyChange,
 	SerializedScopeSelector,
@@ -34,8 +34,7 @@ type ScopeDto<T> = T extends { readonly selector?: unknown }
 	? Omit<T, 'selector'> & { readonly selector?: SerializedScopeSelector }
 	: T
 export type PolicyChangeDto = ScopeDto<PolicyChange>
-export type SubjectAccessInput = Omit<PermissionWireRequest, 'signal' | 'context'>
-export type PermissionTestInput = PermissionAddress & SubjectAccessInput
+export type PermissionTestInput = PermissionAddress & PermissionWireRequest
 
 export interface PermissionsWorkbenchApi extends RpcTarget {
 	accessDto(): Readonly<{ writable: boolean }>
@@ -51,7 +50,7 @@ export interface PermissionsWorkbenchApi extends RpcTarget {
 	): Promise<PermissionPolicyPage<PermissionMembership>>
 	listByScopeDto(input: Input<'listByScope'>): Promise<PermissionPolicyPage<PermissionScopeEntry>>
 	explainDto(input: PermissionTestInput): Promise<PermissionExplanation>
-	subjectAccessDto(input: SubjectAccessInput): Promise<PermissionSubjectAccess>
+	subjectRoleSummaryDto(input: PermissionWireRequest): Promise<PermissionSubjectRoleSummary>
 	applyChangesDto(input: {
 		readonly expectedRevision: number
 		readonly changes: readonly PolicyChangeDto[]

@@ -1,25 +1,22 @@
 import { BasePlugin, Plugin, defineServiceRef, type PluginContext } from '@pluxel/core'
+import { PermissionEngine, PermissionEngineError } from '@pluxel/services/permissions'
 import { Sqlite } from '@pluxel/services/sqlite'
 import type { Workbench } from '@pluxel/workbench'
 import { parseAction } from './catalog.ts'
 import { PermissionsConfig } from './config.ts'
 import {
 	BASE_ROLE_ID,
-	PermissionEngineError,
-	type PermissionAccess,
 	type PermissionAction,
 	type PermissionActionQuery,
 	type PermissionAddress,
 	type PermissionCatalogPage,
 	type PermissionEditReceipt,
 	type PermissionEditResult,
-	type PermissionEffect,
 	type PermissionExplanation,
 	type PermissionGrant,
 	type PermissionGrantInput,
 	type PermissionGrantKey,
 	type PermissionGrantQuery,
-	type PermissionHandle,
 	type PermissionMembership,
 	type PermissionMembershipInput,
 	type PermissionMembershipKey,
@@ -31,6 +28,9 @@ import {
 	type PermissionScope,
 	type PermissionScopeEntry,
 	type PermissionScopeResource,
+	type PermissionSelector,
+	type PermissionStatus,
+	type PermissionSubjectAccess,
 	type PermissionVersionedEdit,
 	type PolicyChange,
 } from './contracts.ts'
@@ -44,6 +44,7 @@ import {
 	InvalidPolicy,
 	permissionOwner,
 	requestKeys,
+	rank as rankValue,
 	revision as expectedPolicyRevision,
 	roleId,
 	textKey,
@@ -54,41 +55,25 @@ import {
 	publicAction,
 	publicGrant,
 	publicMembership,
+	subjectAccess,
 } from './inspection.ts'
 import { cursor, fetchPageSize, page, tuple } from './page.ts'
 import {
 	normalizeChange,
+	policyField,
 	requireExplicitRole,
 	requireRole,
 	storeSelector,
 	validateChanges,
 } from './policy-input.ts'
 import { PolicyStore, storedOwner } from './policy-store.ts'
-import { PermissionRuntime, publicRole } from './runtime.ts'
-import type {
-	PermissionContext,
-	ScopeKey,
-	ScopeKeyDefinition,
-	ScopeSelector,
-	ScopeValue,
-	ScopeValueToken,
-} from './scope.ts'
+import { invalidPolicyResult, PermissionRuntime, publicRole } from './runtime.ts'
 import { PermissionsWorkbench } from './workbench.ts'
 
 export { PermissionsConfig } from './config.ts'
-export { BASE_ROLE_ID, PermissionEngineError } from './contracts.ts'
+export { BASE_ROLE_ID } from './contracts.ts'
 export type * from './contracts.ts'
 export { PermissionPageError } from './page.ts'
-export { allOf, codecs, DEFAULT_SCOPE, defineScopeKey } from './scope.ts'
-export type {
-	PermissionContext,
-	ScopeCodec,
-	ScopeKey,
-	ScopeKeyDefinition,
-	ScopeSelector,
-	ScopeValue,
-	ScopeValueToken,
-} from './scope.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 type Paged = { readonly cursor?: string }
@@ -106,18 +91,21 @@ function generation(info: NodeInfo) {
 	return state
 }
 
-@Plugin({ displayName: 'Permissions', forkable: true })
+@Plugin({ displayName: 'Permissions' })
 export class Permissions extends BasePlugin {
 	private readonly config = this.configs.use(PermissionsConfig)
 
 	protected override async init(): Promise<void> {
+		const slot = this.ctx.service(PermissionEngine)
 		const db = await this.ctx.service(Sqlite).use(PermissionsDatabase)
-		const runtime = new PermissionRuntime(new PolicyStore(db), {
+		const runtime = new PermissionRuntime(new PolicyStore(db), slot, {
+			enforce: this.config.enforce,
 			...(this.config.cache ? { cache: this.config.cache } : {}),
 			...(this.config.superSubjects ? { superSubjects: this.config.superSubjects } : {}),
 			warn: (message, cause) => this.ctx.logger.warn('{message}', { message, cause }),
 		})
 		this.ctx.effects.defer(() => runtime.stop(), { tag: 'permissions-runtime', phase: 'shutdown' })
+		slot.provide(runtime)
 		await runtime.start()
 		generations.set(this.ctx.pluginInfo, { runtime, cursorNamespace: crypto.randomUUID() })
 		const workbenchConfig = this.config.workbench
@@ -127,7 +115,6 @@ export class Permissions extends BasePlugin {
 					await import('./workbench-target.ts')
 				return new PermissionsWorkbenchTarget(
 					this,
-					runtime.catalog.scopes,
 					workbenchAccess(principal, workbenchConfig),
 					signal,
 				)
@@ -135,49 +122,18 @@ export class Permissions extends BasePlugin {
 		})
 	}
 
-	get defaultScope(): ScopeKey<string> {
-		return generation(this.ctx.pluginInfo).runtime.catalog.scopes.defaultScope
-	}
-
-	registerScope<T extends ScopeValue>(definition: ScopeKeyDefinition<T>): ScopeKey<T> {
-		return generation(this.ctx.pluginInfo).runtime.catalog.scopes.register(definition)
-	}
-
-	context(...values: readonly ScopeValueToken[]): PermissionContext {
-		return generation(this.ctx.pluginInfo).runtime.catalog.scopes.context(values)
-	}
-
-	/** Register an exact action for the lifetime of its declaring plugin. */
-	declare(input: {
-		readonly action: string
-		readonly defaultEffect?: PermissionEffect
-	}): PermissionHandle {
-		fields(input, ' action defaultEffect ')
-		const caller = this.ctx.caller
-		if (!caller)
-			throw new TypeError('Permission declarations require an injected Permissions dependency')
-		return generation(this.ctx.pluginInfo).runtime.catalog.declare(
-			caller,
-			parseAction(input.action),
-			input.defaultEffect === undefined ? 'deny' : effect(input.defaultEffect),
-		)
-	}
-
-	/** Evaluate one action. Policy denial resolves to false. */
-	async can(handle: PermissionHandle, request: PermissionRequest): Promise<boolean> {
+	/** Current adopted policy and catalog revisions. */
+	status(): PermissionStatus {
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const registration = runtime.catalog.registration(handle, this.ctx.caller)
-		return runtime.can(registration, requestKeys(runtime.catalog.scopes, request))
-	}
-
-	/** Bind a synchronous view for the current event. Reacquire it after it becomes stale. */
-	async access(request: PermissionRequest): Promise<PermissionAccess> {
-		const runtime = generation(this.ctx.pluginInfo).runtime
-		return runtime.access(requestKeys(runtime.catalog.scopes, request), this.ctx.caller)
+		return {
+			enforce: runtime.enforce,
+			policyRevision: runtime.current().revision,
+			catalogRevision: runtime.catalog.refresh().catalogRevision,
+		}
 	}
 
 	explain(input: PermissionAddress & PermissionRequest): Promise<PermissionExplanation> {
-		fields(input, ' definition action subjectKey context signal ')
+		fields(input, ' definition action subjectKey scopes context signal ')
 		const { definition, action, ...request } = input
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		return explain(
@@ -189,28 +145,53 @@ export class Permissions extends BasePlugin {
 	}
 
 	async effectivePermissions(
-		input: PermissionRequest & { readonly definition?: PermissionAddress['definition'] },
+		input: PermissionRequest & {
+			readonly definition?: PermissionAddress['definition']
+			readonly locale?: string
+		},
 	): Promise<readonly PermissionAction[]> {
-		fields(input, ' subjectKey context definition signal ')
-		const { definition, ...request } = input
+		fields(input, ' subjectKey scopes context definition signal locale ')
+		const { definition, locale, ...request } = input
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		return effectivePermissions(
 			runtime,
 			requestKeys(runtime.catalog.scopes, request),
 			definition === undefined ? undefined : definitionKey(definition),
+			locale === undefined ? undefined : textKey(locale, 'locale'),
 		)
+	}
+
+	subjectAccess(
+		input: PermissionRequest & {
+			readonly outranks?: PermissionRequest | { readonly rank: number | null }
+		},
+	): Promise<PermissionSubjectAccess> {
+		fields(input, ' subjectKey scopes context signal outranks ')
+		const { outranks, ...request } = input
+		const runtime = generation(this.ctx.pluginInfo).runtime
+		const scopes = runtime.catalog.scopes
+		let comparison
+		if (outranks !== undefined) {
+			if (typeof outranks === 'object' && outranks !== null && 'rank' in outranks) {
+				fields(outranks, ' rank ', 'rank target')
+				comparison = { rank: rankValue(outranks.rank) }
+			} else comparison = requestKeys(scopes, outranks)
+		}
+		return subjectAccess(runtime, requestKeys(scopes, request), comparison)
 	}
 
 	async listActions(
 		input: PermissionActionQuery = {},
 	): Promise<PermissionCatalogPage<PermissionAction>> {
-		fields(input, ' definition query cursor ')
+		fields(input, ' definition query cursor locale ')
 		const definition = input.definition === undefined ? undefined : definitionKey(input.definition)
 		const search =
 			input.query === undefined || input.query === ''
 				? ''
 				: textKey(input.query, 'query').toLowerCase()
+		const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
 		const catalog = generation(this.ctx.pluginInfo).runtime.catalog
+		catalog.refresh()
 		const actions = [...catalog.entries(definition)]
 			.filter(
 				(row) =>
@@ -221,14 +202,20 @@ export class Permissions extends BasePlugin {
 			.sort(
 				(a, b) => compareText(a.definitionKey, b.definitionKey) || compareText(a.action, b.action),
 			)
-		return this.catalogPage('actions', [definition, search], input.cursor, actions, publicAction)
+		return this.catalogPage(
+			'actions',
+			[definition, search, locale],
+			input.cursor,
+			actions,
+			(action) => publicAction(action, locale),
+		)
 	}
 
 	async listScopes(input: Paged = {}): Promise<PermissionCatalogPage<PermissionScope>> {
 		fields(input, ' cursor ')
 		const scopes = generation(this.ctx.pluginInfo)
 			.runtime.catalog.scopes.list()
-			.sort((a, b) => compareText(a.key, b.key))
+			.toSorted((a, b) => compareText(a.key, b.key))
 		return this.catalogPage('scopes', [], input.cursor, scopes, (item) => item)
 	}
 
@@ -345,14 +332,22 @@ export class Permissions extends BasePlugin {
 		})
 	}
 
-	applyChanges(
+	async applyChanges(
 		input: PermissionVersionedEdit & { readonly changes: readonly PolicyChange[] },
 	): Promise<PermissionEditResult> {
 		fields(input, ' changes expectedRevision ')
 		const expected = expectedPolicyRevision(input.expectedRevision)
 		if (!Array.isArray(input.changes)) throw new TypeError('changes must be an array')
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const changes = Array.from(input.changes, (change) => normalizeChange(change, runtime.catalog))
+		let changes
+		try {
+			changes = Array.from(input.changes, (change, index) =>
+				normalizeChange(change, runtime.catalog, index),
+			)
+		} catch (error) {
+			if (error instanceof InvalidPolicy) return invalidPolicyResult(error)
+			throw error
+		}
 		return runtime.mutate(expected, async (snapshot) => {
 			validateChanges(changes, runtime.catalog, snapshot, runtime.clock())
 			const result = await runtime.store.applyChanges(changes, snapshot.revision)
@@ -361,7 +356,10 @@ export class Permissions extends BasePlugin {
 	}
 
 	setGrant(input: PermissionVersionedEdit & PermissionGrantInput): Promise<PermissionEditResult> {
-		fields(input, ' owner definition pattern selector effect expiresAt expectedRevision ')
+		fields(
+			input,
+			' owner definition pattern selector effect expiresAt expectedRevision allowInactive ',
+		)
 		const { expectedRevision, ...grant } = input
 		return this.applyChanges({ expectedRevision, changes: [{ kind: 'set-grant', ...grant }] })
 	}
@@ -399,10 +397,10 @@ export class Permissions extends BasePlugin {
 		return this.applyChanges({ expectedRevision, changes: [change] })
 	}
 
-	replaceSubjectRoles(
+	async replaceSubjectRoles(
 		input: PermissionVersionedEdit &
 			SubjectTarget & {
-				readonly selector?: ScopeSelector
+				readonly selector?: PermissionSelector
 				readonly roleIds: readonly number[]
 			},
 	): Promise<PermissionEditResult> {
@@ -410,7 +408,15 @@ export class Permissions extends BasePlugin {
 		const subjectKey = textKey(input.subjectKey, 'subjectKey')
 		const expected = expectedPolicyRevision(input.expectedRevision)
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const selector = storeSelector(runtime.catalog.scopes, input.selector)
+		let selector
+		try {
+			selector = policyField('selector', () =>
+				storeSelector(runtime.catalog.scopes, input.selector),
+			)
+		} catch (error) {
+			if (error instanceof InvalidPolicy) return invalidPolicyResult(error)
+			throw error
+		}
 		if (!Array.isArray(input.roleIds)) throw new TypeError('roleIds must be an array')
 		const ids = new Set(Array.from(input.roleIds, roleId))
 		return runtime.mutate(expected, async (snapshot) => {
@@ -503,10 +509,14 @@ export class Permissions extends BasePlugin {
 		})
 	}
 
-	pruneExpired(input: PermissionVersionedEdit): Promise<PermissionEditResult> {
+	pruneExpired(input: { readonly expectedRevision?: number } = {}): Promise<PermissionEditResult> {
 		fields(input, ' expectedRevision ')
+		const expected =
+			input.expectedRevision === undefined
+				? undefined
+				: expectedPolicyRevision(input.expectedRevision)
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		return runtime.mutate(expectedPolicyRevision(input.expectedRevision), async (snapshot) => {
+		return runtime.mutate(expected, async (snapshot) => {
 			const result = await runtime.store.pruneExpired(runtime.clock(), snapshot.revision)
 			return { receipt: { policyRevision: result.revision }, affected: result.affected }
 		})

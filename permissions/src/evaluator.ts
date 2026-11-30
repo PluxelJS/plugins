@@ -1,4 +1,4 @@
-import type { Context } from '@pluxel/core'
+import { PermissionEngineError, type PermissionEngine } from '@pluxel/services/permissions'
 import type { ActionSlot, PermissionCatalog } from './catalog.ts'
 import {
 	visitConditionalMasks,
@@ -7,16 +7,7 @@ import {
 	type SourceTier,
 } from './compiler.ts'
 import { EMPTY_MASK, maskOffset, visitMaskWords, type CompactMask } from './compact-mask.ts'
-import {
-	BASE_ROLE_ID,
-	PermissionEngineError,
-	type ActiveRole,
-	type PermissionAccess,
-	type PermissionDecision,
-	type PermissionHandle,
-	type PermissionRole,
-} from './contracts.ts'
-import { fields, rank as validateRank, roleId } from './input.ts'
+import { BASE_ROLE_ID, type ActiveRole, type PermissionRole } from './contracts.ts'
 import type { ContextValues } from './scope.ts'
 
 export interface SelectedRole {
@@ -65,7 +56,7 @@ export interface BindingInput {
 }
 
 const BASE_ONLY_ROLES: readonly ActiveRole[] = Object.freeze([
-	Object.freeze({ roleId: BASE_ROLE_ID, rank: null, expiresAt: Infinity, isBase: true }),
+	Object.freeze({ roleId: BASE_ROLE_ID, rank: null, expiresAt: null, isBase: true }),
 ])
 
 class TierBuilder implements SourceTier {
@@ -119,7 +110,7 @@ export function bindPolicy(input: BindingInput): BoundPolicy {
 	}
 
 	const tiers = subjectTiers.slice()
-	const maxRank = roles.find(({ role }) => role.rank !== null)?.role.rank ?? null
+	const maxRank = roles[0]!.role.rank ?? (roles.some(({ role }) => role.rank !== null) ? 0 : null)
 	for (let first = 0; first < roles.length;) {
 		const selected = roles[first]!
 		const level = selected.role.rank ?? 0
@@ -216,47 +207,6 @@ export function canFromRoles(
 	return baseEffect === 0 ? action.defaultAllow : baseEffect === 1
 }
 
-const UNDECLARED = Object.freeze({
-	allowed: false,
-	reason: 'undeclared',
-}) satisfies PermissionDecision
-const SUPER_SUBJECT = Object.freeze({
-	allowed: true,
-	reason: 'super-subject',
-}) satisfies PermissionDecision
-const RULE_ALLOW = Object.freeze({ allowed: true, reason: 'rule' }) satisfies PermissionDecision
-const DEFAULT_ALLOW = Object.freeze({
-	allowed: true,
-	reason: 'default',
-}) satisfies PermissionDecision
-const DEFAULT_DENY = Object.freeze({
-	allowed: false,
-	reason: 'default-deny',
-}) satisfies PermissionDecision
-const RULE_DENY = Object.freeze({
-	allowed: false,
-	reason: 'explicit-deny',
-}) satisfies PermissionDecision
-
-export function decide(tiers: readonly SourceTier[], action: ActionSlot): PermissionDecision {
-	const { word, bit } = action
-	for (const { masks, expiries } of tiers) {
-		let allowed = false
-		let deniedUntil = -Infinity
-		for (let index = 0; index < masks.length; index++) {
-			const effect = maskEffect(masks[index]!, word, bit)
-			if (effect === -1) {
-				const expiresAt = expiries?.[index] ?? Infinity
-				if (expiresAt === Infinity) return RULE_DENY
-				deniedUntil = Math.max(deniedUntil, expiresAt)
-			} else if (effect === 1) allowed = true
-		}
-		if (deniedUntil !== -Infinity) return { ...RULE_DENY, until: deniedUntil }
-		if (allowed) return RULE_ALLOW
-	}
-	return action.defaultAllow ? DEFAULT_ALLOW : DEFAULT_DENY
-}
-
 export function resolveWord(tiers: readonly SourceTier[], word: number, defaults: number): number {
 	let decided = 0
 	let allowed = 0
@@ -315,27 +265,19 @@ export function effectiveWords(tiers: readonly SourceTier[], defaults: Uint32Arr
 	return result
 }
 
-class BatchWords {
-	word0 = -1
-	word1 = -1
-	value0 = 0
-	value1 = 0
-	overflow: Map<number, number> | undefined
-}
-
-export class AccessView implements PermissionAccess {
-	readonly #subjectKey: string
-	readonly #policyRevision: number
-	readonly #catalogRevision: number
+export class AccessView implements PermissionEngine.View {
+	readonly policyRevision: number
+	readonly catalogRevision: number
+	readonly expiresAt: number | null
 	readonly #catalog: PermissionCatalog
-	readonly #owner: Context | undefined
+	readonly #slots: ReadonlyMap<PermissionEngine.Action, ActionSlot>
 	readonly #publication: { readonly revision: number }
 	readonly #revisionAtBinding: number
 	readonly #clock: () => number
 	readonly #tiers: readonly SourceTier[]
 	readonly #defaults: Uint32Array
-	readonly #expiresAt: number
 	readonly #isSuperSubject: boolean
+	readonly #allowAll: boolean
 	readonly #maxRank: number | null
 	readonly #explicitRoles: readonly SelectedRole[]
 	#publicRoles: readonly ActiveRole[] | undefined
@@ -344,48 +286,39 @@ export class AccessView implements PermissionAccess {
 	#value0 = 0
 	#word1 = -1
 	#value1 = 0
+	#overflow: Map<number, number> | undefined
+	#checks = 0
+	#answers: Map<PermissionEngine.Action, boolean> | undefined
 
 	constructor(
-		subjectKey: string,
 		binding: BoundPolicy,
 		catalog: PermissionCatalog,
-		owner: Context | undefined,
 		policyRevision: number,
 		publication: { readonly revision: number },
 		clock: () => number,
+		enforce: boolean,
 	) {
-		this.#subjectKey = subjectKey
-		this.#policyRevision = policyRevision
-		this.#catalogRevision = catalog.revision
+		this.policyRevision = policyRevision
+		this.catalogRevision = catalog.revision
 		this.#catalog = catalog
-		this.#owner = owner
+		this.#slots = catalog.slots
 		this.#publication = publication
 		this.#revisionAtBinding = publication.revision
 		this.#clock = clock
 		this.#tiers = binding.tiers
 		this.#defaults = catalog.defaultAllowWords
-		this.#expiresAt = binding.expiresAt
+		this.expiresAt = binding.expiresAt === Infinity ? null : binding.expiresAt
 		this.#isSuperSubject = binding.isSuperSubject
+		this.#allowAll = !enforce || binding.isSuperSubject
 		this.#maxRank = binding.maxRank
 		this.#explicitRoles = binding.explicitRoles
 	}
 
-	get subjectKey() {
-		return this.#subjectKey
-	}
-	get policyRevision() {
-		return this.#policyRevision
-	}
-	get catalogRevision() {
-		return this.#catalogRevision
-	}
-	get expiresAt() {
-		return this.#expiresAt
-	}
 	get isFresh(): boolean {
 		return (
 			this.#publication.revision === this.#revisionAtBinding &&
-			(this.#expiresAt === Infinity || this.#clock() < this.#expiresAt)
+			this.#catalog.isCurrent &&
+			(this.expiresAt === null || this.#clock() < this.expiresAt)
 		)
 	}
 
@@ -393,118 +326,53 @@ export class AccessView implements PermissionAccess {
 		if (!this.isFresh) throw new PermissionEngineError('STALE_VIEW', 'Permissions view is stale')
 	}
 
-	#resolve(word: number): number {
-		return resolveWord(this.#tiers, word, this.#defaults[word] ?? 0)
+	can(action: PermissionEngine.Action): boolean {
+		return this.#answers?.get(action) ?? this.canUncached(action)
 	}
 
-	can(handle: PermissionHandle): boolean {
-		const registration = this.#catalog.registration(handle, this.#owner)
-		this.#assertFresh()
-		if (!registration.active) return false
-		if (this.#isSuperSubject) return true
-		const { word, bit } = registration.action
-		if (word === this.#word0) return (this.#value0 & bit) !== 0
-		if (word === this.#word1) return (this.#value1 & bit) !== 0
-		const value = this.#resolve(word)
-		this.#word1 = this.#word0
-		this.#value1 = this.#value0
-		this.#word0 = word
-		this.#value0 = value
-		return (value & bit) !== 0
-	}
-
-	canAll(handles: readonly PermissionHandle[]): boolean {
-		this.#assertFresh()
-		return handles.every((handle) => this.can(handle))
-	}
-
-	canAny(handles: readonly PermissionHandle[]): boolean {
-		this.#assertFresh()
-		return handles.some((handle) => this.can(handle))
-	}
-
-	decide(handle: PermissionHandle): PermissionDecision {
-		const registration = this.#catalog.registration(handle, this.#owner)
-		this.#assertFresh()
-		if (!registration.active) return UNDECLARED
-		if (this.#isSuperSubject) return SUPER_SUBJECT
-		return decide(this.#tiers, registration.action)
-	}
-
-	#batchCan(handle: PermissionHandle, words: BatchWords): boolean {
-		const registration = this.#catalog.registration(handle, this.#owner)
-		if (!registration.active) return false
-		if (this.#isSuperSubject) return true
-		const { word, bit } = registration.action
-		if (word === words.word0) return (words.value0 & bit) !== 0
-		if (word === words.word1) return (words.value1 & bit) !== 0
-		const cached = words.overflow?.get(word)
-		if (cached !== undefined) return (cached & bit) !== 0
+	private canUncached(action: PermissionEngine.Action): boolean {
+		const slot = this.#slots.get(action)
+		if (!slot) return false
+		if (this.#allowAll) return true
+		const { word, bit } = slot
 		const value =
 			word === this.#word0
 				? this.#value0
 				: word === this.#word1
 					? this.#value1
-					: this.#resolve(word)
-		if (words.word0 === -1) {
-			words.word0 = word
-			words.value0 = value
-		} else if (words.word1 === -1) {
-			words.word1 = word
-			words.value1 = value
-		} else {
-			words.overflow ??= new Map()
-			words.overflow.set(word, value)
+					: this.cachedWord(word)
+		const allowed = (value & bit) !== 0
+
+		// Longer-lived views can reuse booleans without resolving a slot on every check.
+		const answers = this.#answers
+		if (answers) {
+			if (answers.size < 32) answers.set(action, allowed)
+		} else if (++this.#checks === 8) {
+			this.#answers = new Map([[action, allowed]])
 		}
-		return (value & bit) !== 0
+		return allowed
 	}
 
-	#finishBatch({ word0, value0, word1, value1, overflow }: BatchWords): void {
-		this.#assertFresh()
-		// Keep the view's locality when a batch spans more than its two slots.
-		if (overflow || word0 === -1) return
-		if (word1 !== -1) {
-			this.#word1 = word1
-			this.#value1 = value1
-			this.#word0 = word0
-			this.#value0 = value0
-		} else if (word0 !== this.#word0 && word0 !== this.#word1) {
-			this.#word1 = this.#word0
-			this.#value1 = this.#value0
-			this.#word0 = word0
-			this.#value0 = value0
+	private cachedWord(word: number): number {
+		const cached = this.#overflow?.get(word)
+		if (cached !== undefined) return cached
+		const value = resolveWord(this.#tiers, word, this.#defaults[word] ?? 0)
+		if (this.#word1 !== -1) {
+			const overflow = (this.#overflow ??= new Map())
+			// Keep batches that span several words cheap without retaining the entire policy.
+			if (overflow.size < 8) overflow.set(this.#word1, this.#value1)
 		}
+		this.#word1 = this.#word0
+		this.#value1 = this.#value0
+		this.#word0 = word
+		this.#value0 = value
+		return value
 	}
 
-	checkMany(handles: readonly PermissionHandle[]): readonly boolean[] {
+	/** The true policy bitmap for management projection, independently of preview. */
+	allowedWords(): Uint32Array | undefined {
 		this.#assertFresh()
-		if (!Array.isArray(handles)) throw new TypeError('Permission batch must use an array')
-		const count = handles.length
-		const result = Array<boolean>(count)
-		const words = new BatchWords()
-		for (let index = 0; index < count; index++) {
-			result[index] = this.#batchCan(handles[index]!, words)
-		}
-		this.#finishBatch(words)
-		return result
-	}
-
-	filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => PermissionHandle): T[] {
-		if (typeof permissionOf !== 'function') throw new TypeError('permissionOf must be a function')
-		this.#assertFresh()
-		if (!Array.isArray(items)) throw new TypeError('Permission batch must use an array')
-		const count = items.length
-		const result: T[] = []
-		const words = new BatchWords()
-		for (let index = 0; index < count; index++) {
-			if (!(index in items)) continue
-			const item = items[index] as T
-			const handle = permissionOf(item)
-			this.#assertFresh()
-			if (this.#batchCan(handle, words)) result.push(item)
-		}
-		this.#finishBatch(words)
-		return result
+		return this.#isSuperSubject ? undefined : effectiveWords(this.#tiers, this.#defaults)
 	}
 
 	roles(): readonly ActiveRole[] {
@@ -515,7 +383,7 @@ export class AccessView implements PermissionAccess {
 				Object.freeze({
 					roleId: role.roleId,
 					rank: role.rank,
-					expiresAt,
+					expiresAt: expiresAt === Infinity ? null : expiresAt,
 					isBase: false,
 				}),
 			),
@@ -523,30 +391,19 @@ export class AccessView implements PermissionAccess {
 		]))
 	}
 
-	hasRole(id: number): boolean {
-		this.#assertFresh()
-		roleId(id)
-		return id === BASE_ROLE_ID || this.#explicitRoles.some(({ role }) => role.roleId === id)
-	}
-
 	maxRank(): number | null {
 		this.#assertFresh()
 		return this.#maxRank
 	}
 
-	outranks(target: PermissionAccess | { readonly rank: number | null }): boolean {
+	outranks(target: AccessView | { readonly rank: number | null }): boolean {
 		this.#assertFresh()
 		let targetRank: number | null
 		if (target instanceof AccessView) {
-			if (target.#catalog !== this.#catalog)
-				throw new TypeError('Permissions views must belong to the same node and generation')
 			target.#assertFresh()
 			if (target.#isSuperSubject) return false
 			targetRank = target.#maxRank
-		} else {
-			fields(target, ' rank ', 'rank target')
-			targetRank = validateRank('rank' in target ? target.rank : undefined)
-		}
+		} else targetRank = target.rank
 		const actual = this.#maxRank
 		return this.#isSuperSubject || (actual !== null && (targetRank === null || actual > targetRank))
 	}

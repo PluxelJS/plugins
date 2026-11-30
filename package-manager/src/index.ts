@@ -2,7 +2,7 @@ import type { Workbench } from '@pluxel/workbench'
 import { assertWorkbenchDto } from '@pluxel/workbench/server'
 import { Commands } from '@pluxel/services/commands'
 import { resolve } from 'node:path'
-import { defineCommand, Result } from '@pluxel/commands'
+import { Result } from '@pluxel/commands'
 import { Type, obj } from '@pluxel/commands/typebox'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import * as f from 'valibot-form'
@@ -141,39 +141,32 @@ export class PackageManagerPlugin extends BasePlugin {
 			if (this.store === store) this.store = undefined
 		})
 
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'package.prepare',
-				description:
-					'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
-				input: mutationInput,
-				execute: async ({ specs }) => Result.ok(await store.prepareInstall(specs)),
-			}),
-		)
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'package.confirm',
-				description: 'Recheck the reviewed Host state and publish the prepared source entries.',
-				input: obj({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
-				execute: async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
-			}),
-		)
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'package.install',
-				description: 'Install plugin packages into the managed dynamic source project.',
-				input: mutationInput,
-				execute: async ({ specs }) => Result.ok(toCommandMutation(await store.install(specs))),
-			}),
-		)
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'package.remove',
-				description: 'Remove plugin packages from the managed dynamic source project.',
-				input: mutationInput,
-				execute: async ({ specs }) => Result.ok(toCommandMutation(await store.remove(specs))),
-			}),
-		)
+		const catalog = this.ctx.service(Commands)
+		catalog.register({
+			name: 'package.prepare',
+			description:
+				'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
+			input: mutationInput,
+			execute: async ({ specs }) => Result.ok(await store.prepareInstall(specs)),
+		})
+		catalog.register({
+			name: 'package.confirm',
+			description: 'Recheck the reviewed Host state and publish the prepared source entries.',
+			input: obj({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
+			execute: async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
+		})
+		catalog.register({
+			name: 'package.install',
+			description: 'Install plugin packages into the managed dynamic source project.',
+			input: mutationInput,
+			execute: async ({ specs }) => Result.ok(toCommandMutation(await store.install(specs))),
+		})
+		catalog.register({
+			name: 'package.remove',
+			description: 'Remove plugin packages from the managed dynamic source project.',
+			input: mutationInput,
+			execute: async ({ specs }) => Result.ok(toCommandMutation(await store.remove(specs))),
+		})
 		const open = () => new PackageManagerTarget(store)
 		this.ctx.service(WorkbenchRef)?.publish(PackageManagerWorkbench, {
 			marketplace: open,

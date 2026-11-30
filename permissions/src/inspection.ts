@@ -1,4 +1,5 @@
 import { parsePluginDefinitionReference } from '@pluxel/core'
+import { PermissionEngineError, type PermissionEngine } from '@pluxel/services/permissions'
 import { patternsOf, type ActionSlot } from './catalog.ts'
 import { expiry, specificity } from './compiler.ts'
 import {
@@ -11,9 +12,11 @@ import {
 	type PermissionMembership,
 	type PermissionRuleSource,
 	type PermissionTier,
+	type PermissionSubjectAccess,
 	type PermissionTraceStep,
 } from './contracts.ts'
-import { effectiveWords } from './evaluator.ts'
+import { AccessView } from './evaluator.ts'
+import { textKey } from './input.ts'
 import {
 	chunks,
 	roleOwner,
@@ -22,13 +25,28 @@ import {
 	type StoredMembership,
 } from './policy-store.ts'
 import type { PermissionRuntime, PolicySnapshot, RequestKeys } from './runtime.ts'
-import { matchesScope, storedSelector, type ScopeRegistry } from './scope.ts'
+import { compileSelector, matchesScope, storedSelector } from './scope.ts'
 
 const TRACE_LIMIT = 32
 
-export function publicAction({ definition, action, defaultEffect }: ActionSlot): PermissionAction {
-	// The catalog owns the definition object. Management callers receive independent data.
-	return { definition: structuredClone(definition), action, defaultEffect }
+export function publicAction(
+	{ definition, definitionKey, action, defaultEffect, description }: ActionSlot,
+	locale: string | undefined,
+): PermissionAction {
+	try {
+		const text = typeof description === 'string' ? description : description(locale)
+		return {
+			definition: structuredClone(definition),
+			action,
+			defaultEffect,
+			description: textKey(text, 'permission description'),
+		}
+	} catch (cause) {
+		throw new TypeError(
+			`Could not describe permission ${definitionKey} ${action} for locale ${JSON.stringify(locale ?? 'default')}`,
+			{ cause },
+		)
+	}
 }
 
 export function publicGrant(row: StoredGrant): PermissionGrant {
@@ -60,17 +78,47 @@ export function effectivePermissions(
 	runtime: PermissionRuntime,
 	request: RequestKeys,
 	definition: string | undefined,
+	locale: string | undefined,
 ) {
-	return runtime.withBinding(request, (binding) => {
-		const words = binding.isSuperSubject
-			? undefined
-			: effectiveWords(binding.tiers, runtime.catalog.defaultAllowWords)
+	const binding = runtime.bind(request)
+	function describe(view: AccessView) {
+		const words = view.allowedWords()
 		const result: PermissionAction[] = []
 		for (const action of runtime.catalog.entries(definition)) {
-			if (!words || (words[action.word]! & action.bit) !== 0) result.push(publicAction(action))
+			if (!words || (words[action.word]! & action.bit) !== 0)
+				result.push(publicAction(action, locale))
 		}
 		return result
-	})
+	}
+	return binding instanceof Promise ? binding.then(describe) : describe(binding)
+}
+
+export async function subjectAccess(
+	runtime: PermissionRuntime,
+	request: RequestKeys,
+	comparison: RequestKeys | { readonly rank: number | null } | undefined,
+): Promise<PermissionSubjectAccess> {
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const [actual, target] = await Promise.all([
+			runtime.bind(request),
+			comparison && 'event' in comparison ? runtime.bind(comparison) : comparison,
+		])
+		request.signal?.throwIfAborted()
+		if (comparison && 'event' in comparison) comparison.signal?.throwIfAborted()
+		if (!actual.isFresh || (target instanceof AccessView && !target.isFresh)) continue
+		return {
+			policyRevision: actual.policyRevision,
+			catalogRevision: actual.catalogRevision,
+			maxRank: actual.maxRank(),
+			expiresAt: actual.expiresAt,
+			roles: actual.roles(),
+			...(target && { outranks: actual.outranks(target) }),
+		}
+	}
+	throw new PermissionEngineError(
+		'POLICY_BUSY',
+		'Permissions policy changed repeatedly during subject comparison',
+	)
 }
 
 interface Source {
@@ -84,11 +132,11 @@ type ScopeStatus = 'matched' | 'scope-mismatch' | 'unregistered-scope' | 'expire
 
 function status(
 	row: StoredGrant | StoredMembership,
-	scopes: ScopeRegistry,
+	scopes: PermissionEngine.Scopes,
 	request: RequestKeys,
 	now: number,
 ): ScopeStatus {
-	const selector = scopes.compile(storedSelector(row.selectorJson))
+	const selector = compileSelector(scopes, storedSelector(row.selectorJson))
 	if (!selector) return 'unregistered-scope'
 	if (expiry(row.expiresAt) <= now) return 'expired'
 	return matchesScope(selector, request.context) ? 'matched' : 'scope-mismatch'
@@ -126,7 +174,7 @@ function tierWinner(sources: readonly Source[]): Source | undefined {
 function collectActive(
 	memberships: readonly StoredMembership[],
 	snapshot: PolicySnapshot,
-	scopes: ScopeRegistry,
+	scopes: PermissionEngine.Scopes,
 	request: RequestKeys,
 	now: number,
 ): Map<number, StoredMembership> {
@@ -198,11 +246,17 @@ export function explain(
 		let expiresAt = Infinity
 		let maxRank: number | null = null
 		const pipeline: PermissionTraceStep[] = []
-		const details: PermissionTraceStep[] = []
+		const evidence: PermissionTraceStep[] = []
+		const noise: PermissionTraceStep[] = []
 		let stepCount = 0
-		const add = (steps: PermissionTraceStep[], step: PermissionTraceStep) => {
+		const add = (step: PermissionTraceStep) => {
 			stepCount++
-			if (steps.length < TRACE_LIMIT) steps.push(step)
+			if (pipeline.length < TRACE_LIMIT) pipeline.push(step)
+		}
+		const detail = (match: ScopeStatus | 'shadowed', make: () => PermissionTraceStep) => {
+			stepCount++
+			const bucket = match === 'expired' || match === 'scope-mismatch' ? noise : evidence
+			if (bucket.length < TRACE_LIMIT) bucket.push(make())
 		}
 		function visitOwner(
 			grants: readonly StoredGrant[],
@@ -215,37 +269,38 @@ export function explain(
 				const source = { row, tier, rank, ...(membership ? { membership } : {}) }
 				const match = status(row, scopes, request, now)
 				if (match !== 'matched') {
-					add(details, { ...sourceDto(source), status: match })
+					detail(match, () => ({ ...sourceDto(source), status: match }))
 					continue
 				}
 				const key = JSON.stringify([row.selectorJson, row.expiresAt])
 				const previous = buckets.get(key)
 				if (!previous || specificity(row.pattern) > specificity(previous.row.pattern)) {
-					if (previous) add(details, { ...sourceDto(previous), status: 'shadowed' })
+					if (previous) detail('shadowed', () => ({ ...sourceDto(previous), status: 'shadowed' }))
 					buckets.set(key, source)
-				} else add(details, { ...sourceDto(source), status: 'shadowed' })
+				} else detail('shadowed', () => ({ ...sourceDto(source), status: 'shadowed' }))
 			}
 			const result = [...buckets.values()]
 			for (const source of result) {
 				expiresAt = Math.min(expiresAt, until(source))
-				add(details, { ...sourceDto(source), status: 'matched' })
+				detail('matched', () => ({ ...sourceDto(source), status: 'matched' }))
 			}
 			return result
 		}
 
-		add(pipeline, { kind: 'catalog', active: action !== undefined })
-		add(pipeline, { kind: 'super-subject', matched: superSubject })
+		add({ kind: 'catalog', active: action !== undefined })
+		add({ kind: 'super-subject', matched: superSubject })
 		for (const row of subject.memberships) {
-			add(details, {
+			const match = status(row, scopes, request, now)
+			detail(match, () => ({
 				kind: 'membership',
-				status: status(row, scopes, request, now),
+				status: match,
 				membership: publicMembership(row),
-			})
+			}))
 		}
 		let winning: Source | undefined
 		function visitTier(sources: readonly Source[], tier: PermissionTier, rank: number | null) {
 			const winner = tierWinner(sources)
-			add(pipeline, { kind: 'tier', tier, rank, effect: winner?.row.effect ?? 'unset' })
+			add({ kind: 'tier', tier, rank, effect: winner?.row.effect ?? 'unset' })
 			winning ??= winner
 		}
 		visitTier(visitOwner(subject.grants, 'subject', null), 'subject', null)
@@ -265,26 +320,53 @@ export function explain(
 			visitTier(levels.get(level)!, 'role', level)
 		visitTier(visitOwner(roleGrants.get(BASE_ROLE_ID) ?? [], 'base', null), 'base', null)
 		const defaultEffect = action?.defaultEffect ?? 'deny'
-		add(pipeline, { kind: 'default', effect: defaultEffect })
-		const steps = [...pipeline, ...details].slice(0, TRACE_LIMIT)
+		add({ kind: 'default', effect: defaultEffect })
+		const source = !action
+			? ({ kind: 'undeclared' } as const)
+			: superSubject
+				? ({ kind: 'super-subject' } as const)
+				: winning
+					? sourceDto(winning)
+					: ({ kind: 'default' } as const)
+		const steps = traceSteps(pipeline, evidence, noise, source)
 		const decision = explanationDecision(action, superSubject, winning, defaultEffect)
 		return {
 			policyRevision,
 			catalogRevision,
+			allowed: action !== undefined && (!runtime.enforce || decision.allowed),
+			enforced: runtime.enforce,
 			decision,
 			steps,
-			source: !action
-				? { kind: 'undeclared' }
-				: superSubject
-					? { kind: 'super-subject' }
-					: winning
-						? sourceDto(winning)
-						: { kind: 'default' },
+			source,
 			truncated: stepCount > steps.length,
 			maxRank,
 			expiresAt: expiresAt === Infinity ? null : expiresAt,
 		}
 	}, request.signal)
+}
+
+function traceSteps(
+	pipeline: readonly PermissionTraceStep[],
+	evidence: readonly PermissionTraceStep[],
+	noise: readonly PermissionTraceStep[],
+	source: PermissionExplanation['source'],
+): readonly PermissionTraceStep[] {
+	const steps = pipeline.slice(0, source.kind === 'grant' ? TRACE_LIMIT - 1 : TRACE_LIMIT)
+	const budget = TRACE_LIMIT - steps.length
+	const significant = evidence.slice(0, budget)
+	if (
+		source.kind === 'grant' &&
+		!significant.some(
+			(step) =>
+				step.kind === 'grant' &&
+				step.status === 'matched' &&
+				step.grant.grantId === source.grant.grantId,
+		)
+	) {
+		if (significant.length === budget) significant.pop()
+		significant.push({ ...source, status: 'matched' })
+	}
+	return [...steps, ...significant, ...noise.slice(0, budget - significant.length)]
 }
 
 function explanationDecision(

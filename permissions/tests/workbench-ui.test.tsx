@@ -11,14 +11,14 @@ const scopes = [
 vi.mock('@pluxel/workbench/react', () => ({
 	createWorkbenchRenderer: () => ({
 		render: (View: unknown) => View,
-		useWorkbench: () => ({ host: { colorScheme: 'dark', document: null } }),
+		useWorkbench: () => ({ host: { colorScheme: 'dark', locale: 'zh-TW', document: null } }),
 		query: () => ({ useQuery: () => ({ status: 'success', data: { writable: false } }) }),
 		queryFamily: () => ({ useQuery: () => ({ status: 'success', data: scopes }) }),
 	}),
 }))
 
 import PermissionsManager from '../src/ui/manager.tsx'
-import { ScopeInput, validateScopeInput } from '../src/ui/scope-input.tsx'
+import { ScopeInput, scopeResources } from '../src/ui/scope-input.tsx'
 
 it('renders the real Mantine manager with a read-only permission tester', () => {
 	const markup = renderToStaticMarkup(<PermissionsManager />)
@@ -36,7 +36,7 @@ it('renders the real Mantine manager with a read-only permission tester', () => 
 	expect(markup).not.toContain('创建角色')
 })
 
-it('renders multiple typed dimensions and validates canonical text without truncating bigint IDs', () => {
+it('renders typed dimensions and passes bigint IDs to server validation without truncation', () => {
 	const value = [
 		{ key: 'discord.guild', values: ['91023456789012345678901234'] },
 		{ key: 'discord.channel', values: ['7'] },
@@ -54,11 +54,8 @@ it('renders multiple typed dimensions and validates canonical text without trunc
 		'91023456789012345678901234',
 	])
 		expect(markup).toContain(text)
-	expect(() => validateScopeInput(value, scopes)).not.toThrow()
-	expect(() =>
-		validateScopeInput([{ key: 'discord.channel', values: ['9007199254740992'] }], scopes),
-	).toThrow(/integerId/)
-	expect(() => validateScopeInput([{ key: 'discord.guild', values: ['01'] }], scopes)).toThrow(
-		/bigintId/,
-	)
+	expect(scopeResources(value)).toEqual([
+		{ key: 'discord.guild', value: '91023456789012345678901234' },
+		{ key: 'discord.channel', value: '7' },
+	])
 })

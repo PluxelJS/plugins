@@ -1,10 +1,10 @@
-# Permissions v2 实现设计
+# 官方 Permissions 提供方
 
-每个 `Permissions` 节点是一个进程内策略权威域。Pluxel fork 分别持有目录、SQLite 数据和缓存。业务插件通过 DI 获取声明、范围和判别能力。应用为主体身份、事件上下文和管理入口负责。公开调用见[权限指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/permissions.md)。
+每个 Host root 持有权限目录及引擎插槽。官方 `Permissions` 节点接入默认 provider 模式，持有 SQLite 策略、缓存、写入恢复和管理入口。可信入口构造主体与维度，业务插件登记动作并在受保护操作前调用 `Perm`。公开调用见[权限指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/permissions.md)。
 
 ## 裁决与有效期
 
-1. 目录验证句柄的声明方、代际和活动状态。
+1. Host 权限服务验证句柄归属、代际、活动状态和事件取消，使用已提交的动作描述调用就绪引擎。
 2. `superSubjects` 中的主体获得许可。
 3. 主体直接规则先裁决。
 4. 显式角色按等级降序裁决，同等级的角色共用一层。无等级角色在显式 rank 0 层参与规则裁决。
@@ -13,30 +13,30 @@
 
 同一个 Owner、规范化 Selector 和到期时间构成一个桶。桶内按精确动作、最长点分割前缀、全通配的顺序选出每位的规则。同层多个桶发生冲突时拒绝胜出。高层给出的结果锁定对应权限位。角色绑定和角色授权各自校验 Scope。
 
-对一个角色，适用的成员绑定取最晚有效期。视图 `expiresAt` 取激活角色的合并有效期和命中授权桶有效期的最早值。若胜出层只含临时拒绝，`decide().until` 取这些拒绝的最晚有效期。每条角色拒绝的有效期由该角色合并有效期和授权有效期的较早值决定。永久拒绝省略 `until`。到达截止时间即失效。
+对一个角色，适用的成员绑定取最晚有效期。视图 `expiresAt` 取激活角色的合并有效期和命中授权桶有效期的最早值。若胜出层只含临时拒绝，`explain().decision.until` 取这些拒绝的最晚有效期。每条角色拒绝的有效期由该角色合并有效期和授权有效期的较早值决定。永久拒绝省略 `until`。到达截止时间即失效。
 
 `maxRank()` 读取最高的非空角色等级。整数 0 提供实际等级，`null` 表示无等级。超级主体比较先于数值等级，同级双方均未占优。
 
 ## 内核与缓存
 
-| 模块                                                              | 职责                                                                                                         |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [catalog](src/catalog.ts) 和 [scope](src/scope.ts)                | 声明方效果回收、ordinal 和默认位、Scope 类型与节点绑定。动作重载复用原 ordinal，Scope 注册随节点生命周期持有 |
-| [compiler](src/compiler.ts) 和 [CompactMask](src/compact-mask.ts) | 有效授权桶、成员索引、锚点和固定形状的位容器                                                                 |
-| [evaluator](src/evaluator.ts)                                     | 源绑定、单权限位短路、按 word 归并、视图双槽缓存及等级比较                                                   |
-| [runtime](src/runtime.ts) 和 [owner-cache](src/owner-cache.ts)    | 发布、恢复、读写栅栏、共享缓存预算和有界读取                                                                 |
-| [policy-store](src/policy-store.ts)                               | SQL 批次、Writer Epoch、管理分页、按范围和到期清理                                                           |
-| [inspection](src/inspection.ts)                                   | 权威记录解释、有界追踪和显式全量权限归并                                                                     |
+| 模块                                                              | 职责                                                                                 |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [catalog](src/catalog.ts) 和 [scope](src/scope.ts)                | 从已提交 Host 快照派生本地动作 ordinal、默认位和范围条件。动作重新上线复用原 ordinal |
+| [compiler](src/compiler.ts) 和 [CompactMask](src/compact-mask.ts) | 有效授权桶、成员索引、锚点和固定形状的位容器                                         |
+| [evaluator](src/evaluator.ts)                                     | 源绑定、单权限位短路、按 word 归并、视图双槽缓存及等级比较                           |
+| [runtime](src/runtime.ts) 和 [owner-cache](src/owner-cache.ts)    | 发布、恢复、读写栅栏、共享缓存预算和有界读取                                         |
+| [policy-store](src/policy-store.ts)                               | SQL 批次、Writer Epoch、管理分页、按范围和到期清理                                   |
+| [inspection](src/inspection.ts)                                   | 权威记录解释、有界追踪和显式全量权限归并                                             |
 
 Owner 以全局永久、单键永久、带锚点的复合或临时记录、全局临时记录四个入口索引。成员索引采用相同路径。索引通过 Scope ordinal 直接查找 posting。锚点选择每个 term 中最大原子频率最低的 term，平手比较候选数和 Scope ordinal。一个锚点的所有候选值均进入 posting。每个 posting 只保留剩余 Scope 条件和期限。最多四个候选用数组比较，更多候选用 `Set`。
 
-Scope 值和 Context 以私有字段校验令牌的节点归属。Context 内联前两个维度，其余维度按输入顺序保存在数组中，超过八维时按需索引以限制 Scope 匹配的查找成本。永久授权和绑定可跳过时钟读取。主体直授已经裁决时，单动作检查立即返回。需要角色裁决时，按最高有效裁决等级归并该级的授权与拒绝。事件视图按等级绑定授权，单独永久角色可复用编译好的全局授权层，仅为包含期限的层保存期限数组。`roles()` 首次读取时构造并冻结角色投影。
+Context 由权限服务构造并验证 Host 归属。提供方通过 Scope 表读取原生维度值，为缓存之外的超大 Owner 查询才将事件编码为 DTO。永久授权和绑定可跳过时钟读取。主体直授已经裁决时，单动作检查立即返回。需要角色裁决时，按最高有效裁决等级归并该级的授权与拒绝。事件视图按等级绑定授权，单独永久角色可复用编译好的全局授权层，仅为包含期限的层保存期限数组。`roles()` 首次读取时构造并冻结角色投影。
 
-位容器按非零 word 数和跨度采用空值、对象内联、连续交错数组或有序稀疏数组。稠密条件为 `2 * span <= 3 * count`。小稀疏采用线性查找，其余二分。归并时分别保留允许位、拒绝位和已裁决位。事件视图的 `can()` 同步检查版本和期限后使用固定双槽。`checkMany()` 与 `filterAllowed()` 复用这两个槽位的归并值，并从第三个不同的 word 起为当前批量调用创建临时映射。
+位容器按非零 word 数和跨度采用空值、对象内联、连续交错数组或有序稀疏数组。稠密条件为 `2 * span <= 3 * count`。小稀疏采用线性查找，其余二分。归并时分别保留允许位、拒绝位和已裁决位。事件视图同步复用同一策略版本。Host 检查新鲜度并处理批量句柄，提供方缓存常见的两个 word，另最多保留八个归并结果。同一视图的查询增多后，按动作再缓存最多 32 个布尔结果。
 
 每个节点的缓存默认保留最多 4,096 个 Owner，估算预算 64 MiB。主体 LRU 与角色 Map 共用两个限额。进入新主体时优先淘汰最久未用的主体。角色装载可以先腾出一个旧角色的位置，给最近使用的主体保留空间。角色按装载顺序淘汰，优先保留基础组。计费包含 Owner 基础开销、共享位容器、TypedArray 和索引条目及字符串。超过 2,000 条有效记录、2 MiB 估算大小或节点预算的 Owner 以哨兵表示。请求读取当前 Context 命中的记录并临时编译。单次 `can()` 加入动作定义和模式过滤。复杂 Selector 在 SQL 校验全部条件，随后仍进入同一编译管线。告警按节点节流。
 
-新增动作时保留已解析且全部为精确动作的 Owner。包含通配或尚未解析的规则会重新编译。动作撤回会立即关闭句柄和更新目录版本。离线 Scope 记录整体不可匹配，保留在原始记录和解释中。注册新键时驱逐有离线 Scope 标记的编译物。
+新增动作时保留已解析且全部为精确动作的 Owner。包含通配或尚未解析的规则会重新编译。owner 停止时关闭接纳，Host 提交时更新公开目录。离线 Scope 记录整体不可匹配，保留在原始记录和解释中。注册新键时驱逐有离线 Scope 标记的编译物。
 
 ## 数据与并发
 
@@ -48,10 +48,10 @@ Scope 值和 Context 以私有字段校验令牌的节点归属。Context 内联
 
 写入期间，已足以裁决的缓存来源可同步读取稳定版本。需要碰库的读取等待栅栏，醒来重新绑定。冷读按 Owner、policy revision、catalog revision 和 write sequence 合并，并在发布缓存前再次核对。每节点最多 32 个并发持久化读取，读队列、共享装载订阅者和栅栏合计 1,024 个等待位置，写队列 128。取消会释放当前调用的等待，其他订阅者可继续共享冷加载。
 
-提交结果未知时立即失效视图、清空 Owner 缓存并进入 `NOT_READY`。恢复通过新 epoch 废除迟到写批次并读取权威角色与 revision，成功后重新接纳请求。停止时拒绝新运行时工作并等待已开始的 I/O 收束。应用侧不应为同一权威域同时启用多个写节点。
+提交结果未知时立即失效视图、清空 Owner 缓存并进入 `NOT_READY`。恢复通过新 epoch 废除迟到写批次并读取权威角色与 revision，成功后重新接纳请求。启动先预留 Host 引擎插槽，再激活 SQLite writer epoch。停止时 Host 关闭接纳，释放预留并取消本代在途裁决，运行时等待已经开始的 I/O 收束。新的已接纳引擎在 Host 提交后提供裁决。
 
-Workbench 使用固定发布声明。可选服务存在且打开页面时加载 RPC Target。权限检查、持久化和角色裁决都可以在只安装 SQLite 的 Host 运行。
+Workbench 使用固定发布声明。可选服务存在且打开页面时加载 RPC Target。Host 安装 SQLite 和 `permissions()` 后即可使用业务裁决与管理方法。Workbench 会话绑定取消和读写权限，事件与 selector DTO 由同一管理入口解码。预演模式报告真实策略原因和实际结果。
 
 ## 验证入口
 
-[内核 Oracle](tests/engine.test.ts) 按原始名称扫描并与位图路径对照。[SQLite 和 D1](tests/storage.test.ts) 验证索引、约束、批次和 writer epoch。[隔离 Host](tests/permissions.test.ts) 覆盖注入、范围、过期、缓存及恢复。[Workbench](tests/workbench.test.ts) 使用真实 Cap'n Web 会话验证 DTO 与权限。
+[内核 Oracle](tests/engine.test.ts) 按原始名称扫描并与位图路径对照。[SQLite 和 D1](tests/storage.test.ts) 验证索引、约束、批次和 writer epoch。[隔离 Host](tests/permissions.test.ts) 覆盖 Host 隔离、范围、过期、缓存及恢复。[Workbench](tests/workbench.test.ts) 使用真实 Cap'n Web 会话验证 DTO 与权限。

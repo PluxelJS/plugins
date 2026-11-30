@@ -1,6 +1,10 @@
-import type { Context } from '@pluxel/core'
+import {
+	PermissionEngineError,
+	type Perm,
+	type PermissionEngine,
+} from '@pluxel/services/permissions'
 import { Result } from '@pluxel/core/better-result'
-import { PermissionCatalog, type ActionSlot, type Registration } from './catalog.ts'
+import { PermissionCatalog, type ActionSlot } from './catalog.ts'
 import {
 	activeMemberships,
 	compileOwner,
@@ -9,8 +13,6 @@ import {
 } from './compiler.ts'
 import {
 	BASE_ROLE_ID,
-	PermissionEngineError,
-	type PermissionAccess,
 	type PermissionEditReceipt,
 	type PermissionEditResult,
 	type PermissionRole,
@@ -25,7 +27,7 @@ import {
 	type BoundPolicy,
 	type SelectedRole,
 } from './evaluator.ts'
-import { InvalidPolicy } from './input.ts'
+import { contextKeys, InvalidPolicy } from './input.ts'
 import { OwnerCache, ReadQueue, waitFor, type ReadVersion } from './owner-cache.ts'
 import {
 	chunks,
@@ -51,6 +53,7 @@ interface ReadStamp extends ReadVersion {
 }
 
 export interface RequestKeys {
+	readonly event: Perm.Context
 	readonly subjectKey: string
 	readonly context: ContextValues
 	readonly signal: AbortSignal | undefined
@@ -65,6 +68,7 @@ interface ColdOwners {
 }
 
 interface RuntimeOptions {
+	readonly enforce?: boolean
 	readonly cache?: { readonly maxOwners?: number; readonly maxBytes?: number }
 	readonly superSubjects?: readonly string[]
 	readonly clock?: () => number
@@ -83,6 +87,8 @@ const ATTEMPTS = 3
 const MAX_PENDING_WRITES = 128
 const NO_ROLES: readonly SelectedRole[] = []
 const NO_ROLE_INDEXES: readonly OwnerIndex[] = []
+const ALLOWED = Promise.resolve(true)
+const DENIED = Promise.resolve(false)
 
 export function publicRole(row: StoredRole): PermissionRole {
 	return Object.freeze({ ...row, isBase: row.roleId === BASE_ROLE_ID })
@@ -92,7 +98,8 @@ function notReady() {
 	return new PermissionEngineError('NOT_READY', 'Permissions policy is unavailable')
 }
 
-export class PermissionRuntime {
+export class PermissionRuntime implements PermissionEngine.Runtime {
+	readonly enforce: boolean
 	readonly catalog: PermissionCatalog
 	readonly clock: () => number
 	readonly #superSubjects: ReadonlySet<string>
@@ -114,14 +121,16 @@ export class PermissionRuntime {
 
 	constructor(
 		readonly store: PolicyStore,
+		slot: Pick<PermissionEngine, 'catalog'>,
 		options: RuntimeOptions,
 	) {
+		this.enforce = options.enforce ?? true
 		this.clock = options.clock ?? Date.now
 		this.#warn = options.warn ?? (() => {})
 		this.#superSubjects = new Set(options.superSubjects)
-		this.catalog = new PermissionCatalog((change) => {
+		this.catalog = new PermissionCatalog(slot, (actionAdded, scopeAdded) => {
 			this.#publication.revision++
-			this.#cache?.catalogChanged(change)
+			this.#cache.catalogChanged(actionAdded, scopeAdded)
 		})
 		this.#cache = new OwnerCache(this.#reads, this.catalog, this.clock, options.cache, () => {
 			this.#warn(
@@ -169,12 +178,28 @@ export class PermissionRuntime {
 		return this.#superSubjects.has(subjectKey)
 	}
 
-	can(registration: Registration, request: RequestKeys): boolean | Promise<boolean> {
+	can(action: PermissionEngine.Action, event: Perm.Context): Promise<boolean> {
+		try {
+			const catalog = this.catalog.refresh()
+			const compiled = this.catalog.slot(action)
+			if (!compiled) return DENIED
+			const request = contextKeys(catalog.scopes, event)
+			if (!this.enforce) {
+				this.current()
+				return ALLOWED
+			}
+			const allowed = this.evaluate(compiled, request)
+			return typeof allowed === 'boolean' ? (allowed ? ALLOWED : DENIED) : allowed
+		} catch (error) {
+			return Promise.reject(error)
+		}
+	}
+
+	/** Fast evaluator with native scope values and a resolved action slot. */
+	evaluate(action: ActionSlot, request: RequestKeys): boolean | Promise<boolean> {
 		const snapshot = this.current()
-		if (!registration.active) return false
-		const { subjectKey, context, signal } = request
+		const { subjectKey, context } = request
 		if (this.isSuperSubject(subjectKey)) return true
-		const action = registration.action
 		const subject = this.#cache.get(subjectKey)
 		if (subject && !('oversized' in subject)) {
 			let now = subject.hasTimed ? this.clock() : -Infinity
@@ -193,6 +218,11 @@ export class PermissionRuntime {
 			if (allowed !== undefined) return allowed
 		}
 
+		return this.evaluateCold(action, request)
+	}
+
+	private evaluateCold(action: ActionSlot, request: RequestKeys): Promise<boolean> {
+		const { context, signal } = request
 		return this.stable(
 			(stamp) =>
 				this.loadCold(
@@ -200,7 +230,6 @@ export class PermissionRuntime {
 					request,
 					action,
 					({ subject: loadedSubject, memberships, indexes, now }) => {
-						if (!registration.active) return false
 						if (loadedSubject.hasTimed) {
 							const direct = ownerEffect(loadedSubject, context, now, action.word, action.bit)
 							if (direct !== 0) return direct === 1
@@ -219,7 +248,6 @@ export class PermissionRuntime {
 						return allowed
 					},
 					(loadedSubject, now) => {
-						if (!registration.active) return false
 						const direct = ownerEffect(loadedSubject, context, now, action.word, action.bit)
 						return direct === 0 ? undefined : direct === 1
 					},
@@ -228,43 +256,24 @@ export class PermissionRuntime {
 		)
 	}
 
-	access(
-		request: RequestKeys,
-		owner: Context | undefined,
-	): PermissionAccess | Promise<PermissionAccess> {
-		const snapshot = this.current()
-		const isSuperSubject = this.isSuperSubject(request.subjectKey)
-		const hot = this.selectHot(snapshot, request, isSuperSubject)
-		if (hot) {
-			const binding = bindPolicy(hot)
-			if (this.bindingFresh(binding))
-				return this.createAccess(request, owner, snapshot.revision, binding)
-		}
-		return this.stable(
-			(stamp) =>
-				this.loadCold(stamp, request, undefined, (owners) => {
-					const binding = this.bindCold(owners, stamp.snapshot, request.context, isSuperSubject)
-					if (!this.bindingFresh(binding)) throw RETRY
-					return this.createAccess(request, owner, stamp.policyRevision, binding)
-				}),
-			request.signal,
-		)
+	async access(event: Perm.Context): Promise<PermissionEngine.View> {
+		return this.bind(contextKeys(this.catalog.scopes, event))
 	}
 
-	withBinding<T>(request: RequestKeys, project: (binding: BoundPolicy) => T): T | Promise<T> {
+	bind(request: RequestKeys): AccessView | Promise<AccessView> {
 		const snapshot = this.current()
 		const isSuperSubject = this.isSuperSubject(request.subjectKey)
 		const hot = this.selectHot(snapshot, request, isSuperSubject)
 		if (hot) {
 			const binding = bindPolicy(hot)
-			if (this.bindingFresh(binding)) return project(binding)
+			if (this.bindingFresh(binding)) return this.createAccess(snapshot.revision, binding)
 		}
 		return this.stable(
 			(stamp) =>
 				this.loadCold(stamp, request, undefined, (owners) => {
 					const binding = this.bindCold(owners, stamp.snapshot, request.context, isSuperSubject)
 					if (!this.bindingFresh(binding)) throw RETRY
-					return project(binding)
+					return this.createAccess(stamp.policyRevision, binding)
 				}),
 			request.signal,
 		)
@@ -274,25 +283,19 @@ export class PermissionRuntime {
 		return binding.expiresAt === Infinity || this.clock() < binding.expiresAt
 	}
 
-	private createAccess(
-		request: RequestKeys,
-		owner: Context | undefined,
-		policyRevision: number,
-		binding: BoundPolicy,
-	): AccessView {
+	private createAccess(policyRevision: number, binding: BoundPolicy): AccessView {
 		return new AccessView(
-			request.subjectKey,
 			binding,
 			this.catalog,
-			owner,
 			policyRevision,
 			this.#publication,
 			this.clock,
+			this.enforce,
 		)
 	}
 
 	async mutate<T extends PermissionEditReceipt>(
-		expectedRevision: number,
+		expectedRevision: number | undefined,
 		write: (snapshot: PolicySnapshot) => Promise<WriteResult<T>>,
 	): Promise<PermissionEditResult<T>> {
 		this.current()
@@ -301,7 +304,8 @@ export class PermissionRuntime {
 		this.#pendingWrites++
 		const pending = this.#writes.then(async () => {
 			const snapshot = this.current()
-			if (expectedRevision !== snapshot.revision) return conflict(snapshot.revision)
+			if (expectedRevision !== undefined && expectedRevision !== snapshot.revision)
+				return conflict(snapshot.revision)
 			const fence = Promise.withResolvers<void>()
 			this.#fence = fence
 			this.#writeSeq++
@@ -318,12 +322,7 @@ export class PermissionRuntime {
 				}
 				return Result.ok(result.receipt)
 			} catch (error) {
-				if (error instanceof InvalidPolicy)
-					return Result.err({
-						code: 'INVALID_POLICY',
-						field: error.field,
-						message: error.message,
-					} as const)
+				if (error instanceof InvalidPolicy) return invalidPolicyResult(error)
 				if (error instanceof StorageRevisionConflict) {
 					this.recover()
 					return conflict(error.currentRevision)
@@ -524,7 +523,7 @@ export class PermissionRuntime {
 			else indexes[index] = entry
 		}
 		if (missing.length > 0) {
-			const context = this.catalog.scopes.contextResources(request.context)
+			const context = request.event.toScopes()
 			await Promise.all(
 				chunks(missing, 32).map(async (part) => {
 					const { rows } = await this.read(
@@ -556,7 +555,7 @@ export class PermissionRuntime {
 		return {
 			snapshot,
 			policyRevision: snapshot.revision,
-			catalogRevision: this.catalog.revision,
+			catalogRevision: this.catalog.refresh().catalogRevision,
 			writeSeq: this.#writeSeq,
 		}
 	}
@@ -565,7 +564,7 @@ export class PermissionRuntime {
 		if (!this.#view) throw notReady()
 		if (
 			this.#view !== stamp.snapshot ||
-			this.catalog.revision !== stamp.catalogRevision ||
+			this.catalog.refresh().catalogRevision !== stamp.catalogRevision ||
 			this.#writeSeq !== stamp.writeSeq ||
 			(stamp.writeSeq & 1) !== 0
 		)
@@ -592,5 +591,13 @@ function conflict(currentRevision: number) {
 		code: 'REVISION_CONFLICT',
 		currentRevision,
 		message: 'Permissions policy has changed',
+	} as const)
+}
+
+export function invalidPolicyResult(error: InvalidPolicy) {
+	return Result.err({
+		code: 'INVALID_POLICY',
+		field: error.field,
+		message: error.message,
 	} as const)
 }

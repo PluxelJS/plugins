@@ -1,22 +1,12 @@
 import { Button, Group, Select, Stack, TextInput } from '@mantine/core'
-import type { PermissionScope, SerializedScopeSelector } from '../contracts.ts'
-import { codecs } from '../scope.ts'
-
-export function validateScopeInput(
-	input: SerializedScopeSelector,
-	scopes: readonly PermissionScope[],
-): void {
-	for (const term of input) {
-		const scope = scopes.find(({ key }) => key === term.key)
-		if (!scope) throw new TypeError(`作用域 ${term.key} 尚未注册。`)
-		for (const value of term.values) {
-			try {
-				codecs[scope.codec].decodeText(value)
-			} catch {
-				throw new TypeError(`请为 ${term.key} 输入有效的 ${scope.codec} 文本。`)
-			}
-		}
-	}
+import type {
+	PermissionScope,
+	PermissionScopeResource,
+	SerializedScopeSelector,
+} from '../contracts.ts'
+// Single-value forms emit the event shape expected by management RPC.
+export function scopeResources(input: SerializedScopeSelector): readonly PermissionScopeResource[] {
+	return input.map(({ key, values }) => ({ key, value: values[0]! }))
 }
 
 export function ScopeInput({

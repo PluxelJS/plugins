@@ -1,10 +1,5 @@
-import {
-	formatPluginDefinitionReference,
-	type Context,
-	type PluginDefinitionAddress,
-} from '@pluxel/core'
-import type { PermissionAction, PermissionEffect, PermissionHandle } from './contracts.ts'
-import { ScopeRegistry } from './scope.ts'
+import { formatPluginDefinitionReference } from '@pluxel/core'
+import type { PermissionEngine } from '@pluxel/services/permissions'
 
 const ACTION = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 
@@ -31,138 +26,107 @@ export function patternsOf(action: string): readonly string[] {
 	return patterns
 }
 
-export interface ActionSlot extends PermissionAction {
+export interface ActionSlot extends PermissionEngine.Action {
 	readonly definitionKey: string
 	readonly ordinal: number
 	readonly word: number
 	readonly bit: number
 	readonly patterns: readonly string[]
 	readonly defaultAllow: boolean
-	activeCount: number
 }
 
-export interface Registration {
-	readonly owner: Context
-	readonly action: ActionSlot
-	active: boolean
-}
-
-type TokenRegistration = Registration & { readonly catalog: PermissionCatalog }
-let tokenRegistration: (handle: PermissionHandle) => TokenRegistration | undefined
-
-class HandleToken {
-	readonly #registration: TokenRegistration
-
-	constructor(registration: TokenRegistration) {
-		this.#registration = registration
-		Object.setPrototypeOf(this, null)
-		Object.freeze(this)
-	}
-
-	static {
-		tokenRegistration = (handle) => {
-			if (typeof handle === 'object' && handle !== null && #registration in handle) {
-				return handle.#registration
-			}
-			return undefined
-		}
-	}
-}
-
-type CatalogChange = 'action-added' | 'action-removed' | 'scope-added'
-
+/** Compiled bit positions derived from the Host's committed action descriptors. */
 export class PermissionCatalog {
-	readonly #definitions = new Map<string, Map<string, ActionSlot>>()
-	readonly #owners = new WeakMap<Context, Map<string, PermissionHandle>>()
+	readonly #ordinals = new Map<string, Map<string, number>>()
+	#definitions = new Map<string, Map<string, ActionSlot>>()
+	#slots = new Map<PermissionEngine.Action, ActionSlot>()
 	#ordinal = 0
-	revision = 0
-	defaultAllowWords = new Uint32Array(0)
-	readonly scopes: ScopeRegistry
+	#current: PermissionEngine.Catalog | undefined
+	#scopeCount = 0
+	#defaults = new Uint32Array(0)
 
-	constructor(private readonly changed: (kind: CatalogChange) => void = () => {}) {
-		this.scopes = new ScopeRegistry(() => this.publish('scope-added'))
+	constructor(
+		private readonly source: Pick<PermissionEngine, 'catalog'>,
+		private readonly changed: (actionAdded: boolean, scopeAdded: boolean) => void = () => {},
+	) {}
+
+	get isCurrent(): boolean {
+		return this.#current === this.source.catalog
 	}
 
-	declare(owner: Context, name: string, effect: PermissionEffect): PermissionHandle {
-		const info = owner.pluginInfo
-		if (!info) throw new TypeError('Permission declarations require a plugin caller')
-		let registrations = this.#owners.get(owner)
-		const existing = registrations?.get(name)
-		if (existing) {
-			if (tokenRegistration(existing)!.action.defaultEffect !== effect)
-				throw new TypeError(`Conflicting default effects for ${name}`)
-			return existing
-		}
-		if (!registrations) {
-			const owned = new Map<string, PermissionHandle>()
-			owner.effects.defer(
-				() => {
-					let removed = false
-					for (const handle of owned.values()) {
-						const registration = tokenRegistration(handle)!
-						registration.active = false
-						if (--registration.action.activeCount === 0) removed = true
-					}
-					owned.clear()
-					if (removed) this.publish('action-removed')
-				},
-				{ tag: 'permissions-declarations', phase: 'shutdown' },
-			)
-			registrations = owned
-			this.#owners.set(owner, owned)
-		}
-		const action = this.activate(info.definitionAddress, name, effect)
-		const registration = { catalog: this, owner, action, active: true }
-		const handle = new HandleToken(registration) as unknown as PermissionHandle
-		registrations.set(name, handle)
-		return handle
+	get revision(): number {
+		return this.#current?.catalogRevision ?? this.refresh().catalogRevision
 	}
 
-	/** Internal activation used by the runtime and the pure engine tests. */
-	activate(
-		definition: PluginDefinitionAddress,
-		name: string,
-		effect: PermissionEffect,
-	): ActionSlot {
-		const key = formatPluginDefinitionReference(definition)
-		let actions = this.#definitions.get(key)
-		if (!actions) this.#definitions.set(key, (actions = new Map()))
-		const previous = actions.get(name)
-		if (previous?.activeCount) {
-			if (previous.defaultEffect !== effect)
-				throw new TypeError(`Conflicting default effects for ${name} in ${key}`)
-			previous.activeCount++
-			return previous
-		}
-		const ordinal = previous?.ordinal ?? this.#ordinal++
-		if (ordinal > 0xffff_ffff) throw new Error('Permission catalog exhausted its ordinal space')
-		const action: ActionSlot = {
-			definition,
-			definitionKey: key,
-			action: name,
-			ordinal,
-			word: ordinal >>> 5,
-			bit: 1 << (ordinal & 31),
-			patterns: patternsOf(name),
-			defaultEffect: effect,
-			defaultAllow: effect === 'allow',
-			activeCount: 1,
-		}
-		actions.set(name, action)
-		this.publish('action-added')
-		return action
+	get defaultAllowWords(): Uint32Array {
+		return this.#defaults
 	}
 
-	registration(handle: PermissionHandle, owner: Context | undefined): Registration {
-		const registration = tokenRegistration(handle)
-		if (!registration || registration.catalog !== this || registration.owner !== owner)
-			throw new TypeError('Permission handle must belong to this caller and Permissions generation')
-		return registration
+	get slots(): ReadonlyMap<PermissionEngine.Action, ActionSlot> {
+		return this.#slots
+	}
+
+	get scopes(): PermissionEngine.Scopes {
+		return this.refresh().scopes
+	}
+
+	refresh(): PermissionEngine.Catalog {
+		const current = this.source.catalog
+		if (current === this.#current) return current
+
+		const definitions = new Map<string, Map<string, ActionSlot>>()
+		const slots = new Map<PermissionEngine.Action, ActionSlot>()
+		let actionAdded = false
+		for (const descriptor of current.actions()) {
+			const { definition, action, defaultEffect, description } = descriptor
+			let slot = this.#slots.get(descriptor)
+			const definitionKey = slot?.definitionKey ?? formatPluginDefinitionReference(definition)
+			const previous = this.#definitions.get(definitionKey)?.get(action)
+			if (!slot) {
+				const ordinal = previous?.ordinal ?? this.ordinal(definitionKey, action)
+				slot = {
+					definition,
+					definitionKey,
+					action,
+					description,
+					defaultEffect,
+					defaultAllow: defaultEffect === 'allow',
+					ordinal,
+					word: ordinal >>> 5,
+					bit: 1 << (ordinal & 31),
+					patterns: previous?.patterns ?? patternsOf(action),
+				}
+			}
+			actionAdded ||= previous === undefined
+			let actions = definitions.get(definitionKey)
+			if (!actions) definitions.set(definitionKey, (actions = new Map()))
+			actions.set(action, slot)
+			slots.set(descriptor, slot)
+		}
+		const defaults = new Uint32Array(Math.ceil(this.#ordinal / 32))
+		for (const actions of definitions.values()) {
+			for (const { defaultAllow, word, bit } of actions.values()) {
+				if (defaultAllow) defaults[word] = (defaults[word]! | bit) >>> 0
+			}
+		}
+
+		const scopeCount = current.scopes.list().length
+		const scopeAdded = scopeCount > this.#scopeCount
+		this.#scopeCount = scopeCount
+		this.#definitions = definitions
+		this.#slots = slots
+		this.#defaults = defaults
+		this.#current = current
+		this.changed(actionAdded, scopeAdded)
+		return current
+	}
+
+	slot(action: PermissionEngine.Action): ActionSlot | undefined {
+		return this.#slots.get(action)
 	}
 
 	action(definition: string, action: string): ActionSlot | undefined {
-		const slot = this.#definitions.get(definition)?.get(action)
-		return slot?.activeCount ? slot : undefined
+		return this.#definitions.get(definition)?.get(action)
 	}
 
 	*expand(definition: string, pattern: string): IterableIterator<ActionSlot> {
@@ -171,28 +135,27 @@ export class PermissionCatalog {
 			if (exact) yield exact
 			return
 		}
-		for (const action of this.#definitions.get(definition)?.values() ?? []) {
-			if (action.activeCount && action.patterns.includes(pattern)) yield action
+		for (const action of this.entries(definition)) {
+			if (action.patterns.includes(pattern)) yield action
 		}
 	}
 
 	*entries(definition?: string): IterableIterator<ActionSlot> {
-		const lists =
-			definition === undefined ? this.#definitions.values() : [this.#definitions.get(definition)]
-		for (const actions of lists) {
-			for (const action of actions?.values() ?? []) if (action.activeCount) yield action
+		if (definition !== undefined) {
+			yield* this.#definitions.get(definition)?.values() ?? []
+			return
 		}
+		for (const actions of this.#definitions.values()) yield* actions.values()
 	}
 
-	private publish(kind: CatalogChange) {
-		if (kind !== 'scope-added') {
-			const defaults = new Uint32Array(Math.ceil(this.#ordinal / 32))
-			for (const action of this.entries()) {
-				if (action.defaultAllow) defaults[action.word] = (defaults[action.word]! | action.bit) >>> 0
-			}
-			this.defaultAllowWords = defaults
-		}
-		this.revision++
-		this.changed(kind)
+	private ordinal(definition: string, action: string): number {
+		let known = this.#ordinals.get(definition)
+		if (!known) this.#ordinals.set(definition, (known = new Map()))
+		const existing = known.get(action)
+		if (existing !== undefined) return existing
+		const ordinal = this.#ordinal++
+		if (ordinal > 0xffff_ffff) throw new Error('Permission catalog exhausted its ordinal space')
+		known.set(action, ordinal)
+		return ordinal
 	}
 }

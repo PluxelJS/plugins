@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
-	tsconfig: './tsconfig.json',
+	tsconfig: './tsconfig.build.json',
 	entry: { index: 'src/index.ts' },
 	dts: { eager: true, sourcemap: true },
 	format: ['esm'],

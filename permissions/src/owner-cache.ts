@@ -1,7 +1,8 @@
 import { LRUCache } from 'lru-cache'
 import { compileOwner, MAX_OWNER_BYTES, MAX_OWNER_ROWS, type OwnerIndex } from './compiler.ts'
 import type { PermissionCatalog } from './catalog.ts'
-import { BASE_ROLE_ID, PermissionEngineError } from './contracts.ts'
+import { PermissionEngineError } from '@pluxel/services/permissions'
+import { BASE_ROLE_ID } from './contracts.ts'
 import {
 	chunks,
 	ownerKey,
@@ -182,12 +183,11 @@ export class OwnerCache {
 		}
 	}
 
-	catalogChanged(kind: 'action-added' | 'action-removed' | 'scope-added'): void {
-		if (kind === 'action-removed') return
+	catalogChanged(actionAdded: boolean, scopeAdded: boolean): void {
+		if (!actionAdded && !scopeAdded) return
 		const invalidated = (entry: CachedOwner) =>
-			kind === 'scope-added'
-				? entry.hasUnregisteredScopes
-				: entry.hasWildcards || entry.hasUnresolvedRules
+			(scopeAdded && entry.hasUnregisteredScopes) ||
+			(actionAdded && (entry.hasWildcards || entry.hasUnresolvedRules))
 		for (const [key, entry] of this.#subjects) {
 			if (invalidated(entry)) this.#subjects.delete(key)
 		}

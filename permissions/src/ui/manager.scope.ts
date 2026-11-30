@@ -1,5 +1,5 @@
 import { formatPluginDefinitionReference } from '@pluxel/core'
-import { createWorkbenchRenderer } from '@pluxel/workbench/react'
+import { createWorkbenchRenderer, type WorkbenchQueryFamilyResource } from '@pluxel/workbench/react'
 import { PermissionsWorkbench, type PermissionsWorkbenchApi } from '../workbench.ts'
 import type { PermissionScope } from '../contracts.ts'
 
@@ -77,7 +77,11 @@ export const subjectRolesQuery = managerScope.queryFamily(
 	}),
 )
 
-export const byScopeQuery = managerScope.queryFamily(
+export const byScopeQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Input<'listByScopeDto'> & Refresh,
+	Awaited<ReturnType<PermissionsWorkbenchApi['listByScopeDto']>>
+> = managerScope.queryFamily(
 	({ api }, { refresh, ...input }: Input<'listByScopeDto'> & Refresh) => ({
 		queryKey: ['permissions', 'by-scope', refresh, input],
 		queryFn: () => api.listByScopeDto(input),
@@ -91,7 +95,7 @@ export const subjectAccessQuery = managerScope.queryFamily(
 			'subject-access',
 			refresh,
 			input.subjectKey,
-			input.context?.map(({ key, values }) => [key, values]) ?? [],
+			input.scopes?.map(({ key, value }) => [key, value]) ?? [],
 		],
 		queryFn: () => api.subjectAccessDto(input),
 	}),

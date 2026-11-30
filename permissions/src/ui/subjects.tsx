@@ -1,9 +1,13 @@
 import { Alert, Badge, Button, Group, Stack, Table, Text, TextInput } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
-import type { PermissionScope, SerializedScopeSelector } from '../contracts.ts'
+import type {
+	PermissionScope,
+	PermissionScopeResource,
+	SerializedScopeSelector,
+} from '../contracts.ts'
 import { GrantList, MembershipList, type OpenEditor } from './edit-policy.tsx'
 import { managerScope, subjectAccessQuery, subjectRolesQuery } from './manager.scope.ts'
-import { ScopeInput, validateScopeInput } from './scope-input.tsx'
+import { ScopeInput, scopeResources } from './scope-input.tsx'
 import {
 	EditStatus,
 	errorMessage,
@@ -29,18 +33,13 @@ export function SubjectsPanel({
 }) {
 	const [subjectKey, setSubject] = useState('')
 	const [context, setContext] = useState<SerializedScopeSelector>([])
-	const [request, setRequest] = useState<{ subjectKey: string; context: SerializedScopeSelector }>()
-	const [error, setError] = useState<string>()
-
+	const [request, setRequest] = useState<{
+		subjectKey: string
+		scopes: readonly PermissionScopeResource[]
+	}>()
 	function submit(event: FormEvent) {
 		event.preventDefault()
-		setError(undefined)
-		try {
-			validateScopeInput(context, scopes)
-			setRequest({ subjectKey, context })
-		} catch (caught) {
-			setError(errorMessage(caught))
-		}
+		setRequest({ subjectKey, scopes: scopeResources(context) })
 	}
 
 	return (
@@ -59,11 +58,6 @@ export function SubjectsPanel({
 					</Button>
 				</Stack>
 			</form>
-			{error && (
-				<Alert role="alert" color="red">
-					{error}
-				</Alert>
-			)}
 			{request && (
 				<SubjectDetails
 					request={request}
@@ -84,7 +78,7 @@ function SubjectDetails({
 	onRefresh,
 	open,
 }: {
-	request: { readonly subjectKey: string; readonly context: SerializedScopeSelector }
+	request: { readonly subjectKey: string; readonly scopes: readonly PermissionScopeResource[] }
 	refresh: number
 	writable: boolean
 	onRefresh(): void

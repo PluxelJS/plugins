@@ -1,4 +1,12 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
+import { defineHostService } from '@pluxel/host/application'
+import {
+	allOf,
+	createContext,
+	definePerm,
+	Perm,
+	permissions as installPermissions,
+} from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
@@ -8,13 +16,8 @@ import {
 	BASE_ROLE_ID,
 	Permissions,
 	PermissionPageError,
-	codecs,
-	allOf,
-	defineScopeKey,
 	type PermissionEditReceipt,
 	type PermissionEditResult,
-	type PermissionHandle,
-	type PermissionRequest,
 } from '../src/index.ts'
 import { PolicyStore, StorageCommitUnknown } from '../src/policy-store.ts'
 
@@ -22,7 +25,12 @@ vi.mock('../src/workbench-target.ts', () => {
 	throw new Error('A headless Permissions node loaded the Workbench RPC target')
 })
 
-const guildDefinition = defineScopeKey('discord.guild', codecs.bigintId)
+const guildDefinition = definePerm.scope('discord.guild', BigInt)
+const projectDefinition = definePerm.scope('scope', String)
+const reportActions = definePerm.actions({
+	export: { action: 'report.export', description: 'Export details', defaultEffect: 'deny' },
+	read: { action: 'report.read', description: 'Read summary', defaultEffect: 'allow' },
+})
 const guildId = 99123456789123456789123n
 const subjectKey = 'member:A'
 const subject = { kind: 'subject', subjectKey } as const
@@ -30,63 +38,57 @@ const base = { kind: 'role', roleId: BASE_ROLE_ID } as const
 
 @Plugin({ forkable: true })
 class Reports extends BasePlugin {
-	exportAction!: PermissionHandle
-	viewAction!: PermissionHandle
+	private readonly perm = this.ctx.service(Perm)
+	private readonly actions = this.perm.registerActions(reportActions)
+	readonly exportAction = this.actions.export
+	readonly viewAction = this.actions.read
 
-	constructor(readonly permissions: Permissions) {
-		super()
+	can(event: Perm.Context, action: Perm.Handle = this.exportAction) {
+		return this.perm.can(action, event)
 	}
 
-	protected override init() {
-		this.exportAction = this.permissions.declare({ action: 'report.export' })
-		this.viewAction = this.permissions.declare({ action: 'report.read', defaultEffect: 'allow' })
-	}
-
-	can(request: PermissionRequest, action = this.exportAction) {
-		return this.permissions.can(action, request)
-	}
-
-	access(request: PermissionRequest) {
-		return this.permissions.access(request)
+	access(event: Perm.Context) {
+		return this.perm.access(event)
 	}
 }
 
 @Plugin()
 class AnotherReports extends BasePlugin {
-	handle!: PermissionHandle
-	constructor(readonly permissions: Permissions) {
-		super()
-	}
-	protected override init() {
-		this.handle = this.permissions.declare({ action: 'report.export' })
-	}
+	private readonly perm = this.ctx.service(Perm)
+	private readonly handle = this.perm.registerActions(reportActions).export
+
 	can(key: string) {
-		return this.permissions.can(this.handle, { subjectKey: key })
+		return this.perm.can(this.handle, createContext(key))
 	}
 }
 
 @Plugin()
 class DiscordScopes extends BasePlugin {
-	constructor(readonly permissions: Permissions) {
-		super()
-	}
-	protected override init() {
-		this.permissions.registerScope(guildDefinition)
-	}
+	readonly guild = this.ctx.service(Perm).registerScope(guildDefinition)
 }
 
+const manyActions = definePerm.actions(
+	Object.fromEntries(
+		Array.from({ length: 55 }, (_, index) => [
+			`action${index}`,
+			{
+				action: `more.action.${index}`,
+				description: `Other action ${index}`,
+				defaultEffect: 'deny' as const,
+			},
+		]),
+	),
+)
 @Plugin()
 class ManyActions extends BasePlugin {
-	constructor(private readonly permissions: Permissions) {
-		super()
-	}
 	protected override init() {
-		for (let i = 0; i < 55; i++) this.permissions.declare({ action: `more.action.${i}` })
+		this.ctx.service(Perm).registerActions(manyActions)
 	}
 }
 
 const definition = () => Reports.address()
 const request = { subjectKey }
+const event = createContext(subjectKey)
 
 function saved<T extends PermissionEditReceipt>(result: PermissionEditResult<T>): T {
 	if (result.isErr()) throw new Error(result.error.message)
@@ -94,34 +96,41 @@ function saved<T extends PermissionEditReceipt>(result: PermissionEditResult<T>)
 }
 
 async function hostFor(directory: string) {
-	return createTestHost({ services: [sqlite(libsql({ directory }))] })
+	let rootPerm!: Perm
+	const host = await createTestHost({
+		services: [
+			sqlite(libsql({ directory })),
+			installPermissions(),
+			defineHostService({
+				name: 'Permission test root',
+				provides: [],
+				prepare: ({ ctx }) => {
+					rootPerm = ctx.service(Perm)
+				},
+			}),
+		],
+	})
+	return { ...host, rootPerm }
 }
 
 afterEach(() => vi.restoreAllMocks())
 
-it('isolates definition identity, caller lifetimes, and Permissions forks in the headless Host', async () => {
+it('isolates definition identity and policy across Host roots and keeps forks generation-owned', async () => {
 	await using dir = await createDiskFixture({})
+	await using otherDir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
+	await using second = await hostFor(otherDir.path)
 	const primary = Permissions.nodeAddress()
-	const east = Permissions.nodeAddress('east')
 	const consumer = Reports.nodeAddress()
 	const peer = Reports.nodeAddress('peer')
-	const fork = Reports.nodeAddress('east')
-	await host.commit((change) => {
-		change.start(primary)
-		change.start(east)
-		change.start(consumer)
-		change.start(peer)
-		change.start(fork)
-		change.start(AnotherReports.nodeAddress())
-		change.dependencies.setOverride({ consumer: fork, requirement: Permissions, provider: east })
-	})
+	await host.start([primary, consumer, peer, AnotherReports.nodeAddress()])
+	await second.start(primary, { initialConfig: { superSubjects: ['island:admin'] } })
+	const isolated = await second.start(consumer)
 	expect('workbench' in host).toBe(false)
 	const permissions = host.require(primary)
 	const reports = host.require(consumer)
 	const sibling = host.require(peer)
 	const other = host.require(AnotherReports.nodeAddress())
-	const isolated = host.require(fork)
 	const edit = {
 		owner: subject,
 		definition: definition(),
@@ -129,35 +138,33 @@ it('isolates definition identity, caller lifetimes, and Permissions forks in the
 		effect: 'allow',
 	} as const
 	saved(await permissions.setGrant({ ...edit, expectedRevision: 0 }))
-	expect(await reports.can(request)).toBe(true)
-	expect(await sibling.can(request)).toBe(true)
-	expect(await isolated.can(request)).toBe(false)
+	expect(await reports.can(event)).toBe(true)
+	expect(await sibling.can(event)).toBe(true)
+	expect(await isolated.can(event)).toBe(false)
+	expect(await reports.can(createContext('island:admin'))).toBe(false)
+	expect(await isolated.can(createContext('island:admin'))).toBe(true)
 	expect(await other.can(subjectKey)).toBe(false)
-	await expect(sibling.can(request, reports.exportAction)).rejects.toThrow(TypeError)
-	await expect(isolated.can(request, reports.exportAction)).rejects.toThrow(TypeError)
-	await expect(reports.can(request, Object.freeze({}) as PermissionHandle)).rejects.toThrow(
+	await expect(async () => sibling.can(event, reports.exportAction)).rejects.toThrow(TypeError)
+	await expect(async () => isolated.can(event, reports.exportAction)).rejects.toThrow(TypeError)
+	await expect(async () => reports.can(event, Object.freeze({}) as Perm.Handle)).rejects.toThrow(
 		TypeError,
 	)
-	const otherContext = isolated.permissions.context(
-		isolated.permissions.defaultScope.value('project'),
-	)
-	await expect(reports.can({ subjectKey, context: otherContext })).rejects.toThrow(TypeError)
-	const view = await reports.access(request)
+	const otherContext = event.with(second.rootPerm.registerScope(projectDefinition), 'project')
+	await expect(async () => reports.can(otherContext)).rejects.toThrow(TypeError)
+	const view = await reports.access(event)
 	expect(() => view.can(sibling.exportAction)).toThrow(TypeError)
 	expect(view.can(reports.exportAction)).toBe(true)
 
 	const oldHandle = reports.exportAction
 	await host.stop(consumer)
-	await expect(async () => reports.can(request)).rejects.toThrow(
-		/stopp|drain|unavailable|admission|generation/i,
-	)
-	expect(view.can(oldHandle)).toBe(false) // The peer keeps the catalog action active.
-	await host.stop(peer)
+	expect(await reports.can(event)).toBe(false)
 	expect(view.isFresh).toBe(false)
+	expect(() => view.can(oldHandle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	await host.stop(peer)
 	expect(await permissions.listActions({ definition: definition() })).toMatchObject({ items: [] })
 	const fresh = await host.start(consumer)
-	await expect(fresh.can(request, oldHandle)).rejects.toThrow(TypeError)
-	expect(await fresh.can(request)).toBe(true)
+	await expect(async () => fresh.can(event, oldHandle)).rejects.toThrow(TypeError)
+	expect(await fresh.can(event)).toBe(true)
 })
 
 it('persists rules across Hosts and selectively recompiles offline actions and offline scopes', async () => {
@@ -167,7 +174,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		await using host = await hostFor(dir.path)
 		await host.start([node, Reports.nodeAddress()])
 		const permissions = host.require(node)
-		const guild = permissions.registerScope(guildDefinition)
+		const guild = host.rootPerm.registerScope(guildDefinition)
 		const role = saved(
 			await permissions.createRole({ name: 'Moderator', rank: 42, expectedRevision: 0 }),
 		)
@@ -207,7 +214,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		const permissions = await host.start(node)
 		const retained = await permissions.listGrants()
 		expect(retained.items).toHaveLength(3)
-		const dormant = await permissions.access(request) // Compile both base and subject before declarations.
+		const dormant = await permissions.subjectAccess(request) // Warm both base and subject before declarations.
 		const offline = await permissions.explain({
 			...request,
 			definition: definition(),
@@ -218,9 +225,9 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 			expect.objectContaining({ kind: 'grant', status: 'unregistered-scope' }),
 		)
 		const reports = await host.start(Reports.nodeAddress())
-		expect(dormant.isFresh).toBe(false)
-		expect(await reports.can(request)).toBe(true) // Resolved dormant exact rule on base.
-		expect(await reports.can(request, reports.viewAction)).toBe(true)
+		expect(permissions.status().catalogRevision).toBeGreaterThan(dormant.catalogRevision)
+		expect(await reports.can(event)).toBe(true) // Resolved dormant exact rule on base.
+		expect(await reports.can(event, reports.viewAction)).toBe(true)
 		const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 		const offlineScopeRows = await permissions.listByScope({
 			key: 'discord.guild',
@@ -228,16 +235,16 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		})
 		expect(offlineScopeRows.items.map((entry) => entry.kind)).toEqual(['grant', 'membership'])
 		await host.start(DiscordScopes.nodeAddress())
-		const guild = permissions.registerScope(guildDefinition)
-		const context = permissions.context(guild.value(guildId))
-		expect(await reports.can({ subjectKey, context })).toBe(false)
-		expect(await reports.can({ subjectKey, context }, reports.viewAction)).toBe(false)
+		const guild = host.rootPerm.registerScope(guildDefinition)
+		const context = event.with(guild, guildId)
+		expect(await reports.can(context)).toBe(false)
+		expect(await reports.can(context, reports.viewAction)).toBe(false)
 		const rereads = read.mock.calls.flatMap(([owners]) => owners)
 		expect(rereads).toContainEqual({ ownerKind: 'subject', ownerId: subjectKey })
 		expect(rereads).not.toContainEqual({ ownerKind: 'role', ownerId: String(BASE_ROLE_ID) })
 		await host.stop(DiscordScopes.nodeAddress())
-		expect(permissions.registerScope(guildDefinition)).toBe(guild)
-		expect(await reports.can({ subjectKey, context })).toBe(false)
+		expect(host.rootPerm.registerScope(guildDefinition)).toBe(guild)
+		expect(await reports.can(context)).toBe(false)
 		saved(
 			await permissions.clearScopePolicy({
 				key: 'discord.guild',
@@ -245,7 +252,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 				expectedRevision: 2,
 			}),
 		)
-		expect(await reports.can({ subjectKey, context })).toBe(true)
+		expect(await reports.can(context)).toBe(true)
 	}
 })
 
@@ -274,8 +281,9 @@ it('publishes rank changes without evicting Owners and removes all polymorphic r
 			],
 		}),
 	)
-	const view = await reports.access(request)
-	expect(view.maxRank()).toBe(0)
+	const view = await reports.access(event)
+	const beforeRankChange = await permissions.subjectAccess(request)
+	expect(beforeRankChange.maxRank).toBe(0)
 	expect(view.can(reports.exportAction)).toBe(true)
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 	const updated = saved(
@@ -286,17 +294,17 @@ it('publishes rank changes without evicting Owners and removes all polymorphic r
 		}),
 	)
 	expect(view.isFresh).toBe(false)
-	const updatedView = await reports.access(request)
-	expect(updatedView.maxRank()).toBeNull()
-	expect(await reports.can(request)).toBe(true)
+	const afterRankChange = await permissions.subjectAccess(request)
+	expect(afterRankChange.maxRank).toBeNull()
+	expect(await reports.can(event)).toBe(true)
 	expect(read).not.toHaveBeenCalled()
 
 	const removed = saved(
 		await permissions.deleteRole({ roleId: role.roleId, expectedRevision: updated.policyRevision }),
 	)
-	expect(await reports.can(request)).toBe(false)
-	const withoutRole = await reports.access(request)
-	expect(withoutRole.roles().map(({ roleId }) => roleId)).toEqual([1])
+	expect(await reports.can(event)).toBe(false)
+	const withoutRole = await permissions.subjectAccess(request)
+	expect(withoutRole.roles.map(({ roleId }) => roleId)).toEqual([1])
 	expect(read.mock.calls.flatMap(([owners]) => owners)).toContainEqual({
 		ownerKind: 'subject',
 		ownerId: subjectKey,
@@ -366,6 +374,60 @@ it('rejects invalid batches without changing state, preserves stable IDs and enf
 	})
 })
 
+it('requires an active action by default and supports an explicit offline pregrant', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const permissions = await host.start(Permissions.nodeAddress())
+	const grant = {
+		owner: subject,
+		definition: definition(),
+		pattern: 'report.export',
+		effect: 'allow',
+		expectedRevision: 0,
+	} as const
+	const inactive = await permissions.setGrant(grant)
+	expect(inactive.isErr() && inactive.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'changes[0].pattern',
+		message: expect.stringMatching(/no active actions/),
+	})
+	const invalidWire = await permissions.setGrant({
+		...grant,
+		allowInactive: true,
+		selector: [{ key: 'unknown', values: ['x'] }],
+	})
+	expect(invalidWire.isErr() && invalidWire.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'changes[0].selector',
+	})
+	const pregrant = await permissions.applyChanges({
+		expectedRevision: 0,
+		changes: [
+			{
+				kind: 'set-grant',
+				owner: subject,
+				definition: definition(),
+				pattern: 'report.export',
+				effect: 'allow',
+				allowInactive: true,
+			},
+		],
+	})
+	expect(saved(pregrant).policyRevision).toBe(1)
+	const reports = await host.start(Reports.nodeAddress())
+	expect(await reports.can(event)).toBe(true)
+	const miss = await permissions.setGrant({
+		...grant,
+		pattern: 'other.action',
+		expectedRevision: 1,
+	})
+	expect(miss.isErr() && miss.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'changes[0].pattern',
+		message: expect.stringMatching(/Pattern matches no active action/),
+	})
+})
+
 it('lets hot requests use the stable revision while cold and half-hot requests rebind after a write', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
@@ -395,8 +457,8 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 			],
 		}),
 	)
-	await reports.can({ subjectKey: 'hot' })
-	await reports.can(request)
+	await reports.can(createContext('hot'))
+	await reports.can(event)
 	saved(await permissions.setGrant({ ...roleGrant, effect: 'deny', expectedRevision: 2 })) // Role miss, subject hit.
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 	const original = PolicyStore.prototype.applyChanges
@@ -414,11 +476,11 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 	const writing = permissions.setGrant({ ...roleGrant, effect: 'allow', expectedRevision: 3 })
 	try {
 		await started.promise
-		const halfHot = reports.access(request)
-		const halfHotCan = reports.can(request)
-		const cold = reports.access({ subjectKey: 'cold' })
-		expect(await reports.access({ subjectKey: 'hot' })).toMatchObject({ policyRevision: 3 })
-		expect(await reports.can({ subjectKey: 'hot' })).toBe(true)
+		const halfHot = reports.access(event)
+		const halfHotCan = reports.can(event)
+		const cold = reports.access(createContext('cold'))
+		expect(await reports.access(createContext('hot'))).toMatchObject({ policyRevision: 3 })
+		expect(await reports.can(createContext('hot'))).toBe(true)
 		expect(read).not.toHaveBeenCalled()
 		release.resolve()
 		expect(saved(await writing).policyRevision).toBe(4)
@@ -456,19 +518,19 @@ it('keeps decisive subject rules independent of cold role indexes', async () => 
 		}),
 	)
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
-	expect(await reports.can(request)).toBe(true)
+	expect(await reports.can(event)).toBe(true)
 	expect(read.mock.calls.map(([owners]) => owners)).toEqual([
 		[{ ownerKind: 'subject', ownerId: subjectKey }],
 	])
 	read.mockClear()
-	expect(await reports.can(request)).toBe(true)
+	expect(await reports.can(event)).toBe(true)
 	expect(read).not.toHaveBeenCalled()
 
-	const view = await reports.access(request)
+	const view = await reports.access(event)
 	expect(view.can(reports.exportAction)).toBe(true)
-	expect(view.hasRole(role.roleId)).toBe(true)
-	expect(view.roles().map(({ roleId }) => roleId)).toEqual([role.roleId, BASE_ROLE_ID])
-	expect(view.maxRank()).toBe(0)
+	const ranked = await permissions.subjectAccess({ ...request, outranks: { rank: null } })
+	expect(ranked.roles.map(({ roleId }) => roleId)).toEqual([role.roleId, BASE_ROLE_ID])
+	expect(ranked).toMatchObject({ maxRank: 0, outranks: true })
 	expect(read.mock.calls.flatMap(([owners]) => owners).map(({ ownerKind }) => ownerKind)).toEqual([
 		'role',
 		'role',
@@ -496,9 +558,9 @@ it('cancels one subscriber, discards an old single-flight across a commit, and d
 		return result
 	})
 	const cancellation = new AbortController()
-	const first = reports.can({ ...request, signal: cancellation.signal })
+	const first = reports.can(event.withSignal(cancellation.signal))
 	await entered.promise
-	const second = reports.can(request)
+	const second = reports.can(event)
 	const reason = new Error('request canceled')
 	cancellation.abort(reason)
 	try {
@@ -509,7 +571,7 @@ it('cancels one subscriber, discards an old single-flight across a commit, and d
 		release.resolve()
 	}
 	expect(await second).toBe(false)
-	expect(await reports.can(request)).toBe(false)
+	expect(await reports.can(event)).toBe(false)
 
 	const reading = Promise.withResolvers<void>()
 	const finish = Promise.withResolvers<void>()
@@ -519,7 +581,7 @@ it('cancels one subscriber, discards an old single-flight across a commit, and d
 		await finish.promise
 		return result
 	})
-	const admitted = reports.can({ subjectKey: 'draining' })
+	const admitted = reports.can(createContext('draining')).catch((error: unknown) => error)
 	await reading.promise
 	let stopped = false
 	const stopping = (async () => {
@@ -532,7 +594,7 @@ it('cancels one subscriber, discards an old single-flight across a commit, and d
 	} finally {
 		finish.resolve()
 	}
-	expect(await admitted).toBe(false)
+	expect(await admitted).toBeInstanceOf(Error)
 	await stopping
 	expect(host.isRunning(Permissions.nodeAddress())).toBe(false)
 })
@@ -561,7 +623,7 @@ it('enters NOT_READY after an ambiguous commit and recovers the committed revisi
 		await change.apply(this, args)
 		throw new StorageCommitUnknown(new Error('response lost'))
 	})
-	const old = await reports.access(request)
+	const old = await reports.access(event)
 	const edited = await permissions.setGrant({
 		owner: subject,
 		definition: definition(),
@@ -573,12 +635,12 @@ it('enters NOT_READY after an ambiguous commit and recovers the committed revisi
 		await started.promise
 		expect(edited.isErr() && edited.error.code).toBe('COMMIT_UNKNOWN')
 		expect(old.isFresh).toBe(false)
-		await expect(reports.can(request)).rejects.toMatchObject({ code: 'NOT_READY' })
+		await expect(reports.can(event)).rejects.toMatchObject({ code: 'NOT_READY' })
 		await expect(permissions.listRoles()).rejects.toMatchObject({ code: 'NOT_READY' })
 	} finally {
 		recover.resolve()
 	}
-	await vi.waitFor(async () => expect(await reports.can(request)).toBe(true))
+	await vi.waitFor(async () => expect(await reports.can(event)).toBe(true))
 	expect(await permissions.listGrants()).toMatchObject({ policyRevision: 1 })
 })
 
@@ -588,8 +650,8 @@ it('filters oversized owners in SQL for both direct and view binding and keeps e
 	await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
 	const permissions = host.require(Permissions.nodeAddress())
 	const reports = host.require(Reports.nodeAddress())
-	const scope = permissions.defaultScope
-	const guild = permissions.registerScope(guildDefinition)
+	const scope = host.rootPerm.registerScope(projectDefinition)
+	const guild = host.rootPerm.registerScope(guildDefinition)
 	const key = { owner: subject, definition: definition(), pattern: 'report.export' } as const
 	const changes = Array.from({ length: 2001 }, (_, i) => ({
 		kind: 'set-grant' as const,
@@ -621,24 +683,43 @@ it('filters oversized owners in SQL for both direct and view binding and keeps e
 		if (args[1].context) targeted.push(result.rows[0]!.grants.length)
 		return result
 	})
-	const local = permissions.context(scope.value('p1'))
-	const narrow = permissions.context(scope.value('p1'), guild.value(guildId))
-	expect(await reports.can({ subjectKey, context: local })).toBe(true)
-	const view = await reports.access({ subjectKey, context: narrow })
+	const local = event.with(scope, 'p1')
+	const narrow = local.with(guild, guildId)
+	expect(await reports.can(local)).toBe(true)
+	const view = await reports.access(narrow)
 	expect(view.checkMany([reports.exportAction, reports.viewAction])).toEqual([false, true])
-	expect(view.decide(reports.exportAction)).toEqual({ allowed: false, reason: 'explicit-deny' })
 	expect(targeted).toEqual([1, 2])
 	expect(
 		read.mock.calls.filter(
 			([owners, options]) => owners[0]?.ownerId === subjectKey && !options.context,
 		),
 	).toHaveLength(1)
+	const trace = await permissions.explain({
+		definition: definition(),
+		action: 'report.export',
+		context: narrow,
+	})
+	expect(trace).toMatchObject({
+		allowed: false,
+		decision: { allowed: false, reason: 'explicit-deny' },
+		source: { kind: 'grant', grant: { effect: 'deny' } },
+		truncated: true,
+	})
+	expect(trace.steps).toHaveLength(32)
+	expect(trace.steps).toContainEqual(
+		expect.objectContaining({
+			kind: 'grant',
+			status: 'matched',
+			grant: expect.objectContaining({ effect: 'deny' }),
+		}),
+	)
+
 	const resource = { key: 'scope', value: 'p1' }
 	const scopePage = await permissions.listByScope(resource)
 	expect(scopePage.items).toHaveLength(1)
 	saved(await permissions.clearScopePolicy({ ...resource, expectedRevision: 1 }))
 	expect(await permissions.listByScope(resource)).toMatchObject({ items: [] })
-	expect(await reports.can({ subjectKey, context: local })).toBe(false)
+	expect(await reports.can(local)).toBe(false)
 	const remaining = await permissions.listGrants({ owner: subject })
 	expect(remaining.items[0]?.selector).toBeDefined()
 })
@@ -656,7 +737,8 @@ it('invalidates versioned cursors after policy and catalog publications', async 
 	await expect(permissions.listActions({ cursor: first.nextCursor! })).rejects.toBeInstanceOf(
 		PermissionPageError,
 	)
-	const selector = (i: number) => permissions.defaultScope.eq(String(i))
+	const scoped = host.rootPerm.registerScope(projectDefinition)
+	const selector = (i: number) => scoped.eq(String(i))
 	const edit = {
 		owner: subject,
 		definition: definition(),
@@ -709,16 +791,18 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 			],
 		}),
 	)
-	expect(await reports.can(request)).toBe(true)
-	expect(await reports.can({ subjectKey: 'exact' })).toBe(true)
+	expect(await reports.can(event)).toBe(true)
+	expect(await reports.can(createContext('exact'))).toBe(true)
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
-	expect(await reports.can({ subjectKey: 'root' })).toBe(true)
+	expect(await reports.can(createContext('root'))).toBe(true)
 	expect(read).not.toHaveBeenCalled()
-	await expect(reports.can({ subjectKey: 'root' }, Object.create(null))).rejects.toThrow(TypeError)
+	await expect(async () => reports.can(createContext('root'), Object.create(null))).rejects.toThrow(
+		TypeError,
+	)
 	await host.start(ManyActions.nodeAddress())
-	expect(await reports.can({ subjectKey: 'exact' })).toBe(true)
+	expect(await reports.can(createContext('exact'))).toBe(true)
 	expect(read).not.toHaveBeenCalled()
-	expect(await reports.can(request)).toBe(true)
+	expect(await reports.can(event)).toBe(true)
 	expect(read.mock.calls.flatMap(([owners]) => owners)).toEqual([
 		{ ownerKind: 'subject', ownerId: subjectKey },
 	])
@@ -727,10 +811,7 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 it('retries crossed catalog loads three times and preserves unrelated storage failures', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions, reports] = await host.start([
-		Permissions.nodeAddress(),
-		Reports.nodeAddress(),
-	])
+	const [, reports] = await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
 	const original = PolicyStore.prototype.readOwners
 	let i = 0
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners').mockImplementation(async function (
@@ -738,16 +819,16 @@ it('retries crossed catalog loads three times and preserves unrelated storage fa
 		...args
 	) {
 		const result = await original.apply(this, args)
-		permissions.registerScope(defineScopeKey(`test.${i++}`, codecs.stringId))
+		host.rootPerm.registerScope(definePerm.scope(`test.${i++}`, String))
 		return result
 	})
-	await expect(reports.can(request)).rejects.toMatchObject({ code: 'POLICY_BUSY' })
+	await expect(reports.can(event)).rejects.toMatchObject({ code: 'POLICY_BUSY' })
 	expect(read).toHaveBeenCalledTimes(3)
 	const failure = new Error('read transport unavailable')
 	read.mockRejectedValueOnce(failure)
-	await expect(reports.can(request)).rejects.toBe(failure)
+	await expect(reports.can(event)).rejects.toBe(failure)
 	read.mockRestore()
-	expect(await reports.can(request)).toBe(false)
+	expect(await reports.can(event)).toBe(false)
 })
 
 it('replaces a selector’s memberships with permanent bindings and leaves other selectors independent', async () => {
@@ -756,7 +837,7 @@ it('replaces a selector’s memberships with permanent bindings and leaves other
 	const permissions = await host.start(Permissions.nodeAddress())
 	const first = saved(await permissions.createRole({ name: 'First', expectedRevision: 0 }))
 	const second = saved(await permissions.createRole({ name: 'Second', expectedRevision: 1 }))
-	const scope = permissions.defaultScope
+	const scope = host.rootPerm.registerScope(projectDefinition)
 	saved(
 		await permissions.applyChanges({
 			expectedRevision: 2,

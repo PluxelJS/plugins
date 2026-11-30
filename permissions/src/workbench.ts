@@ -1,7 +1,7 @@
 import { workbench } from '@pluxel/workbench'
 import type { RpcTarget } from 'capnweb'
 import type {
-	ActiveRole,
+	PermissionAddress,
 	PermissionAction,
 	PermissionCatalogPage,
 	PermissionEditError,
@@ -13,6 +13,8 @@ import type {
 	PermissionRole,
 	PermissionScope,
 	PermissionScopeEntry,
+	PermissionSubjectAccess,
+	PermissionWireRequest,
 	PolicyChange,
 	SerializedScopeSelector,
 } from './contracts.ts'
@@ -32,17 +34,8 @@ type ScopeDto<T> = T extends { readonly selector?: unknown }
 	? Omit<T, 'selector'> & { readonly selector?: SerializedScopeSelector }
 	: T
 export type PolicyChangeDto = ScopeDto<PolicyChange>
-export type PermissionTestInput = Omit<Input<'explain'>, 'signal' | 'context'> & {
-	readonly context?: SerializedScopeSelector
-}
-export type SubjectAccessInput = Pick<PermissionTestInput, 'subjectKey' | 'context'>
-export interface SubjectAccessDto {
-	readonly policyRevision: number
-	readonly catalogRevision: number
-	readonly maxRank: number | null
-	readonly expiresAt: number | null
-	readonly roles: readonly (Omit<ActiveRole, 'expiresAt'> & { readonly expiresAt: number | null })[]
-}
+export type SubjectAccessInput = Omit<PermissionWireRequest, 'signal' | 'context'>
+export type PermissionTestInput = PermissionAddress & SubjectAccessInput
 
 export interface PermissionsWorkbenchApi extends RpcTarget {
 	accessDto(): Readonly<{ writable: boolean }>
@@ -58,7 +51,7 @@ export interface PermissionsWorkbenchApi extends RpcTarget {
 	): Promise<PermissionPolicyPage<PermissionMembership>>
 	listByScopeDto(input: Input<'listByScope'>): Promise<PermissionPolicyPage<PermissionScopeEntry>>
 	explainDto(input: PermissionTestInput): Promise<PermissionExplanation>
-	subjectAccessDto(input: SubjectAccessInput): Promise<SubjectAccessDto>
+	subjectAccessDto(input: SubjectAccessInput): Promise<PermissionSubjectAccess>
 	applyChangesDto(input: {
 		readonly expectedRevision: number
 		readonly changes: readonly PolicyChangeDto[]

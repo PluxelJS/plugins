@@ -1,7 +1,7 @@
 import { Button, Group, Stack, Table, Text, TextInput } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
 import type { PermissionAction, PermissionScope } from '../contracts.ts'
-import { actionsQuery } from './manager.scope.ts'
+import { actionsQuery, managerScope } from './manager.scope.ts'
 import { definitionLabel, PageNavigation, PageStatus, usePageCursor } from './support.tsx'
 
 export function ActionsPanel({
@@ -15,10 +15,13 @@ export function ActionsPanel({
 }) {
 	const [input, setInput] = useState('')
 	const [search, setSearch] = useState('')
-	const page = usePageCursor(`${search}:${refresh}`)
+	const { host } = managerScope.useWorkbench()
+	const locale = host.locale
+	const page = usePageCursor(`${locale}:${search}:${refresh}`)
 	const actions = actionsQuery.useQuery({
 		refresh,
 		query: search,
+		locale,
 		...(page.cursor ? { cursor: page.cursor } : {}),
 	})
 
@@ -62,7 +65,12 @@ export function ActionsPanel({
 							<Table.Tbody>
 								{actions.data.items.map((action) => (
 									<Table.Tr key={JSON.stringify([action.definition, action.action])}>
-										<Table.Td>{action.action}</Table.Td>
+										<Table.Td>
+											{action.action}
+											<Text size="sm" c="dimmed">
+												{action.description}
+											</Text>
+										</Table.Td>
 										<Table.Td style={{ overflowWrap: 'anywhere' }}>
 											{definitionLabel(action.definition)}
 										</Table.Td>

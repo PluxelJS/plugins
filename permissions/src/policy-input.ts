@@ -1,8 +1,10 @@
+import type { Perm, PermissionEngine } from '@pluxel/services/permissions'
 import { parsePattern, type PermissionCatalog } from './catalog.ts'
 import {
 	BASE_ROLE_ID,
 	type PermissionGrantKey,
 	type PermissionMembershipKey,
+	type PermissionSelector,
 	type PolicyChange,
 } from './contracts.ts'
 import {
@@ -17,14 +19,25 @@ import {
 } from './input.ts'
 import { storedOwner, type StoredChange, type StoredScope } from './policy-store.ts'
 import type { PolicySnapshot } from './runtime.ts'
-import type { ScopeRegistry, ScopeSelector } from './scope.ts'
 import { sha256 } from './sha256.ts'
 
+export function policyField<T>(field: string, normalize: () => T): T {
+	try {
+		return normalize()
+	} catch (error) {
+		if (error instanceof TypeError) throw new InvalidPolicy(field, error.message)
+		throw error
+	}
+}
+
 export function storeSelector(
-	scopes: ScopeRegistry,
-	selector: ScopeSelector | undefined,
+	scopes: PermissionEngine.Scopes,
+	selector: PermissionSelector | undefined,
 ): StoredScope {
-	const terms = scopes.serialize(selector)
+	const native = Array.isArray(selector)
+		? scopes.selectorFromDto(selector)
+		: (selector as Perm.ScopeSelector | undefined)
+	const terms = scopes.serialize(native)
 	const selectorJson = JSON.stringify(terms)
 	const single = terms.length === 1 && terms[0]!.values.length === 1 ? terms[0] : undefined
 	return {
@@ -35,58 +48,82 @@ export function storeSelector(
 	}
 }
 
-function grantKey(input: PermissionGrantKey, scopes: ScopeRegistry) {
+function grantKey(input: PermissionGrantKey, scopes: PermissionEngine.Scopes, field: string) {
 	return {
-		...storedOwner(permissionOwner(input.owner)),
-		definitionKey: definitionKey(input.definition),
-		pattern: parsePattern(input.pattern),
-		...storeSelector(scopes, input.selector),
+		...storedOwner(policyField(`${field}.owner`, () => permissionOwner(input.owner))),
+		definitionKey: policyField(`${field}.definition`, () => definitionKey(input.definition)),
+		pattern: policyField(`${field}.pattern`, () => parsePattern(input.pattern)),
+		...policyField(`${field}.selector`, () => storeSelector(scopes, input.selector)),
 	}
 }
 
-function membershipKey(input: PermissionMembershipKey, scopes: ScopeRegistry) {
+function membershipKey(
+	input: PermissionMembershipKey,
+	scopes: PermissionEngine.Scopes,
+	field: string,
+) {
 	return {
-		subjectKey: textKey(input.subjectKey, 'subjectKey'),
-		roleId: roleId(input.roleId),
-		...storeSelector(scopes, input.selector),
+		subjectKey: policyField(`${field}.subjectKey`, () => textKey(input.subjectKey, 'subjectKey')),
+		roleId: policyField(`${field}.roleId`, () => roleId(input.roleId)),
+		...policyField(`${field}.selector`, () => storeSelector(scopes, input.selector)),
 	}
 }
 
-export function normalizeChange(change: PolicyChange, catalog: PermissionCatalog): StoredChange {
+type NormalizedChange = StoredChange & { readonly allowInactive?: boolean }
+
+export function normalizeChange(
+	change: PolicyChange,
+	catalog: PermissionCatalog,
+	index: number,
+): NormalizedChange {
+	const field = `changes[${index}]`
+	const assertFields = (names: string) =>
+		policyField(field, () => fields(change, names, 'policy change'))
 	switch (change?.kind) {
 		case 'set-grant':
-			fields(change, ' kind owner definition pattern selector effect expiresAt ', 'policy change')
+			assertFields(' kind owner definition pattern selector effect expiresAt allowInactive ')
+			if (change.allowInactive !== undefined && typeof change.allowInactive !== 'boolean')
+				throw new InvalidPolicy(`${field}.allowInactive`, 'allowInactive must be a boolean')
 			return {
 				kind: change.kind,
+				allowInactive: change.allowInactive === true,
 				row: {
-					...grantKey(change, catalog.scopes),
-					effect: effect(change.effect),
+					...grantKey(change, catalog.scopes, field),
+					effect: policyField(`${field}.effect`, () => effect(change.effect)),
 					expiresAt: change.expiresAt ?? null,
 				},
 			}
 		case 'revoke-grant':
-			fields(change, ' kind grantId ', 'policy change')
-			return { kind: change.kind, grantId: integer(change.grantId, 'grantId', 1) }
+			assertFields(' kind grantId ')
+			return {
+				kind: change.kind,
+				grantId: policyField(`${field}.grantId`, () => integer(change.grantId, 'grantId', 1)),
+			}
 		case 'revoke-grant-by-key':
-			fields(change, ' kind owner definition pattern selector ', 'policy change')
-			return { kind: change.kind, row: grantKey(change, catalog.scopes) }
+			assertFields(' kind owner definition pattern selector ')
+			return { kind: change.kind, row: grantKey(change, catalog.scopes, field) }
 		case 'assign-role':
-			fields(change, ' kind subjectKey roleId selector expiresAt ', 'policy change')
+			assertFields(' kind subjectKey roleId selector expiresAt ')
 			return {
 				kind: change.kind,
 				row: {
-					...membershipKey(change, catalog.scopes),
+					...membershipKey(change, catalog.scopes, field),
 					expiresAt: change.expiresAt ?? null,
 				},
 			}
 		case 'revoke-membership':
-			fields(change, ' kind membershipId ', 'policy change')
-			return { kind: change.kind, membershipId: integer(change.membershipId, 'membershipId', 1) }
+			assertFields(' kind membershipId ')
+			return {
+				kind: change.kind,
+				membershipId: policyField(`${field}.membershipId`, () =>
+					integer(change.membershipId, 'membershipId', 1),
+				),
+			}
 		case 'revoke-membership-by-key':
-			fields(change, ' kind subjectKey roleId selector ', 'policy change')
-			return { kind: change.kind, row: membershipKey(change, catalog.scopes) }
+			assertFields(' kind subjectKey roleId selector ')
+			return { kind: change.kind, row: membershipKey(change, catalog.scopes, field) }
 		default:
-			throw new TypeError('Unknown policy change kind')
+			throw new InvalidPolicy(`${field}.kind`, 'Unknown policy change kind')
 	}
 }
 
@@ -101,20 +138,23 @@ export function requireExplicitRole(id: number, field: string) {
 }
 
 export function validateChanges(
-	changes: readonly StoredChange[],
+	changes: readonly NormalizedChange[],
 	catalog: PermissionCatalog,
 	snapshot: PolicySnapshot,
 	now: number,
 ): void {
+	catalog.refresh()
 	for (const [index, change] of changes.entries()) {
 		const field = `changes[${index}]`
 		if (change.kind === 'set-grant') {
 			const { ownerKind, ownerId, definitionKey: definition, pattern } = change.row
 			if (ownerKind === 'role') requireRole(snapshot, Number(ownerId), `${field}.owner.roleId`)
-			if (catalog.expand(definition, pattern).next().done)
+			if (!change.allowInactive && catalog.expand(definition, pattern).next().done)
 				throw new InvalidPolicy(
 					`${field}.pattern`,
-					'Pattern must match at least one active action of this definition',
+					catalog.entries(definition).next().done
+						? 'Plugin definition has no active actions'
+						: 'Pattern matches no active action of this definition',
 				)
 		}
 		if (change.kind === 'assign-role' || change.kind === 'revoke-membership-by-key') {

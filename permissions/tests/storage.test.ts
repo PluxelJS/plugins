@@ -1,8 +1,22 @@
-import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
-import { sqlite, Sqlite } from '@pluxel/services/sqlite'
+import {
+	BasePlugin,
+	Plugin,
+	formatPluginDefinitionReference,
+	formatPluginNodeReference,
+} from '@pluxel/core'
+import {
+	allOf,
+	createContext,
+	definePerm,
+	Perm,
+	permissions as installPermissions,
+} from '@pluxel/services/permissions'
+import { sqlite, Sqlite, type SqliteDriver } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { migrateD1 } from '@pluxel/services/sqlite/d1/migrate'
 import { libsql } from '@pluxel/services/sqlite/libsql'
@@ -10,14 +24,7 @@ import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { Miniflare } from 'miniflare'
 import { expect, it, vi } from 'vitest'
-import {
-	BASE_ROLE_ID,
-	Permissions,
-	allOf,
-	codecs,
-	defineScopeKey,
-	type PermissionHandle,
-} from '../src/index.ts'
+import { BASE_ROLE_ID, Permissions } from '../src/index.ts'
 import { PermissionsDatabase } from '../src/database.ts'
 import { storeSelector } from '../src/policy-input.ts'
 import {
@@ -29,7 +36,7 @@ import {
 } from '../src/policy-store.ts'
 import { OwnerCache, ReadQueue } from '../src/owner-cache.ts'
 import { PermissionCatalog } from '../src/catalog.ts'
-import { ScopeRegistry } from '../src/scope.ts'
+import { CatalogFixture } from './catalog-fixture.ts'
 
 @Plugin()
 class DatabaseProbe extends BasePlugin {
@@ -62,20 +69,34 @@ class DatabaseProbe extends BasePlugin {
 	}
 }
 
+const projectDimension = definePerm.scope('scope', String)
+const domainDimension = definePerm.scope('domain', BigInt)
+const actions = definePerm.actions({
+	read: { action: 'example.read', description: 'Read example', defaultEffect: 'deny' },
+	admin: { action: 'example.admin', description: 'Administer example', defaultEffect: 'deny' },
+})
+
 @Plugin()
 class D1Consumer extends BasePlugin {
-	action!: PermissionHandle
-	constructor(readonly permissions: Permissions) {
-		super()
-	}
-	protected override init() {
-		this.action = this.permissions.declare({ action: 'example.read' })
-	}
+	private readonly perm = this.ctx.service(Perm)
+	readonly project = this.perm.registerScope(projectDimension)
+	readonly domain = this.perm.registerScope(domainDimension)
+	private readonly actions = this.perm.registerActions(actions)
+
 	can(subjectKey: string, project: string) {
-		const context = this.permissions.context(this.permissions.defaultScope.value(project))
-		return this.permissions.can(this.action, { subjectKey, context })
+		return this.perm.can(
+			this.actions.read,
+			createContext(subjectKey, { scopes: [[this.project, project]] }),
+		)
+	}
+
+	admin(subjectKey: string) {
+		return this.perm.can(this.actions.admin, createContext(subjectKey))
 	}
 }
+
+@Plugin()
+class DuplicatePermissions extends Permissions {}
 
 it('boots the initial migration with base-role checks and confirms SQLite query plans', async () => {
 	using db = new DatabaseSync(':memory:')
@@ -144,6 +165,207 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 	}
 })
 
+it('reuses the default SQLite owner and preserves legacy row identities across Host restarts', async () => {
+	await using directory = await createDiskFixture({})
+	const node = Permissions.nodeAddress()
+	const services = () => [sqlite(libsql({ directory: directory.path })), installPermissions()]
+	{
+		await using host = await createTestHost({ services: services() })
+		await host.start(node)
+	}
+	const files = await readdir(directory.path)
+	const databaseFiles = files.filter((path) => path.endsWith('.sqlite'))
+	expect(databaseFiles).toHaveLength(1)
+	{
+		using db = new DatabaseSync(join(directory.path, databaseFiles[0]!))
+		const definition = formatPluginDefinitionReference(D1Consumer.address())
+		db.exec(`
+			update policy_state set revision = 19 where id = 1;
+			insert into permission_roles(role_id, name, rank) values (41, 'Legacy', 5);
+		`)
+		const legacySelector = [{ key: 'scope', values: ['legacy-project'] }]
+		const offlineSelector = [{ key: 'offline.domain', values: ['old'] }]
+		const canonical = (selector: typeof legacySelector) => {
+			const json = JSON.stringify(selector)
+			return [
+				json,
+				createHash('sha256').update(json).digest('hex'),
+				selector[0]!.key,
+				selector[0]!.values[0]!,
+			] as const
+		}
+		const grant = db.prepare(`
+			insert into permission_grants(grant_id, owner_kind, owner_id, definition_key, pattern, effect,
+				selector_json, selector_hash, primary_scope_key, primary_scope_val)
+			values (?, 'subject', 'legacy:42', ?, 'example.read', ?, ?, ?, ?, ?)
+		`)
+		grant.run(701, definition, 'allow', ...canonical(legacySelector))
+		grant.run(702, definition, 'deny', ...canonical(offlineSelector))
+		db.prepare(`
+			insert into permission_memberships(membership_id, subject_key, role_id, selector_json, selector_hash,
+				primary_scope_key, primary_scope_val)
+			values (801, 'legacy:42', 41, ?, ?, ?, ?)
+		`).run(...canonical(offlineSelector))
+	}
+	{
+		await using host = await createTestHost({ services: services() })
+		const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+		expect(permissions.status()).toMatchObject({ policyRevision: 19, enforce: true })
+		expect(await consumer.can('legacy:42', 'legacy-project')).toBe(true)
+		expect(await consumer.can('legacy:42', 'other-project')).toBe(false)
+		const { items } = await permissions.listGrants()
+		expect(items.map(({ grantId, selector }) => [grantId, selector])).toEqual([
+			[701, [{ key: 'scope', values: ['legacy-project'] }]],
+			[702, [{ key: 'offline.domain', values: ['old'] }]],
+		])
+		const membership = await permissions.listSubjectRoles({ subjectKey: 'legacy:42' })
+		expect(membership.items[0]?.membershipId).toBe(801)
+		expect(
+			await permissions.explain({
+				definition: D1Consumer.address(),
+				action: 'example.read',
+				subjectKey: 'legacy:42',
+				scopes: [{ key: 'scope', value: 'legacy-project' }],
+			}),
+		).toMatchObject({
+			allowed: true,
+			steps: expect.arrayContaining([
+				expect.objectContaining({
+					kind: 'grant',
+					status: 'unregistered-scope',
+					grant: expect.objectContaining({ grantId: 702 }),
+				}),
+				expect.objectContaining({
+					kind: 'membership',
+					status: 'unregistered-scope',
+					membership: expect.objectContaining({ membershipId: 801 }),
+				}),
+			]),
+		})
+		const removedGrant = await permissions.revokeGrant({ grantId: 702, expectedRevision: 19 })
+		expect(removedGrant.isOk() && removedGrant.value.policyRevision).toBe(20)
+		const removedMembership = await permissions.revokeMembership({
+			membershipId: 801,
+			expectedRevision: 20,
+		})
+		expect(removedMembership.isOk() && removedMembership.value.policyRevision).toBe(21)
+		expect(await permissions.listSubjectRoles({ subjectKey: 'legacy:42' })).toMatchObject({
+			items: [],
+		})
+		const retained = await permissions.revokeGrant({
+			owner: items[0]!.owner,
+			definition: items[0]!.definition,
+			pattern: items[0]!.pattern,
+			selector: items[0]!.selector,
+			expectedRevision: 21,
+		})
+		expect(retained.isOk() && retained.value.policyRevision).toBe(22)
+		expect(await consumer.can('legacy:42', 'legacy-project')).toBe(false)
+	}
+})
+
+it('keeps the current SQLite writer after a duplicate official provider cannot reserve the slot', async () => {
+	await using directory = await createDiskFixture({})
+	const node = Permissions.nodeAddress()
+	const currentOwner = formatPluginNodeReference(node)
+	const duplicate = DuplicatePermissions.nodeAddress()
+	const duplicateOwner = formatPluginNodeReference(duplicate)
+	const routed: string[] = []
+	const open = libsql({ directory: directory.path })
+	const sameStore: SqliteDriver = (owner, database, artifact) => {
+		routed.push(owner)
+		return open(currentOwner, database, artifact)
+	}
+	await using host = await createTestHost({ services: [sqlite(sameStore), installPermissions()] })
+	const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+	const grant = {
+		owner: { kind: 'subject', subjectKey: 'existing:writer' },
+		definition: D1Consumer.address(),
+		pattern: 'example.read',
+		effect: 'allow',
+	} as const
+	const initial = await permissions.setGrant({ ...grant, expectedRevision: 0 })
+	expect(initial.isOk() && initial.value.policyRevision).toBe(1)
+	expect(await consumer.can('existing:writer', 'any')).toBe(true)
+	using activation = vi.spyOn(PolicyStore.prototype, 'activate')
+	const failed = await host.commitExpectFail((change) => change.start(duplicate))
+	expect(failed.lifecycleReport.issues).toContainEqual(
+		expect.objectContaining({ kind: 'start-failed' }),
+	)
+	expect(routed).toEqual([currentOwner, duplicateOwner])
+	expect(activation).not.toHaveBeenCalled()
+	expect(permissions.status().policyRevision).toBe(1)
+	const updated = await permissions.setGrant({ ...grant, effect: 'deny', expectedRevision: 1 })
+	expect(updated.isOk() && updated.value.policyRevision).toBe(2)
+	expect(await consumer.can('existing:writer', 'any')).toBe(false)
+})
+
+it('maps each old SQLite fork file to a separate default owner while retaining policy isolation', async () => {
+	await using legacy = await createDiskFixture({})
+	const node = Permissions.nodeAddress()
+	const defaultOwner = formatPluginNodeReference(node)
+	const library = libsql({ directory: legacy.path })
+	const diskFile = (owner: string, lineage: string) =>
+		createHash('sha256')
+			.update(JSON.stringify([owner, lineage]))
+			.digest('hex') + '.sqlite'
+	for (const forkId of ['east', 'west']) {
+		const oldOwner = formatPluginNodeReference({
+			definition: node.definition,
+			variant: 'fork',
+			forkId,
+		})
+		const effect = forkId === 'east' ? 'allow' : 'deny'
+		let lineage!: string
+		const legacyOwner: SqliteDriver = (owner, database, artifact) => {
+			expect(owner).toBe(defaultOwner)
+			lineage = artifact.lineage
+			return library(oldOwner, database, artifact)
+		}
+		{
+			await using host = await createTestHost({
+				services: [sqlite(legacyOwner), installPermissions()],
+			})
+			const [permissions] = await host.start([node, D1Consumer.nodeAddress()])
+			const grant = await permissions.setGrant({
+				owner: { kind: 'role', roleId: BASE_ROLE_ID },
+				definition: D1Consumer.address(),
+				pattern: 'example.read',
+				effect,
+				expectedRevision: 0,
+			})
+			expect(grant.isOk() && grant.value.policyRevision).toBe(1)
+		}
+		await using target = await createDiskFixture({})
+		await copyFile(
+			join(legacy.path, diskFile(oldOwner, lineage)),
+			join(target.path, diskFile(defaultOwner, lineage)),
+		)
+		await using host = await createTestHost({
+			services: [sqlite(libsql({ directory: target.path })), installPermissions()],
+		})
+		const permissions = await host.start(node, {
+			initialConfig: { superSubjects: [`legacy:${forkId}`] },
+		})
+		const consumer = await host.start(D1Consumer.nodeAddress())
+		expect(permissions.status().policyRevision).toBe(1)
+		expect(await permissions.listGrants()).toMatchObject({
+			items: [{ grantId: 1, effect, selector: [] }],
+		})
+		expect(await consumer.can('legacy:ordinary', 'any')).toBe(forkId === 'east')
+		expect(await consumer.admin('legacy:east')).toBe(forkId === 'east')
+		expect(await consumer.admin('legacy:west')).toBe(forkId === 'west')
+		expect(
+			await permissions.subjectAccess({
+				subjectKey: 'legacy:east',
+				outranks: { subjectKey: 'legacy:west' },
+			}),
+		).toMatchObject({ maxRank: null, outranks: forkId === 'east' })
+	}
+	const legacyFiles = await readdir(legacy.path)
+	expect(legacyFiles.filter((file) => file.endsWith('.sqlite'))).toHaveLength(2)
+})
+
 it('fences a delayed batch at the same revision after a new Host activates', async () => {
 	await using directory = await createDiskFixture({})
 	const install = () => sqlite(libsql({ directory: directory.path }))
@@ -166,7 +388,7 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 			definitionKey: 'package:test::Notes',
 			pattern: '*',
 			effect: 'allow',
-			...storeSelector(new ScopeRegistry(() => {}), undefined),
+			...storeSelector(new CatalogFixture().catalog.scopes, undefined),
 			expiresAt: null,
 		},
 	}
@@ -225,14 +447,15 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 		})
 		let now = Date.now()
 		using _mockClock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-		await using host = await createTestHost({ services: [sqlite(d1({ [owner]: binding }))] })
+		await using host = await createTestHost({
+			services: [sqlite(d1({ [owner]: binding })), installPermissions()],
+		})
 		const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
 		const initial = await permissions.createRole({ name: 'Editor', rank: 7, expectedRevision: 0 })
 		if (initial.isErr()) throw new Error(initial.error.message)
 		const roleId = initial.value.roleId
 		const definition = D1Consumer.address()
-		const project = permissions.defaultScope
-		const domain = permissions.registerScope(defineScopeKey('domain', codecs.bigintId))
+		const { project, domain } = consumer
 		const expiry = Date.now() + 60_000
 		const result = await permissions.applyChanges({
 			expectedRevision: 1,
@@ -275,7 +498,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 
 		now = expiry
 		expect(await consumer.can('member-0', 'set-0')).toBe(true)
-		const cleanup = await permissions.pruneExpired({ expectedRevision: 2 })
+		const cleanup = await permissions.pruneExpired()
 		expect(cleanup.isOk() && cleanup.value.policyRevision).toBe(3)
 		expect(
 			await permissions.listGrants({ owner: { kind: 'subject', subjectKey: 'member-0' } }),
@@ -324,7 +547,7 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 
 it('separates numeric role keys from subject keys even when only one entry fits', async () => {
 	const reads = new ReadQueue()
-	const catalog = new PermissionCatalog()
+	const catalog = new PermissionCatalog(new CatalogFixture())
 	const cache = new OwnerCache(
 		reads,
 		catalog,
@@ -349,7 +572,7 @@ it('separates numeric role keys from subject keys even when only one entry fits'
 
 it('charges a role replacement once when overlapping loads publish the same key', async () => {
 	const reads = new ReadQueue()
-	const catalog = new PermissionCatalog()
+	const catalog = new PermissionCatalog(new CatalogFixture())
 	const cache = new OwnerCache(
 		reads,
 		catalog,
@@ -378,7 +601,7 @@ it.each([{ maxOwners: 4 }, { maxBytes: 8_500 }])(
 	'keeps roles warm through subject churn while enforcing the shared budget %j',
 	async (budget) => {
 		const reads = new ReadQueue()
-		const catalog = new PermissionCatalog()
+		const catalog = new PermissionCatalog(new CatalogFixture())
 		const cache = new OwnerCache(
 			reads,
 			catalog,

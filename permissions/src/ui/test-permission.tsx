@@ -9,7 +9,7 @@ import type {
 	SerializedScopeSelector,
 } from '../contracts.ts'
 import { managerScope } from './manager.scope.ts'
-import { ScopeInput, validateScopeInput } from './scope-input.tsx'
+import { ScopeInput, scopeResources } from './scope-input.tsx'
 import { errorMessage, expiryText, scopeText } from './support.tsx'
 
 const reasons = {
@@ -63,12 +63,11 @@ export function TestPermission({
 		setPending(true)
 		setResult(undefined)
 		try {
-			validateScopeInput(context, scopes)
 			const data = await api.explainDto({
 				subjectKey,
 				definition: parsePluginDefinitionReference(definition),
 				action,
-				context,
+				scopes: scopeResources(context),
 			})
 			setResult({ data, refresh })
 		} catch (caught) {
@@ -116,10 +115,11 @@ export function TestPermission({
 			{snapshot && (
 				<Stack gap="xs">
 					<Group>
-						<Badge color={snapshot.decision.allowed ? 'green' : 'red'}>
-							{snapshot.decision.allowed ? '允许' : '拒绝'}
+						<Badge color={snapshot.allowed ? 'green' : 'red'}>
+							实际{snapshot.allowed ? '允许' : '拒绝'}
 						</Badge>
-						<Text>{reasons[snapshot.decision.reason]}</Text>
+						{!snapshot.enforced && <Badge variant="light">预演</Badge>}
+						<Text>策略 · {reasons[snapshot.decision.reason]}</Text>
 						<Text size="sm" c="dimmed">
 							最高等级 {snapshot.maxRank ?? '无'}
 						</Text>

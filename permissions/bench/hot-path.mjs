@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { CatalogFixture, createContext, fixtureScope } from '../tests/catalog-fixture.ts'
 
 // The optional source directory lets the same fixture measure a different checkout.
 const root = process.argv[2] ?? fileURLToPath(new URL('../src', import.meta.url))
 const modules = (name) => import(pathToFileURL(join(root, name + '.ts')).href)
-const [{ PermissionRuntime }, { codecs, defineScopeKey }, inputs] = await Promise.all([
+const [{ PermissionRuntime }, { contextKeys }] = await Promise.all([
 	modules('runtime'),
-	modules('scope'),
 	modules('input'),
 ])
 const base = { roleId: 1, name: '@everyone', rank: null }
@@ -22,7 +22,6 @@ const definition = {
 	entry: { kind: 'package-root', packageName: 'permissions-bench' },
 	exportName: 'Bench',
 }
-const caller = { pluginInfo: { definitionAddress: definition }, effects: { defer() {} } }
 const pattern = (ordinal) => `report.action-${ordinal}`
 const definitionKey = 'package:permissions-bench::Bench'
 const until = Date.now() + 3_600_000
@@ -70,76 +69,82 @@ const records = new Map([
 ])
 const empty = { grants: [], memberships: [] }
 let reads = 0
+let dto = 0
+let translations = 0
+const catalog = new CatalogFixture()
+const guildKey = catalog.addScope(fixtureScope('guild', String))
+const channelKey = catalog.addScope(fixtureScope('channel', Number))
+const resource = catalog.addScope(fixtureScope('resource', BigInt))
+const project = catalog.addScope(fixtureScope('scope', String))
+const describe = () => {
+	translations++
+	return 'Report action'
+}
+const descriptors = Array.from({ length: 160 }, (_, i) =>
+	catalog.addAction(definition, pattern(i), 'deny', describe),
+)
+catalog.publish()
 const runtime = new PermissionRuntime(
 	{
 		async activate() {
 			return { revision: 1, roles }
 		},
-		async readOwners(owners) {
+		async readOwners(owners, options) {
 			reads++
+			if (options.context) dto++
 			return { revision: 1, rows: owners.map(({ ownerId }) => records.get(ownerId) ?? empty) }
 		},
 	},
+	catalog,
 	{},
 )
 await runtime.start()
 
-const scopes = runtime.catalog.scopes
-const guildKey = scopes.register(defineScopeKey('guild', codecs.stringId))
-const channelKey = scopes.register(defineScopeKey('channel', codecs.integerId))
-const resource = scopes.register(defineScopeKey('resource', codecs.bigintId))
-function newContext() {
-	return scopes.context([guildKey.value(guildId), channelKey.value(channelId)])
-}
-const context = newContext()
-const longContext = () =>
-	scopes.context([
-		guildKey.value(guildId),
-		channelKey.value(channelId),
-		resource.value(123456789123456789n),
-		scopes.defaultScope.value('rooms'),
-	])
-// The reference revision validated requests inline in the plugin entry.
-const prepare =
-	inputs.requestKeys ??
-	((registry, input) => {
-		inputs.fields(input, ' subjectKey context signal ')
-		return {
-			subjectKey: inputs.textKey(input.subjectKey, 'subjectKey'),
-			context: registry.contextValues(input.context),
-			signal: inputs.requestSignal(input.signal),
-		}
+const scopes = catalog.catalog.scopes
+const newContext = (subjectKey = 'plain') =>
+	createContext(subjectKey, {
+		scopes: [
+			[guildKey, guildId],
+			[channelKey, channelId],
+		],
 	})
-const request = { subjectKey: 'plain', context }
-const plain = prepare(scopes, request)
-const global = prepare(scopes, { subjectKey: 'global', context })
-const matching = prepare(scopes, { subjectKey: 'scoped', context })
-const direct = prepare(scopes, { subjectKey: 'direct', context })
-const handles = Array.from({ length: 160 }, (_, i) =>
-	runtime.catalog.declare(caller, pattern(i), 'deny'),
-)
-const handle = handles[0]
-const registration = runtime.catalog.registration(handle, caller)
-const twoWords = Array.from({ length: 16 }, (_, i) => handles[(i & 1) * 32 + ((i * 7) & 31)])
-const manyWords = Array.from({ length: 16 }, (_, i) => handles[(i % 5) * 32 + ((i * 7) & 31)])
+const context = newContext()
+const longContext = () => newContext().with([resource, 123456789123456789n], [project, 'rooms'])
+const prepare = (event) => contextKeys(scopes, event)
+const preparedWithEncodeCounter = (event) => ({
+	...prepare(event),
+	event: {
+		toScopes: () => {
+			dto++
+			return event.toScopes()
+		},
+	},
+})
+const plain = preparedWithEncodeCounter(context)
+const global = preparedWithEncodeCounter(newContext('global'))
+const matching = preparedWithEncodeCounter(newContext('scoped'))
+const direct = preparedWithEncodeCounter(newContext('direct'))
+const handle = descriptors[0]
+const twoWords = Array.from({ length: 16 }, (_, i) => descriptors[(i & 1) * 32 + ((i * 7) & 31)])
+const manyWords = Array.from({ length: 16 }, (_, i) => descriptors[(i % 5) * 32 + ((i * 7) & 31)])
 
-for (const input of [plain, global, matching, direct])
-	assert.equal(await runtime.can(registration, input), true)
-const view = await runtime.access(plain, caller)
-const roleView = await runtime.access(matching, caller)
+for (const input of [context, newContext('global'), newContext('scoped'), newContext('direct')])
+	assert.equal(await runtime.can(handle, input), true)
+const compiled = runtime.catalog.slot(handle)
+const view = await runtime.access(context)
+const roleView = await runtime.access(newContext('scoped'))
 const hotReads = reads
-assert.equal(runtime.can(registration, plain), true)
-assert.equal(roleView.decide(handles[37]).reason, 'explicit-deny')
-assert.deepEqual(view.checkMany(twoWords), Array(16).fill(true))
+const hotDto = dto
+assert.equal(runtime.evaluate(compiled, plain), true)
+assert.equal(roleView.can(descriptors[37]), false)
 assert.deepEqual(
-	roleView.filterAllowed(twoWords, (item) => item),
-	twoWords.filter((item) => roleView.can(item)),
+	twoWords.map((action) => view.can(action)),
+	Array(16).fill(true),
 )
 
 const retained = Array.from({ length: 128 })
 const use = (index, value) => (retained[index & 127] = value)
 let sink = 0
-const mapHandle = (item) => item
 const cases = [
 	[
 		'context, 2 keys',
@@ -154,68 +159,69 @@ const cases = [
 		},
 	],
 	[
+		'append scope to 2 keys',
+		(i) => {
+			use(i, context.with(resource, 123456789123456789n))
+		},
+	],
+	[
 		'request validation',
 		(i) => {
-			use(i, prepare(scopes, request))
+			use(i, prepare(context))
 		},
 	],
 	[
 		'hot can, no roles',
 		() => {
-			sink += Number(runtime.can(registration, plain))
+			sink += Number(runtime.evaluate(compiled, plain))
 		},
 	],
 	[
 		'hot can, 3 global roles',
 		() => {
-			sink += Number(runtime.can(registration, global))
+			sink += Number(runtime.evaluate(compiled, global))
 		},
 	],
 	[
 		'hot can, 3 scoped roles',
 		() => {
-			sink += Number(runtime.can(registration, matching))
+			sink += Number(runtime.evaluate(compiled, matching))
 		},
 	],
 	[
 		'hot can, direct grant and 3 roles',
 		() => {
-			sink += Number(runtime.can(registration, direct))
+			sink += Number(runtime.evaluate(compiled, direct))
 		},
 	],
 	[
 		'hot access, no roles',
 		(i) => {
-			use(i, runtime.access(plain, caller))
+			use(i, runtime.bind(plain))
 		},
 	],
 	[
 		'hot access, 3 global roles',
 		(i) => {
-			use(i, runtime.access(global, caller))
+			use(i, runtime.bind(global))
 		},
 	],
 	[
 		'hot access, 3 scoped roles',
 		(i) => {
-			use(i, runtime.access(matching, caller))
+			use(i, runtime.bind(matching))
 		},
 	],
 	[
 		'context + validation + can',
 		() => {
-			sink += Number(
-				runtime.can(registration, prepare(scopes, { subjectKey: 'plain', context: newContext() })),
-			)
+			sink += Number(runtime.evaluate(compiled, prepare(newContext())))
 		},
 	],
 	[
 		'context + validation + access + 4 can',
 		(i) => {
-			const access = runtime.access(
-				prepare(scopes, { subjectKey: 'scoped', context: newContext() }),
-				caller,
-			)
+			const access = runtime.bind(prepare(newContext('scoped')))
 			for (let j = 0; j < 4; j++) sink += Number(access.can(twoWords[(i + j) & 15]))
 		},
 	],
@@ -232,9 +238,12 @@ const cases = [
 		},
 	],
 	[
-		'view.checkMany, 16 in 2 words',
+		'view.can batch, 16 in 2 words',
 		(i) => {
-			use(i, view.checkMany(twoWords))
+			use(
+				i,
+				twoWords.map((action) => view.can(action)),
+			)
 		},
 	],
 	[
@@ -244,21 +253,21 @@ const cases = [
 		},
 	],
 	[
-		'view.checkMany, 16 in 5 words',
+		'view.can batch, 16 in 5 words',
 		(i) => {
-			use(i, view.checkMany(manyWords))
+			use(
+				i,
+				manyWords.map((action) => view.can(action)),
+			)
 		},
 	],
 	[
-		'view.filterAllowed, 16 in 2 words',
+		'view.can filter, 16 in 2 words',
 		(i) => {
-			use(i, roleView.filterAllowed(twoWords, mapHandle))
-		},
-	],
-	[
-		'view.decide, scoped deny',
-		(i) => {
-			use(i, roleView.decide(handles[37]))
+			use(
+				i,
+				twoWords.filter((action) => roleView.can(action)),
+			)
 		},
 	],
 	[
@@ -295,11 +304,34 @@ for (const [name, invoke] of cases) {
 	}
 }
 assert.ok(Object.keys(output).length > 0, 'No matching benchmark case')
-assert.equal(reads, hotReads, 'Every timed operation must hit the warm cache')
+const warmSqlReads = reads - hotReads
+const warmDtoOperations = dto - hotDto
+assert.equal(warmSqlReads, 0, 'Every timed operation must hit the warm cache')
+assert.equal(warmDtoOperations, 0, 'Warm checks must avoid DTO encoding and reads')
+assert.equal(translations, 0, 'Warm checks must avoid description evaluation')
+// A fresh subject forces a cache miss for each observation; the store is in-memory.
+const coldSamples = []
+for (let i = 0; i < 30; i++) {
+	const start = performance.now()
+	assert.equal(await runtime.can(handle, newContext(`cold:${i}`)), true)
+	coldSamples.push((performance.now() - start) * 1e6)
+}
+coldSamples.sort((a, b) => a - b)
+
 await runtime.stop()
 console.log(
 	JSON.stringify(
-		{ node: process.version, cpu: os.cpus()[0]?.model, sink, unit: 'ns/op', results: output },
+		{
+			node: process.version,
+			cpu: os.cpus()[0]?.model,
+			sink,
+			unit: 'ns/op',
+			coldReadMedian: +coldSamples[15].toFixed(1),
+			warmSqlReads,
+			warmDtoOperations,
+			warmDescriptionCalls: translations,
+			results: output,
+		},
 		null,
 		2,
 	),

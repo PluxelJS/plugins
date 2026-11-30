@@ -3,7 +3,6 @@ import { useState, type FormEvent } from 'react'
 import type { PermissionScope, PermissionScopeResource } from '../contracts.ts'
 import type { OpenEditor } from './edit-policy.tsx'
 import { byScopeQuery, managerScope, rolesQuery } from './manager.scope.ts'
-import { validateScopeInput } from './scope-input.tsx'
 import {
 	EditStatus,
 	errorMessage,
@@ -32,18 +31,9 @@ export function ScopePanel({
 	const [key, setKey] = useState('')
 	const [value, setValue] = useState('')
 	const [resource, setResource] = useState<PermissionScopeResource>()
-	const [error, setError] = useState<string>()
-
 	function submit(event: FormEvent) {
 		event.preventDefault()
-		setError(undefined)
-		try {
-			if (scopes.some((scope) => scope.key === key))
-				validateScopeInput([{ key, values: [value] }], scopes)
-			setResource({ key, value })
-		} catch (caught) {
-			setError(errorMessage(caught))
-		}
+		setResource({ key, value })
 	}
 	return (
 		<Stack gap="md">
@@ -65,11 +55,6 @@ export function ScopePanel({
 					<Button type="submit">查看范围</Button>
 				</Group>
 			</form>
-			{error && (
-				<Alert color="red" role="alert">
-					{error}
-				</Alert>
-			)}
 			{resource && (
 				<ResourceEntries
 					resource={resource}

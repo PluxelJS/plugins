@@ -49,7 +49,9 @@
 	},
 	"devDependencies": {
 		"@mantine/core": "catalog:frontend",
+		"@pluxel/agent-sdk": "workspace:*",
 		"@pluxel/cli": "workspace:*",
+		"@pluxel/commands": "workspace:*",
 		"@pluxel/core": "workspace:*",
 		"@pluxel/host": "workspace:*",
 		"@pluxel/rolldown": "workspace:*",

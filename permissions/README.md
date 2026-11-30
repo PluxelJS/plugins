@@ -1,6 +1,6 @@
 # @pluxel/plugin-permissions
 
-Pluxel 官方权限插件。工作区预览版提供类型化多维 Scope、临时授权和成员绑定、角色等级、事件内同步裁决以及可选的 Workbench 策略管理。
+Pluxel 官方 SQLite 权限提供方。为显式安装 `permissions()` 的 Host 提供多维策略、临时授权和成员绑定、角色等级、预演与 Workbench 策略管理。业务插件通过 `@pluxel/services/permissions` 声明及检查权限。
 
 - [公开用法与装配](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/permissions.md)
 - [实现设计与验证入口](DESIGN.md)
@@ -13,7 +13,7 @@ vp run @pluxel/plugin-permissions#check-tests
 vp run @pluxel/plugin-permissions#compile
 ```
 
-在本包目录执行 `vp exec pluxel database check` 检查初始迁移。v2 预览使用新的 SQLite 表。接入时为节点配置新的存储，既有预览数据由应用方按需要显式重新录入。
+在本包目录执行 `vp exec pluxel database check` 检查初始迁移。默认节点沿用原 SQLite 数据库和策略行。此前使用多个 Permissions fork 的部署将各策略域迁到独立 Host，显式映射各 fork 的原存储及超级主体配置。迁移方式见公开指南。
 
 从工作区根目录运行热路径基准。
 
@@ -21,4 +21,4 @@ vp run @pluxel/plugin-permissions#compile
 vp exec node --experimental-transform-types plugins/permissions/bench/hot-path.mjs
 ```
 
-基准预热 Owner 和事件视图，校验计时期间的存储读取次数为零，并输出 9 组样本的中位数及范围（ns/op）。用例覆盖 Scope 构造、请求校验、同步内核和事件视图。Pluxel 注入、异步入口和 SQLite 延迟需另行测量。对照另一个 v2 检出版本时，可附加已装依赖的权限包 `src/` 路径。
+基准测量缓存未命中请求进行内存策略加载的时间，并输出已预热路径 9 组样本的中位数与范围（ns/op）。用例覆盖双维上下文、追加维度、单动作和同一事件多动作，核对预热时的存储读取、说明求值和范围编码次数。测量对象是策略内核与本地缓存。

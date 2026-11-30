@@ -1,0 +1,49 @@
+import type { Script } from '@pluxel/agent-sdk/host'
+import type { PluginDefinitionAddress } from '@pluxel/core'
+import { Permissions } from '@pluxel/plugin-permissions/control'
+
+export default (async (sdk, { input, signal }) => {
+	const { operation, definition } = input as {
+		operation: 'grant' | 'revoke'
+		definition: PluginDefinitionAddress
+	}
+	const { instance } = await sdk.plugin(Permissions.nodeAddress()).instance()
+	const { policyRevision } = await instance.status()
+	const owner = { kind: 'subject', subjectKey: 'discord:42' } as const
+	const action = 'report.export-details'
+	const selector = [{ key: 'discord.channel', values: ['7'] }]
+	if (operation === 'grant') {
+		const receipt = await instance.setGrant({
+			expectedRevision: policyRevision,
+			owner,
+			definition,
+			pattern: action,
+			selector,
+			effect: 'allow',
+		})
+		if (receipt.isErr()) return receipt.error
+	} else {
+		const listing = await instance.listGrants({ owner, definition })
+		const existing = listing.items.find(
+			(grant) => grant.pattern === action && grant.selector[0]?.values[0] === '7',
+		)
+		if (!existing) throw new Error('No matching grant to revoke')
+		const receipt = await instance.revokeGrant({
+			expectedRevision: listing.policyRevision,
+			grantId: existing.grantId,
+		})
+		if (receipt.isErr()) return receipt.error
+	}
+	const trace = await instance.explain({
+		definition,
+		action,
+		subjectKey: owner.subjectKey,
+		scopes: [
+			{ key: 'discord.channel', value: '7' },
+			{ key: 'discord.guild', value: '1' },
+			{ key: 'report.project', value: 'A' },
+		],
+		signal,
+	})
+	return { allowed: trace.allowed, policyRevision: trace.policyRevision }
+}) satisfies Script

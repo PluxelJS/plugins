@@ -2,6 +2,7 @@ import type { PermissionCatalog } from './catalog.ts'
 import { addWord, compactMask, EMPTY_MASK, mergeMasks, type CompactMask } from './compact-mask.ts'
 import type { PermissionEffect } from './contracts.ts'
 import {
+	compileSelector,
 	matchesScope,
 	storedSelector,
 	type ContextValues,
@@ -224,7 +225,7 @@ export function compileOwner(
 		else byExpiry.set(expiresAt, [grant])
 	}
 	for (const [json, byExpiry] of grouped) {
-		const selector = catalog.scopes.compile(storedSelector(json))
+		const selector = compileSelector(catalog.scopes, storedSelector(json))
 		if (!selector) {
 			hasUnregisteredScopes = true
 			continue
@@ -238,7 +239,7 @@ export function compileOwner(
 		referencedRoleIds.add(row.roleId)
 		const expiresAt = expiry(row.expiresAt)
 		if (expiresAt <= now) continue
-		const selector = catalog.scopes.compile(storedSelector(row.selectorJson))
+		const selector = compileSelector(catalog.scopes, storedSelector(row.selectorJson))
 		if (selector)
 			memberBuckets.push({ selector, expiresAt, value: { roleId: row.roleId, expiresAt } })
 		else hasUnregisteredScopes = true

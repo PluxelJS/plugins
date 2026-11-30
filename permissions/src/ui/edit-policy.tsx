@@ -22,7 +22,7 @@ import type {
 } from '../contracts.ts'
 import type { PolicyChangeDto } from '../workbench.ts'
 import { grantsQuery, managerScope } from './manager.scope.ts'
-import { ScopeInput, validateScopeInput } from './scope-input.tsx'
+import { ScopeInput } from './scope-input.tsx'
 import {
 	definitionLabel,
 	EditStatus,
@@ -273,6 +273,7 @@ export function PolicyEditor({
 				: '',
 	)
 	const [pattern, setPattern] = useState(grant?.pattern ?? initial?.pattern ?? '')
+	const [allowInactive, setAllowInactive] = useState(false)
 	const [effect, setEffect] = useState<PermissionEffect>(
 		grant?.effect ?? (initial?.mute ? 'deny' : 'allow'),
 	)
@@ -300,7 +301,6 @@ export function PolicyEditor({
 		event.preventDefault()
 		setError(undefined)
 		try {
-			validateScopeInput(selector, scopes)
 			const expiresAt = expiration(permanent, minutes, existing?.expiresAt)
 			if (draft.kind === 'grant') {
 				await write({
@@ -308,6 +308,7 @@ export function PolicyEditor({
 					owner: draft.owner,
 					definition: parsePluginDefinitionReference(definition),
 					pattern,
+					...(allowInactive && { allowInactive: true }),
 					effect,
 					selector,
 					expiresAt,
@@ -360,6 +361,13 @@ export function PolicyEditor({
 							onChange={({ currentTarget }) => setPattern(currentTarget.value)}
 							required
 						/>
+						{writable && (
+							<Checkbox
+								label="允许预置尚未上线的动作"
+								checked={allowInactive}
+								onChange={({ currentTarget }) => setAllowInactive(currentTarget.checked)}
+							/>
+						)}
 						<Select
 							label="效果"
 							data={[

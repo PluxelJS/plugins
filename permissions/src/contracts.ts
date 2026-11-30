@@ -1,10 +1,7 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { Result } from '@pluxel/core/better-result'
-import type { PermissionContext, ScopeSelector } from './scope.ts'
+import type { Perm } from '@pluxel/services/permissions'
 
-declare const permissionHandle: unique symbol
-
-export type PermissionHandle = { readonly [permissionHandle]: true }
 export type PermissionEffect = 'allow' | 'deny'
 
 export interface PermissionAddress {
@@ -14,13 +11,24 @@ export interface PermissionAddress {
 
 export interface PermissionAction extends PermissionAddress {
 	readonly defaultEffect: PermissionEffect
+	readonly description: string
 }
 
-export interface PermissionRequest {
+export interface PermissionWireRequest {
 	readonly subjectKey: string
-	readonly context?: PermissionContext
+	readonly scopes?: readonly Perm.ScopeResource[]
 	readonly signal?: AbortSignal
+	readonly context?: never
 }
+
+export type PermissionRequest =
+	| PermissionWireRequest
+	| {
+			readonly context: Perm.Context
+			readonly subjectKey?: never
+			readonly scopes?: never
+			readonly signal?: never
+	  }
 
 export type PermissionDecision =
 	| { readonly allowed: true; readonly reason: 'super-subject' | 'rule' | 'default' }
@@ -34,28 +42,25 @@ export type PermissionDecision =
 export interface ActiveRole {
 	readonly roleId: number
 	readonly rank: number | null
-	/** Infinity means permanent. */
-	readonly expiresAt: number
+	/** Unix milliseconds, or null for a permanent membership. */
+	readonly expiresAt: number | null
 	readonly isBase: boolean
 }
 
-export interface PermissionAccess {
-	readonly subjectKey: string
+export interface PermissionSubjectAccess {
 	readonly policyRevision: number
 	readonly catalogRevision: number
-	/** Conservative expiration of this view. Infinity means permanent. */
-	readonly expiresAt: number
-	readonly isFresh: boolean
-	can(handle: PermissionHandle): boolean
-	canAll(handles: readonly PermissionHandle[]): boolean
-	canAny(handles: readonly PermissionHandle[]): boolean
-	decide(handle: PermissionHandle): PermissionDecision
-	checkMany(handles: readonly PermissionHandle[]): readonly boolean[]
-	filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => PermissionHandle): T[]
-	roles(): readonly ActiveRole[]
-	hasRole(roleId: number): boolean
-	maxRank(): number | null
-	outranks(target: PermissionAccess | { readonly rank: number | null }): boolean
+	readonly maxRank: number | null
+	readonly expiresAt: number | null
+	readonly roles: readonly ActiveRole[]
+	/** Present when the caller requested a rank comparison. */
+	readonly outranks?: boolean
+}
+
+export interface PermissionStatus {
+	readonly enforce: boolean
+	readonly policyRevision: number
+	readonly catalogRevision: number
 }
 
 export const BASE_ROLE_ID = 1
@@ -79,15 +84,18 @@ export interface SerializedScopeTerm {
 
 /** Canonical codec text, sorted by key and then by value. The empty list is global. */
 export type SerializedScopeSelector = readonly SerializedScopeTerm[]
+export type PermissionSelector = Perm.ScopeSelector | SerializedScopeSelector
 
 export interface PermissionGrantKey {
 	readonly owner: PermissionOwner
 	readonly definition: PluginDefinitionAddress
 	readonly pattern: string
-	readonly selector?: ScopeSelector
+	readonly selector?: PermissionSelector
 }
 
 export interface PermissionGrantInput extends PermissionGrantKey {
+	/** Permit a valid pattern that currently matches no declared actions. @defaultValue false */
+	readonly allowInactive?: boolean
 	readonly effect: PermissionEffect
 	/** Unix milliseconds. Omitted or null means permanent. */
 	readonly expiresAt?: number | null
@@ -96,7 +104,7 @@ export interface PermissionGrantInput extends PermissionGrantKey {
 export interface PermissionMembershipKey {
 	readonly subjectKey: string
 	readonly roleId: number
-	readonly selector?: ScopeSelector
+	readonly selector?: PermissionSelector
 }
 
 export interface PermissionMembershipInput extends PermissionMembershipKey {
@@ -112,7 +120,10 @@ export type PolicyChange =
 	| { readonly kind: 'revoke-membership'; readonly membershipId: number }
 	| ({ readonly kind: 'revoke-membership-by-key' } & PermissionMembershipKey)
 
-export interface PermissionGrant extends Omit<PermissionGrantInput, 'selector' | 'expiresAt'> {
+export interface PermissionGrant extends Omit<
+	PermissionGrantInput,
+	'selector' | 'expiresAt' | 'allowInactive'
+> {
 	readonly grantId: number
 	readonly selector: SerializedScopeSelector
 	readonly expiresAt: number | null
@@ -127,10 +138,7 @@ export interface PermissionMembership extends Omit<
 	readonly expiresAt: number | null
 }
 
-export interface PermissionScopeResource {
-	readonly key: string
-	readonly value: string
-}
+export type PermissionScopeResource = Perm.ScopeResource
 
 export interface PermissionScope {
 	readonly key: string
@@ -159,18 +167,6 @@ export type PermissionEditResult<T extends PermissionEditReceipt = PermissionEdi
 	PermissionEditError
 >
 
-export type PermissionEngineCode = 'STALE_VIEW' | 'OVERLOADED' | 'POLICY_BUSY' | 'NOT_READY'
-
-export class PermissionEngineError extends Error {
-	constructor(
-		readonly code: PermissionEngineCode,
-		message: string,
-	) {
-		super(message)
-		this.name = 'PermissionEngineError'
-	}
-}
-
 export interface PermissionPage<T> {
 	readonly items: readonly T[]
 	readonly nextCursor: string | null
@@ -185,6 +181,7 @@ export interface PermissionPolicyPage<T> extends PermissionPage<T> {
 }
 
 export interface PermissionActionQuery {
+	readonly locale?: string
 	readonly definition?: PluginDefinitionAddress
 	readonly query?: string
 	readonly cursor?: string
@@ -244,6 +241,9 @@ export type PermissionTraceStep =
 	  })
 
 export interface PermissionExplanation {
+	/** Decision applied by business checks. */
+	readonly allowed: boolean
+	readonly enforced: boolean
 	readonly policyRevision: number
 	readonly catalogRevision: number
 	readonly decision: PermissionDecision

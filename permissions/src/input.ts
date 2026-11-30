@@ -1,6 +1,7 @@
 import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
+import type { Perm, PermissionEngine } from '@pluxel/services/permissions'
 import type { PermissionEffect, PermissionOwner, PermissionRequest } from './contracts.ts'
-import type { ScopeRegistry } from './scope.ts'
+import type { RequestKeys } from './runtime.ts'
 
 function requirePlainObject(input: unknown, label: string): asserts input is object {
 	if (!input || typeof input !== 'object') throw new TypeError(`${label} must be an object`)
@@ -73,27 +74,24 @@ export function permissionOwner(input: PermissionOwner): PermissionOwner {
 	throw new TypeError('owner.kind must be role or subject')
 }
 
-export function requestSignal(signal: AbortSignal | undefined): AbortSignal | undefined {
-	if (signal !== undefined) {
-		if (!(signal instanceof AbortSignal)) throw new TypeError('signal must be an AbortSignal')
-		signal.throwIfAborted()
-	}
-	return signal
+export function contextKeys(scopes: PermissionEngine.Scopes, event: Perm.Context): RequestKeys {
+	const context = scopes.contextValues(event)
+	const { subjectKey, signal } = event
+	signal?.throwIfAborted()
+	return { subjectKey, context, signal, event }
 }
 
-export function requestKeys(scopes: ScopeRegistry, input: PermissionRequest) {
-	requirePlainObject(input, 'request')
-	const names = Reflect.ownKeys(input)
-	for (let index = 0; index < names.length; index++) {
-		const key = names[index]
-		if (key !== 'subjectKey' && key !== 'context' && key !== 'signal')
-			throw new TypeError(`Unexpected request field: ${String(key)}`)
+export function requestKeys(
+	scopes: PermissionEngine.Scopes,
+	input: PermissionRequest,
+): RequestKeys {
+	fields(input, ' subjectKey scopes context signal ')
+	if ('context' in input) {
+		if ('subjectKey' in input || 'scopes' in input || 'signal' in input)
+			throw new TypeError('context cannot be combined with subjectKey, scopes or signal')
+		return contextKeys(scopes, input.context!)
 	}
-	return {
-		subjectKey: textKey(input.subjectKey, 'subjectKey'),
-		context: scopes.contextValues(input.context),
-		signal: requestSignal(input.signal),
-	}
+	return contextKeys(scopes, scopes.contextFromDto(input.subjectKey, input.scopes, input.signal))
 }
 
 export function compareText(a: string, b: string): number {

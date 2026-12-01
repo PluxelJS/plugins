@@ -19,6 +19,5 @@ export default defineHostApplication(() => ({
 		{ plugin: MarkdownMathProbePlugin, autoStart: true },
 	],
 	services: [elysia(), commands(), nodeModules(), workers()],
-	config: { document: false },
-	policy: { document: false },
+	document: false,
 }))

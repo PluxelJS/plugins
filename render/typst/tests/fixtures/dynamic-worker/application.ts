@@ -15,6 +15,5 @@ export default defineHostApplication(() => ({
 		{ plugin: TypstDynamicProbePlugin, autoStart: true },
 	],
 	services: [elysia(), commands(), nodeModules(), workers()],
-	config: { document: false },
-	policy: { document: false },
+	document: false,
 }))

@@ -17,6 +17,5 @@ export default defineHostApplication(() => ({
 		{ plugin: EChartsDynamicProbePlugin, autoStart: true },
 	],
 	services: [elysia(), commands(), nodeModules(), workers()],
-	config: { document: false },
-	policy: { document: false },
+	document: false,
 }))

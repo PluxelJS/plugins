@@ -18,8 +18,7 @@ export default defineHostApplication(({ env }) => ({
 		{ plugin: Entrypoints, autoStart: true },
 	],
 	services: [commands(), permissions(), sqlite(libsql({ directory: env.PROBE_STORAGE! }))],
-	config: { document: false },
-	policy: { document: false },
+	document: false,
 	async launch({ host }) {
 		const code = JSON.parse(await readFile(env.PROBE_CONTROL!, 'utf8'))
 		const result = await verify(host, code)
@@ -105,8 +104,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	await using other = await createHost({
 		plugins: [],
 		services: [permissions({ mode: 'allow-all' })],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	const foreignChannel = other.ctx.service(Perm).registerScope(channel)
 	await assert.rejects(

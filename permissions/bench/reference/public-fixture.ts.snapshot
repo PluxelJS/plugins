@@ -1,0 +1,89 @@
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { sqlite } from '@pluxel/services/sqlite'
+import { libsql } from '@pluxel/services/sqlite/libsql'
+import { createTestHost } from '@pluxel/test'
+import { createDiskFixture } from '@pluxel/test/fixtures'
+import {
+	allOf,
+	BASE_ROLE_ID,
+	codecs,
+	defineScopeKey,
+	Permissions,
+	type PermissionHandle,
+	type PermissionRequest,
+} from '@pluxel/plugin-permissions'
+
+const guild = defineScopeKey('reports.guild', codecs.bigintId)
+const project = defineScopeKey('reports.project', codecs.stringId)
+const subject = 'member:known'
+
+@Plugin()
+class Reports extends BasePlugin {
+	actions!: readonly PermissionHandle[]
+
+	constructor(private readonly permissions: Permissions) {
+		super()
+	}
+
+	protected override init() {
+		this.actions = Array.from({ length: 16 }, (_, i) =>
+			this.permissions.declare({ action: `report.${i}`, defaultEffect: 'deny' }),
+		)
+	}
+
+	can(request: PermissionRequest) {
+		return this.permissions.can(this.actions[0]!, request)
+	}
+
+	access(request: PermissionRequest) {
+		return this.permissions.access(request)
+	}
+}
+
+export async function createPublicFixture() {
+	await using resources = new AsyncDisposableStack()
+	const directory = resources.use(await createDiskFixture({}))
+	const host = resources.use(
+		await createTestHost({ services: [sqlite(libsql({ directory: directory.path }))] }),
+	)
+	await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
+	const permissions = host.require(Permissions.nodeAddress())
+	const reports = host.require(Reports.nodeAddress())
+	const guildKey = permissions.registerScope(guild)
+	const projectKey = permissions.registerScope(project)
+	const grant = await permissions.setGrant({
+		owner: { kind: 'role', roleId: BASE_ROLE_ID },
+		definition: Reports.address(),
+		pattern: 'report.*',
+		effect: 'allow',
+		selector: allOf(guildKey.eq(17n), projectKey.eq('A')),
+		expectedRevision: 0,
+	})
+	if (grant.isErr()) throw new Error(grant.error.message)
+
+	const guildValue = guildKey.value(17n)
+	const projectValue = projectKey.value('A')
+	const requestFor = (subjectKey: string, signal?: AbortSignal): PermissionRequest => ({
+		subjectKey,
+		context: permissions.context(guildValue, projectValue),
+		signal,
+	})
+	const warm = requestFor(subject, new AbortController().signal)
+	for (const value of [guildValue, projectValue]) {
+		if (
+			await reports.can({ subjectKey: subject, context: permissions.context(value), signal: warm.signal })
+		)
+			throw new Error('The scoped grant requires both guild and project')
+	}
+
+	let cold = 0
+	const lifetime = resources.move()
+	return {
+		actions: reports.actions,
+		can: () => reports.can(warm),
+		canFresh: (signal?: AbortSignal) => reports.can(requestFor(subject, signal)),
+		access: () => reports.access(warm),
+		coldCan: () => reports.can(requestFor(`cold:${cold++}`, new AbortController().signal)),
+		close: () => lifetime.disposeAsync(),
+	}
+}

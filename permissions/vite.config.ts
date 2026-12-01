@@ -6,6 +6,12 @@ export default defineConfig({
 	pack,
 	run: {
 		tasks: repositoryTasks({
+			measure: {
+				command:
+					'vp test bench --config vitest.bench.config.ts --run --maxWorkers=1 --reporter=verbose --silent=false',
+				dependsOn: ['compile', '@pluxel/test#compile'],
+				cache: false,
+			},
 			compile: 'pluxel build',
 			'check-tests': 'vp test run --config vitest.config.ts',
 			'check-types': 'tsc --noEmit --pretty false',

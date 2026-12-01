@@ -18,9 +18,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: PluxelJS/pluxel/.github/workflows/plugin-publish.yml@f1451ed281dc2de76203bf46d4769f19f3a4a762
+    uses: PluxelJS/pluxel/.github/workflows/plugin-publish.yml@12ababd0f83b83bb78039e675a61f5e53d384585
     with:
-      framework-ref: f1451ed281dc2de76203bf46d4769f19f3a4a762
+      framework-ref: 12ababd0f83b83bb78039e675a61f5e53d384585
       package-name: ${{ inputs.package-name }}
       market-url: ${{ vars.PLUXEL_MARKET_URL }}
       wait-for-indexing: ${{ inputs.wait-for-indexing }}

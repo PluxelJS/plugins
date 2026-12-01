@@ -15,7 +15,7 @@ import {
 	type PermissionSubjectRoleSummary,
 	type PermissionTraceStep,
 } from './contracts.ts'
-import { AccessView } from './evaluator.ts'
+import type { AccessView } from './evaluator.ts'
 import { isWellFormedText } from './input.ts'
 import {
 	chunks,
@@ -84,12 +84,16 @@ export function effectivePermissions(
 ) {
 	const binding = runtime.bind(request)
 	function describe(view: AccessView) {
+		request.signal?.throwIfAborted()
 		const words = view.allowedWords()
 		const result: PermissionAction[] = []
 		for (const action of runtime.catalog.entries(definition)) {
 			if (!words || (words[action.word]! & action.bit) !== 0)
 				result.push(publicAction(action, locale))
 		}
+		// Plugin-provided descriptions can cancel the request or change its catalog.
+		request.signal?.throwIfAborted()
+		view.assertCurrentForInspection()
 		return result
 	}
 	return binding instanceof Promise ? binding.then(describe) : describe(binding)
@@ -107,15 +111,8 @@ export async function subjectRoleSummary(
 		])
 		request.signal?.throwIfAborted()
 		if (comparison && 'event' in comparison) comparison.signal?.throwIfAborted()
-		if (!actual.isFresh || (target instanceof AccessView && !target.isFresh)) continue
-		return {
-			policyRevision: actual.policyRevision,
-			catalogRevision: actual.catalogRevision,
-			maxRank: actual.maxRank(),
-			expiresAt: actual.expiresAt,
-			roles: actual.roles(),
-			...(target && { outranks: actual.outranks(target) }),
-		}
+		const summary = actual.roleSummary(target)
+		if (summary) return summary
 	}
 	throw new PermissionEngineError(
 		'POLICY_BUSY',

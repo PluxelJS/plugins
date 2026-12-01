@@ -27,9 +27,10 @@ vi.mock('../src/workbench-target.ts', () => {
 
 const guildDefinition = definePerm.scope('discord.guild', BigInt)
 const projectDefinition = definePerm.scope('scope', String)
+const describeRead = vi.fn(() => 'Read summary')
 const reportActions = definePerm.actions({
 	export: { action: 'report.export', description: 'Export details', defaultEffect: 'deny' },
-	read: { action: 'report.read', description: 'Read summary', defaultEffect: 'allow' },
+	read: { action: 'report.read', description: describeRead, defaultEffect: 'allow' },
 })
 const guildId = 99123456789123456789123n
 const subjectKey = 'member:A'
@@ -184,7 +185,7 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 
 it('checks address batches against one scoped, cancellable policy revision until it expires', async () => {
 	let now = Date.now()
-	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	using clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
 	const [permissions, reports] = await host.start([
@@ -227,7 +228,23 @@ it('checks address batches against one scoped, cancellable policy revision until
 		expiresAt,
 		isFresh: true,
 	})
+	clock.mockClear()
+	const allowed = view.can(target)
+	const deadlineChecks = clock.mock.calls.length
+	expect(allowed).toBe(true)
+	// The Host checks the deadline before entering and after returning from the provider.
+	expect(deadlineChecks).toBe(2)
 	expect(view.checkMany([target, missing, target])).toEqual([true, false, true])
+	const mutable = { definition: { ...target.definition }, action: target.action }
+	expect(view.can(mutable)).toBe(true)
+	mutable.definition.exportName = 'MissingReports'
+	expect(view.can(mutable)).toBe(false)
+	expect(await permissions.can(mutable, context)).toBe(false)
+	mutable.definition = target.definition
+	mutable.action = missing.action
+	expect(view.can(mutable)).toBe(false)
+	mutable.action = invalid.action
+	expect(() => view.can(mutable)).toThrow(TypeError)
 	expect(view.canAll([target, missing])).toBe(false)
 	expect(view.canAny([missing, target])).toBe(true)
 	const items = [{ address: missing }, { address: target }]
@@ -357,6 +374,49 @@ it('rebinds a warm subject comparison after a catalog publication without reread
 	host.rootPerm.registerScope(guildDefinition)
 	await expect(pending).resolves.toEqual({ ...before, catalogRevision: before.catalogRevision + 1 })
 	expect(reads).not.toHaveBeenCalled()
+})
+
+it('checks cancellation and snapshot validity after rendering effective action descriptions', async () => {
+	let now = Date.now()
+	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions] = await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
+	const expiresAt = now + 60_000
+	saved(
+		await permissions.setGrant({
+			expectedRevision: 0,
+			owner: subject,
+			definition: definition(),
+			pattern: 'report.export',
+			effect: 'allow',
+			expiresAt,
+		}),
+	)
+
+	const controller = new AbortController()
+	const reason = new Error('cancelled during translation')
+	describeRead.mockImplementationOnce(() => {
+		controller.abort(reason)
+		return 'Read summary'
+	})
+	await expect(
+		permissions.effectivePermissions({ context: event.withSignal(controller.signal) }),
+	).rejects.toBe(reason)
+	describeRead.mockImplementationOnce(() => {
+		host.rootPerm.registerScope(guildDefinition)
+		return 'Read summary'
+	})
+	await expect(permissions.effectivePermissions(request)).rejects.toMatchObject({
+		code: 'STALE_VIEW',
+	})
+	describeRead.mockImplementationOnce(() => {
+		now = expiresAt
+		return 'Read summary'
+	})
+	await expect(permissions.effectivePermissions(request)).rejects.toMatchObject({
+		code: 'STALE_VIEW',
+	})
 })
 
 it('publishes rank changes without evicting Owners and removes all polymorphic role grants and member caches on deletion', async () => {
@@ -638,6 +698,67 @@ it('keeps decisive subject rules independent of cold role indexes', async () => 
 		'role',
 		'role',
 	])
+})
+
+it('reads a cold role only when it can change the winning decision', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
+	const permissions = host.require(Permissions.nodeAddress())
+	const reports = host.require(Reports.nodeAddress())
+	const revision = () => permissions.status().policyRevision
+	const create = async (name: string, rank: number) =>
+		saved(await permissions.createRole({ name, rank, expectedRevision: revision() })).roleId
+	const low = await create('Low', 0)
+	const winner = await create('Moderator', 5)
+	const peer = await create('Peer', 5)
+	const high = await create('High', 8)
+	const grant = (roleId: number, effect: 'allow' | 'deny') =>
+		({
+			kind: 'set-grant',
+			owner: { kind: 'role', roleId },
+			definition: definition(),
+			pattern: 'report.export',
+			effect,
+		}) as const
+	saved(
+		await permissions.applyChanges({
+			expectedRevision: revision(),
+			changes: [
+				...[low, winner, peer, high].map(
+					(roleId) => ({ kind: 'assign-role', subjectKey, roleId }) as const,
+				),
+				grant(BASE_ROLE_ID, 'allow'),
+				grant(low, 'deny'),
+				grant(winner, 'allow'),
+			],
+		}),
+	)
+	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
+	async function check(
+		roleId: number,
+		effect: 'allow' | 'deny',
+		allowed: boolean,
+		reads: number[],
+	) {
+		await reports.access(event)
+		saved(
+			await permissions.applyChanges({
+				expectedRevision: revision(),
+				changes: [grant(roleId, effect)],
+			}),
+		)
+		read.mockClear()
+		expect(await reports.can(event)).toBe(allowed)
+		expect(read.mock.calls.flatMap(([owners]) => owners)).toEqual(
+			reads.map((id) => ({ ownerKind: 'role', ownerId: String(id) })),
+		)
+	}
+	await check(BASE_ROLE_ID, 'deny', true, [])
+	await check(low, 'allow', true, [])
+	await check(peer, 'deny', false, [peer])
+	await check(winner, 'deny', false, [])
+	await check(high, 'allow', true, [high])
 })
 
 it('cancels one subscriber, discards an old single-flight across a commit, and drains an admitted read on stop', async () => {

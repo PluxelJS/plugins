@@ -7,7 +7,12 @@ import {
 	type SourceTier,
 } from './compiler.ts'
 import { EMPTY_MASK, maskOffset, visitMaskWords, type CompactMask } from './compact-mask.ts'
-import { BASE_ROLE_ID, type ActiveRole, type PermissionRole } from './contracts.ts'
+import {
+	BASE_ROLE_ID,
+	type ActiveRole,
+	type PermissionRole,
+	type PermissionSubjectRoleSummary,
+} from './contracts.ts'
 import type { ContextValues } from './scope.ts'
 
 export interface SelectedRole {
@@ -58,6 +63,7 @@ export interface BindingInput {
 const BASE_ONLY_ROLES: readonly ActiveRole[] = Object.freeze([
 	Object.freeze({ roleId: BASE_ROLE_ID, rank: null, expiresAt: null, isBase: true }),
 ])
+const MAX_CACHED_ANSWERS = 32
 
 class TierBuilder implements SourceTier {
 	readonly masks: CompactMask[] = []
@@ -169,7 +175,7 @@ export function ownerEffect(
 	return denied ? -1 : allowed ? 1 : 0
 }
 
-/** Finds the highest responding rank while checking that every active role is available. */
+/** Returns undefined when a missing role index could change the decision. */
 export function canFromRoles(
 	action: ActionSlot,
 	context: ContextValues,
@@ -179,21 +185,23 @@ export function canFromRoles(
 	getIndex: (roleId: number, offset: number) => OwnerIndex | undefined,
 	clock: () => number,
 ): boolean | undefined {
-	const base = getIndex(BASE_ROLE_ID, memberships.length)
-	if (!base) return undefined
 	const { word, bit } = action
 	let bestRank = -1
+	let highestMissingRank = -1
 	let winner = 0
 	for (let offset = 0; offset < memberships.length; offset++) {
 		const { roleId: id, expiresAt } = memberships[offset]!
 		if (now >= expiresAt) continue
-		const index = getIndex(id, offset)
-		if (!index) return undefined
 		const role = roles.get(id)
 		if (!role) throw new Error('Permissions snapshot is missing an active role')
 		const rank = role.rank ?? 0
 		if (rank < bestRank || (rank === bestRank && winner === -1)) continue
 
+		const index = getIndex(id, offset)
+		if (!index) {
+			highestMissingRank = Math.max(highestMissingRank, rank)
+			continue
+		}
 		if (now === -Infinity && index.hasTimed) now = clock()
 		const effect = ownerEffect(index, context, now, word, bit)
 		if (effect !== 0) {
@@ -201,7 +209,11 @@ export function canFromRoles(
 			winner = effect
 		}
 	}
+	if (highestMissingRank > bestRank || (highestMissingRank === bestRank && winner === 1))
+		return undefined
 	if (winner !== 0) return winner === 1
+	const base = getIndex(BASE_ROLE_ID, memberships.length)
+	if (!base) return undefined
 	if (now === -Infinity && base.hasTimed) now = clock()
 	const baseEffect = ownerEffect(base, context, now, word, bit)
 	return baseEffect === 0 ? action.defaultAllow : baseEffect === 1
@@ -238,6 +250,7 @@ export function resolveWord(tiers: readonly SourceTier[], word: number, defaults
 }
 
 export function effectiveWords(tiers: readonly SourceTier[], defaults: Uint32Array): Uint32Array {
+	if (tiers.length === 0) return defaults.slice()
 	const result = new Uint32Array(defaults.length)
 	const decided = new Uint32Array(defaults.length)
 	const allows = new Uint32Array(defaults.length)
@@ -280,7 +293,6 @@ export class AccessView implements PermissionEngine.View {
 	readonly #allowAll: boolean
 	readonly #maxRank: number | null
 	readonly #explicitRoles: readonly SelectedRole[]
-	#publicRoles: readonly ActiveRole[] | undefined
 	// Word IDs are validity markers, so zero is a cacheable value.
 	#word0 = -1
 	#value0 = 0
@@ -315,15 +327,18 @@ export class AccessView implements PermissionEngine.View {
 	}
 
 	get isFresh(): boolean {
-		return (
-			this.#publication.revision === this.#revisionAtBinding &&
-			this.#catalog.isCurrent &&
-			(this.expiresAt === null || this.#clock() < this.expiresAt)
-		)
+		return this.#publication.revision === this.#revisionAtBinding
 	}
 
-	#assertFresh(): void {
-		if (!this.isFresh) throw new PermissionEngineError('STALE_VIEW', 'Permissions view is stale')
+	#currentForInspection(deadline: number, target?: AccessView): boolean {
+		if (!this.isFresh || !this.#catalog.isCurrent) return false
+		if (
+			target &&
+			(this.#publication !== target.#publication ||
+				this.#revisionAtBinding !== target.#revisionAtBinding)
+		)
+			return false
+		return deadline === Infinity || this.#clock() < deadline
 	}
 
 	can(action: PermissionEngine.Action): boolean {
@@ -334,26 +349,23 @@ export class AccessView implements PermissionEngine.View {
 		const slot = this.#slots.get(action)
 		if (!slot) return false
 		if (this.#allowAll) return true
-		const { word, bit } = slot
-		const value =
-			word === this.#word0
-				? this.#value0
-				: word === this.#word1
-					? this.#value1
-					: this.cachedWord(word)
-		const allowed = (value & bit) !== 0
+		const allowed =
+			this.#tiers.length === 0 ? slot.defaultAllow : (this.wordBits(slot.word) & slot.bit) !== 0
 
-		// Longer-lived views can reuse booleans without resolving a slot on every check.
+		// Let short-lived views use the word cache without allocating a map for one batch.
 		const answers = this.#answers
 		if (answers) {
-			if (answers.size < 32) answers.set(action, allowed)
-		} else if (++this.#checks === 8) {
-			this.#answers = new Map([[action, allowed]])
+			if (answers.size < MAX_CACHED_ANSWERS) answers.set(action, allowed)
+		} else if (++this.#checks > MAX_CACHED_ANSWERS) {
+			this.#answers = new Map()
+			this.#answers.set(action, allowed)
 		}
 		return allowed
 	}
 
-	private cachedWord(word: number): number {
+	private wordBits(word: number): number {
+		if (word === this.#word0) return this.#value0
+		if (word === this.#word1) return this.#value1
 		const cached = this.#overflow?.get(word)
 		if (cached !== undefined) return cached
 		const value = resolveWord(this.#tiers, word, this.#defaults[word] ?? 0)
@@ -369,16 +381,37 @@ export class AccessView implements PermissionEngine.View {
 		return value
 	}
 
+	assertCurrentForInspection(): void {
+		if (!this.#currentForInspection(this.expiresAt ?? Infinity))
+			throw new PermissionEngineError('STALE_VIEW', 'Permissions view is stale')
+	}
+
 	/** The true policy bitmap for management projection, independently of preview. */
 	allowedWords(): Uint32Array | undefined {
-		this.#assertFresh()
+		this.assertCurrentForInspection()
 		return this.#isSuperSubject ? undefined : effectiveWords(this.#tiers, this.#defaults)
 	}
 
-	roles(): readonly ActiveRole[] {
-		this.#assertFresh()
+	/** A stale binding asks the caller to rebind both subjects against the current publication. */
+	roleSummary(
+		target?: AccessView | { readonly rank: number | null },
+	): PermissionSubjectRoleSummary | undefined {
+		const peer = target instanceof AccessView ? target : undefined
+		const deadline = Math.min(this.expiresAt ?? Infinity, peer?.expiresAt ?? Infinity)
+		const summary = {
+			policyRevision: this.policyRevision,
+			catalogRevision: this.catalogRevision,
+			maxRank: this.#maxRank,
+			expiresAt: deadline === Infinity ? null : deadline,
+			roles: this.#roles(),
+			...(target && { outranks: this.#outranks(target) }),
+		}
+		return this.#currentForInspection(deadline, peer) ? summary : undefined
+	}
+
+	#roles(): readonly ActiveRole[] {
 		if (this.#explicitRoles.length === 0) return BASE_ONLY_ROLES
-		return (this.#publicRoles ??= Object.freeze([
+		return Object.freeze([
 			...this.#explicitRoles.map(({ role, expiresAt }) =>
 				Object.freeze({
 					roleId: role.roleId,
@@ -388,19 +421,12 @@ export class AccessView implements PermissionEngine.View {
 				}),
 			),
 			BASE_ONLY_ROLES[0]!,
-		]))
+		])
 	}
 
-	maxRank(): number | null {
-		this.#assertFresh()
-		return this.#maxRank
-	}
-
-	outranks(target: AccessView | { readonly rank: number | null }): boolean {
-		this.#assertFresh()
+	#outranks(target: AccessView | { readonly rank: number | null }): boolean {
 		let targetRank: number | null
 		if (target instanceof AccessView) {
-			target.#assertFresh()
 			if (target.#isSuperSubject) return false
 			targetRank = target.#maxRank
 		} else targetRank = target.rank

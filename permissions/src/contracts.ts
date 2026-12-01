@@ -52,6 +52,7 @@ export interface PermissionSubjectRoleSummary {
 	readonly policyRevision: number
 	readonly catalogRevision: number
 	readonly maxRank: number | null
+	/** Earliest time-based expiry of either subject used in this summary, or null if neither expires. */
 	readonly expiresAt: number | null
 	readonly roles: readonly ActiveRole[]
 	/** Present when the caller requested a rank comparison. */

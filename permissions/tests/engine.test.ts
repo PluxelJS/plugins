@@ -336,6 +336,26 @@ it('checks the remaining dimensions of a guarded bucket at high scope ordinals',
 	expect(effectOf(9, separate)).toBe(0)
 })
 
+it('uses the compiled action defaults when no policy tier matches the context', () => {
+	const f = fixture()
+	const facts: Facts = {
+		direct: [grant(f.actions[0]!, '*', 'deny', G1)],
+		members: [],
+		roleGrants: new Map(),
+	}
+	const { view, binding } = bind(f, facts, {}, () => 100)
+	expect(binding.tiers).toHaveLength(0)
+	const expected = f.descriptors.map((action) => action.defaultEffect === 'allow')
+	expect(f.descriptors.map((action) => view.can(action))).toEqual(expected)
+	expect(view.can({ ...f.descriptors[0]!, defaultEffect: 'allow' })).toBe(false)
+	const words = view.allowedWords()!
+	const defaults = f.catalog.defaultAllowWords
+	expect(words).toEqual(defaults)
+	const initial = defaults[0]!
+	words[0] = ~initial
+	expect(defaults[0]).toBe(initial)
+})
+
 it('locks six layers and expires the bound view at its first change', () => {
 	const f = fixture()
 	const action = f.actions[0]!
@@ -370,18 +390,19 @@ it('locks six layers and expires the bound view at its first change', () => {
 	expect(subject().can(handle)).toBe(true)
 	expect(
 		subject()
-			.roles()
-			.find(({ roleId }) => roleId === 6)?.expiresAt,
+			.roleSummary()!
+			.roles.find(({ roleId }) => roleId === 6)?.expiresAt,
 	).toBeNull()
 	facts.roleGrants.delete(6)
 	const view = subject()
 	expect(view.expiresAt).toBe(130)
 	expect(view.can(handle)).toBe(false)
-	expect(view.maxRank()).toBe(16)
+	expect(view.roleSummary()?.maxRank).toBe(16)
 	now = 120 // Redundant 120 expiry for role 4.
-	expect(view.isFresh).toBe(true)
+	expect(view.roleSummary()).toBeDefined()
 	now = 130
-	expect(view.isFresh).toBe(false)
+	expect(view.roleSummary()).toBeUndefined()
+	expect(() => view.allowedWords()).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 	expect(subject().can(handle)).toBe(false)
 	facts.roleGrants.set(5, [grant(action, '*', 'deny')])
 	facts.members.push(membership(5))
@@ -401,16 +422,37 @@ it('compares ranks strictly, including zero, and rejects stale comparison target
 	const zero = bind(f, { ...empty, members: [membership(2)] }, {}, () => 100).view
 	const unranked = bind(f, { ...empty, members: [membership(3)] }, {}, () => 100).view
 	const root = bind(f, empty, {}, () => 100, true).view
-	expect(zero.outranks(normal)).toBe(true)
-	expect(zero.outranks({ rank: 0 })).toBe(false)
-	expect(normal.outranks(zero)).toBe(false)
-	expect(unranked.maxRank()).toBeNull()
-	expect(unranked.outranks(normal)).toBe(false)
-	expect(root.outranks(zero)).toBe(true)
-	expect(root.outranks(root)).toBe(false)
-	expect(root.outranks({ rank: Number.MAX_SAFE_INTEGER })).toBe(true)
+	expect(zero.roleSummary(normal)?.outranks).toBe(true)
+	expect(zero.roleSummary({ rank: 0 })?.outranks).toBe(false)
+	expect(normal.roleSummary(zero)?.outranks).toBe(false)
+	expect(unranked.roleSummary()?.maxRank).toBeNull()
+	expect(unranked.roleSummary(normal)?.outranks).toBe(false)
+	expect(root.roleSummary(zero)?.outranks).toBe(true)
+	expect(root.roleSummary(root)?.outranks).toBe(false)
+	expect(root.roleSummary({ rank: Number.MAX_SAFE_INTEGER })?.outranks).toBe(true)
 	f.source.removeDefinition(report)
-	expect(() => zero.outranks(normal)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(zero.roleSummary(normal)).toBeUndefined()
+	expect(() => zero.allowedWords()).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+})
+
+it('projects both subjects at the same instant and expires the comparison at the earlier deadline', () => {
+	const f = fixture()
+	const empty: Facts = { direct: [], members: [], roleGrants: new Map() }
+	let now = 100
+	let clockReads = 0
+	const clock = () => {
+		clockReads++
+		return now
+	}
+	const actual = bind(f, { ...empty, members: [membership(2, [], 200)] }, {}, clock).view
+	const target = bind(f, { ...empty, members: [membership(3, [], 150)] }, {}, clock).view
+
+	clockReads = 0
+	expect(actual.roleSummary(target)).toMatchObject({ outranks: true, expiresAt: 150 })
+	expect(clockReads).toBe(1)
+	now = 150
+	expect(actual.roleSummary(target)).toBeUndefined()
+	expect(actual.roleSummary()?.expiresAt).toBe(200)
 })
 
 describe('seeded exhaustive scan oracle', () => {

@@ -1,6 +1,14 @@
 {
 	"extends": "../../tsconfig.json",
-	"include": ["src", "tests", "drizzle.config.ts", "tsdown.config.ts", "vitest.config.ts"],
+	"include": [
+		"src",
+		"tests",
+		"bench/**/*.ts",
+		"drizzle.config.ts",
+		"tsdown.config.ts",
+		"vitest.bench.config.ts",
+		"vitest.config.ts"
+	],
 	"compilerOptions": {
 		"experimentalDecorators": true,
 		"jsx": "react-jsx",

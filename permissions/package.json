@@ -39,6 +39,7 @@
 		}
 	},
 	"scripts": {
+		"bench": "vp run measure",
 		"build": "vp run compile",
 		"test": "vp run check-tests",
 		"typecheck": "vp run check-types"

@@ -58,4 +58,6 @@ Workbench 使用固定发布声明。可选服务存在且打开页面时加载 
 
 ## 验证入口
 
-[内核 Oracle](tests/engine.test.ts) 按原始名称扫描并与位图路径对照。[SQLite 和 D1](tests/storage.test.ts) 验证索引、约束、批次和 writer epoch。[隔离 Host](tests/permissions.test.ts) 覆盖 Host 隔离、范围、过期、缓存及恢复。[Workbench](tests/workbench.test.ts) 使用真实 Cap'n Web 会话验证 DTO 与权限。
+内核测试将位图裁决与按名称扫描的结果对照。存储和 Host 测试覆盖写入、隔离、到期与恢复，交付用例在 modules 和 standalone 中执行同一权限调用。[内核 Oracle](tests/engine.test.ts) · [SQLite 和 D1](tests/storage.test.ts) · [隔离 Host](tests/permissions.test.ts) · [应用制品](tests/host-delivery.test.ts) · [Workbench RPC](tests/workbench.test.ts)
+
+从工作区根目录运行 `vp run @pluxel/plugin-permissions#bench`。Vitest 用 Tinybench 测量业务句柄、管理地址、目录发布和策略内核。`PERMISSION_BENCH` 以 ns/op 输出，`checkMany(16)` 的一次操作包含整批 16 项。[基准用例](bench)

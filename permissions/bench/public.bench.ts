@@ -2,7 +2,6 @@ import { expect, test } from 'vitest'
 import { benchmarkOptions, reportBenchmark } from './measure'
 import { createPublicFixture } from './public-fixture'
 
-// This driver also runs unchanged against the pre-service plugin in a separate checkout.
 test(
 	'consumer permission checks through the Host and SQLite provider',
 	{ timeout: 60_000 },

@@ -25,7 +25,6 @@ export function reportBenchmark(result: BenchResult, operationsPerSample = 1): v
 	)
 }
 
-/** Use the same native ESM sampling loop for compiled policy operations on both revisions. */
 export async function measureWarmKernel(
 	bench: Bench,
 	name: string,

@@ -40,7 +40,7 @@ remote/vault，保持 definition topology 不随 config 或 bucket 数变化；�
 报告 `not-applicable`、拒绝 action 且不访问 Vault。一次性 password form 覆盖当前配置引用的
 Vault record。Handler 重新检查 authenticated Management principal、generation 仍在运行且 backend 仍为 remote/vault，串行
 执行 `kv.set()` + `flush()`，只返回通用成功/失败 message；旧值、新值不进入 Content plan、load、result 或日志，Vault
-namespace/key 也不进入 Content transport。新 credential 经 watch 应用于后续请求。只读环境/文件绑定不接受 rotation，修改源后重启应用。
+namespace/key 也不进入 Content transport。新 credential 经 watch 应用于后续请求。在线轮换需要可写记录。环境或文件绑定通过修改部署输入并重启应用更新。使用只读 sealed Vault 的记录随新密文和新 Host 根一起发布。
 
 这条路径不承担首次 provisioning：missing/invalid credential 会让 `init()` 失败，失败 generation 的 publication 会随 rollback
 撤销。为了显示 setup Content 而让 S3 capability 半启动，或另建脱离 owner lifecycle 的 provisioning registry，都会破坏既有能力与

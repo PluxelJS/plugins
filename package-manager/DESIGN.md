@@ -6,6 +6,8 @@
 
 `prepareInstall` 和 `prepareMarketInstall` 用 pnpm 物化完整依赖图。每个 store 最多保留一份内存预览，有效期为十分钟。预览绑定候选目录、基础 revision、精确版本、SRI 和文件摘要。确认时重新核对候选字节并提交，跳过再次下载和运行构建脚本。停止插件、替换候选或提交其他安装变更都会使旧预览失效。
 
+插件在 `init()` 中为当前节点登记四个成员，输入、成功输出和执行函数一同发布。对外端点由 Host 选择开放的成员并验证调用方，包管理 handler 直接委托当前代的 store。`package.prepare({ specs })` 成功时交付计划本身，无法生成计划时返回 `REJECTED`，原因为 `prepare_failed`。`package.confirm({ planId })` 交付逐项回执，计划过期或已使用时，回执为 `ok: false` 且含 `INVALID_PLAN`。`package.install` 和 `package.remove` 也保留逐项结果。即使命令调用成功，仍要检查领域回执的 `ok` 和 `failed`。[发布者](src/index.ts) · [输出 schema](src/command-contracts.ts)
+
 预览按实际要发布或补发的 wrapper 检查影响，也计入待撤回的旧入口。安装器从实际包的 `pluxel.control` 读取并校验清单快照，只用本包根入口声明推算导出变化。Host 提供已接纳定义的来源、默认节点和 fork 的运行状态，以及 Core 已解析的直接 required/optional 消费者。无清单、其他包的重导出、多个来源共用和来源未报告的定义分别保留未知变化。应用固定 import 已拥有同名包，或候选声明的定义已由本次发布之外的动态来源提供时，准备和立即安装都返回 `SOURCE_CONFLICT`。独立 store 的 `plan.hostImpact` 和 `plan.dependencyReview` 均为 `null`。
 
 控制清单的可选文件 `dependencies.json` 由编译器从本代 lowering 生成，每个可判定的具体定义记录包含 Part 的 required/optional 引用、提供的抽象 token 及可判定的 fork 能力。安装器按清单核对该文件的长度与摘要。缺文件或摘要错误会拒绝声明了该文件的制品；早期清单和未能静态判定的定义允许正常审阅，明确报告缺失项。
@@ -32,4 +34,6 @@ pnpm 负责 registry、凭据、代理和下载。默认忽略构建脚本、允
 
 ## 验证入口
 
-[Store 测试](tests/store.test.ts)覆盖图变化、预览失效和部分发布恢复。[不可变安装测试](tests/immutable-installation.test.ts)用真实 registry 归档、pnpm slot 和生产 Vite 检查共享实例、入口更新和制品。[原生引擎测试](tests/pnpm-engine.test.ts)验证新进程对发布和撤回的接纳；[环境隔离测试](tests/workspace-environment.test.ts)验证 workspace-dir 覆盖的优先级及隔离。
+确认回复中断时，可在原 Host 借用 `PackageManagerPlugin` 实例，通过 `await instance.snapshot()` 读取 `packages` 中的安装版本和入口。Script 调用可先用该次运行的 receipt 查询结果。原生集成在确认已提交后主动断开 HTTP，核对磁盘选择、当前快照以及旧计划的再次确认回执。[原生包与命令测试](tests/native-materialization.test.ts)
+
+[Store 测试](tests/store.test.ts)覆盖图变化、预览失效和部分发布恢复。[不可变安装测试](tests/immutable-installation.test.ts)用真实 registry 归档、pnpm slot 和生产 Vite 检查共享实例、入口更新和制品。[原生引擎测试](tests/pnpm-engine.test.ts)验证新进程对发布和撤回的接纳。[环境隔离测试](tests/workspace-environment.test.ts)验证 workspace-dir 覆盖的优先级及隔离。

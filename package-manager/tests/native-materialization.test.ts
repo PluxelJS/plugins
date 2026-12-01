@@ -110,8 +110,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 				},
 			],
 			services: [commands()],
-			config: { document: false },
-			policy: { document: false },
+			document: false,
 		})
 		installPluginSources(host.ctx, {
 			root,

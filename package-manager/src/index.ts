@@ -24,6 +24,7 @@ import {
 } from './contracts.ts'
 import { loadPnpmEngine } from './pnpm-engine.ts'
 import { defaultNpmMirrors, registrySchema } from './market.ts'
+import { installPlan, mutationReceipt, confirmationReceipt } from './command-contracts.ts'
 import { ManagedPackageStore } from './store.ts'
 import { PackageManagerWorkbench } from './workbench.ts'
 
@@ -147,25 +148,37 @@ export class PackageManagerPlugin extends BasePlugin {
 			description:
 				'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
 			input: mutationInput,
-			execute: async ({ specs }) => Result.ok(await store.prepareInstall(specs)),
+			output: installPlan,
+			execute: async ({ specs }) => {
+				const prepared = await store.prepareInstall(specs)
+				if (prepared.ok === true) return Result.ok(prepared.plan)
+				return Result.err({
+					code: 'REJECTED',
+					reason: 'prepare_failed',
+					message: prepared.failed.map(({ input, message }) => input + ': ' + message).join('\n'),
+				})
+			},
 		})
 		catalog.register({
 			name: 'package.confirm',
 			description: 'Recheck the reviewed Host state and publish the prepared source entries.',
 			input: obj({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
+			output: confirmationReceipt,
 			execute: async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
 		})
 		catalog.register({
 			name: 'package.install',
 			description: 'Install plugin packages into the managed dynamic source project.',
 			input: mutationInput,
-			execute: async ({ specs }) => Result.ok(toCommandMutation(await store.install(specs))),
+			output: mutationReceipt,
+			execute: async ({ specs }) => Result.ok(await store.install(specs)),
 		})
 		catalog.register({
 			name: 'package.remove',
 			description: 'Remove plugin packages from the managed dynamic source project.',
 			input: mutationInput,
-			execute: async ({ specs }) => Result.ok(toCommandMutation(await store.remove(specs))),
+			output: mutationReceipt,
+			execute: async ({ specs }) => Result.ok(await store.remove(specs)),
 		})
 		const open = () => new PackageManagerTarget(store)
 		this.ctx.service(WorkbenchRef)?.publish(PackageManagerWorkbench, {
@@ -221,14 +234,6 @@ export class PackageManagerPlugin extends BasePlugin {
 	private requireStore(): ManagedPackageStore {
 		if (!this.store) throw new Error('PackageManagerPlugin is not running')
 		return this.store
-	}
-}
-
-function toCommandMutation(result: PackageMutationResult) {
-	return {
-		ok: result.ok,
-		succeeded: [...result.succeeded],
-		failed: result.failed.map((failure) => ({ ...failure })),
 	}
 }
 

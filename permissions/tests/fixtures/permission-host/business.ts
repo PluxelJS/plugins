@@ -43,6 +43,7 @@ export class Reports extends BasePlugin {
 			name: 'report.export',
 			description: 'Export the details for a project',
 			input: obj({ project: Type.String() }),
+			output: Type.Array(Type.String()),
 			execute: async ({ project }, { permissionContext, signal }) => {
 				if (signal !== permissionContext.signal) throw new Error('Command identity signal mismatch')
 				const exported = await this.exportDetails(project, permissionContext)

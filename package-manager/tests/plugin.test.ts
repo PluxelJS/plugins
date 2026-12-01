@@ -195,8 +195,12 @@ describe('PackageManagerPlugin', () => {
 			)
 			expect(host.isRunning(PackageManagerPlugin.nodeAddress())).toBe(false)
 			expect(existsSync(managedRoot)).toBe(false)
-			expect(host.commands.list().some(({ name }) => name === 'package.install')).toBe(false)
-			expect(host.commands.list().some(({ name }) => name === 'package.remove')).toBe(false)
+			expect(
+				host.commands.snapshot().descriptors.some(({ name }) => name === 'package.install'),
+			).toBe(false)
+			expect(
+				host.commands.snapshot().descriptors.some(({ name }) => name === 'package.remove'),
+			).toBe(false)
 		}
 	})
 	it('starts the producer after declaration coverage is installed', async () => {
@@ -218,16 +222,26 @@ describe('PackageManagerPlugin', () => {
 			initialConfig: { rootDir: managedRoot, minimumReleaseAgeMinutes: 0 },
 		})
 		expect(existsSync(resolve(managedRoot, 'entries'))).toBe(true)
-		expect(host.commands.list().some(({ name }) => name === 'package.install')).toBe(true)
+		expect(
+			host.commands.snapshot().descriptors.some(({ name }) => name === 'package.install'),
+		).toBe(true)
 		const context = { permissionContext: createContext('job:package-manager-test') }
 		await expect(
-			host.commands.execute('package.install', { specs: [] }, context),
+			host.commands.execute(
+				{ node: PackageManagerPlugin.nodeAddress(), name: 'package.install' },
+				{ specs: [] },
+				context,
+			),
 		).resolves.toMatchObject({
 			status: 'error',
 			error: { code: 'INPUT_VALIDATION', issues: expect.any(Array) },
 		})
 		await expect(
-			host.commands.execute('package.confirm', { planId: 'expired-plan' }, context),
+			host.commands.execute(
+				{ node: PackageManagerPlugin.nodeAddress(), name: 'package.confirm' },
+				{ planId: 'expired-plan' },
+				context,
+			),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {

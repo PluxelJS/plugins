@@ -53,7 +53,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	const session = 'session-user-42'
 	const command = (channelId: bigint, actor = session, signal?: AbortSignal, deadlineMs?: number) =>
 		catalog.execute(
-			'report.export',
+			{ node: Reports.nodeAddress(), name: 'report.export' },
 			{ project: endpoints.projectForChannel(channelId) },
 			{
 				permissionContext: endpoints.contextForSession(actor, channelId, signal),

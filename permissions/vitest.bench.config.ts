@@ -17,6 +17,11 @@ export default defineConfig({
 				],
 				test: {
 					name: 'public',
+					server: {
+						deps: {
+							external: [/\/dist\//],
+						},
+					},
 					benchmark: {
 						include: ['bench/public.bench.ts', 'bench/address.bench.ts', 'bench/catalog.bench.ts'],
 					},

@@ -63,7 +63,6 @@ export interface BindingInput {
 const BASE_ONLY_ROLES: readonly ActiveRole[] = Object.freeze([
 	Object.freeze({ roleId: BASE_ROLE_ID, rank: null, expiresAt: null, isBase: true }),
 ])
-const MAX_CACHED_ANSWERS = 32
 
 class TierBuilder implements SourceTier {
 	readonly masks: CompactMask[] = []
@@ -283,7 +282,7 @@ export class AccessView implements PermissionEngine.View {
 	readonly catalogRevision: number
 	readonly expiresAt: number | null
 	readonly #catalog: PermissionCatalog
-	readonly #slots: ReadonlyMap<PermissionEngine.Action, ActionSlot>
+	readonly #slots: readonly (ActionSlot | undefined)[]
 	readonly #publication: { readonly revision: number }
 	readonly #revisionAtBinding: number
 	readonly #clock: () => number
@@ -298,9 +297,7 @@ export class AccessView implements PermissionEngine.View {
 	#value0 = 0
 	#word1 = -1
 	#value1 = 0
-	#overflow: Map<number, number> | undefined
-	#checks = 0
-	#answers: Map<PermissionEngine.Action, boolean> | undefined
+	#words: (number | undefined)[] | undefined
 
 	constructor(
 		binding: BoundPolicy,
@@ -342,37 +339,31 @@ export class AccessView implements PermissionEngine.View {
 	}
 
 	can(action: PermissionEngine.Action): boolean {
-		return this.#answers?.get(action) ?? this.canUncached(action)
-	}
-
-	private canUncached(action: PermissionEngine.Action): boolean {
-		const slot = this.#slots.get(action)
-		if (!slot) return false
+		const slot = this.#slots[action.ordinal]
+		if (slot === undefined || slot.descriptor !== action) return false
 		if (this.#allowAll) return true
-		const allowed =
-			this.#tiers.length === 0 ? slot.defaultAllow : (this.wordBits(slot.word) & slot.bit) !== 0
-
-		// Let short-lived views use the word cache without allocating a map for one batch.
-		const answers = this.#answers
-		if (answers) {
-			if (answers.size < MAX_CACHED_ANSWERS) answers.set(action, allowed)
-		} else if (++this.#checks > MAX_CACHED_ANSWERS) {
-			this.#answers = new Map()
-			this.#answers.set(action, allowed)
-		}
-		return allowed
+		if (this.#tiers.length === 0) return slot.defaultAllow
+		const word = slot.word
+		if (word === this.#word0) return (this.#value0 & slot.bit) !== 0
+		if (word === this.#word1) return (this.#value1 & slot.bit) !== 0
+		const cached = this.#words?.[word]
+		return ((cached !== undefined ? cached : this.wordBits(word)) & slot.bit) !== 0
 	}
 
 	private wordBits(word: number): number {
-		if (word === this.#word0) return this.#value0
-		if (word === this.#word1) return this.#value1
-		const cached = this.#overflow?.get(word)
-		if (cached !== undefined) return cached
 		const value = resolveWord(this.#tiers, word, this.#defaults[word] ?? 0)
+		const words = this.#words
+		if (words) {
+			words[word] = value
+			return value
+		}
 		if (this.#word1 !== -1) {
-			const overflow = (this.#overflow ??= new Map())
-			// Keep batches that span several words cheap without retaining the entire policy.
-			if (overflow.size < 8) overflow.set(this.#word1, this.#value1)
+			const cache: (number | undefined)[] = []
+			cache[this.#word0] = this.#value0
+			cache[this.#word1] = this.#value1
+			cache[word] = value
+			this.#words = cache
+			return value
 		}
 		this.#word1 = this.#word0
 		this.#value1 = this.#value0

@@ -232,8 +232,8 @@ it('checks address batches against one scoped, cancellable policy revision until
 	const allowed = view.can(target)
 	const deadlineChecks = clock.mock.calls.length
 	expect(allowed).toBe(true)
-	// The Host checks the deadline before entering and after returning from the provider.
-	expect(deadlineChecks).toBe(2)
+	// The Host checks the deadline once before reading the bound view.
+	expect(deadlineChecks).toBe(1)
 	expect(view.checkMany([target, missing, target])).toEqual([true, false, true])
 	const mutable = { definition: { ...target.definition }, action: target.action }
 	expect(view.can(mutable)).toBe(true)
@@ -1027,6 +1027,15 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 	expect(await reports.can(createContext('exact'))).toBe(true)
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 	expect(await reports.can(createContext('root'))).toBe(true)
+	const rootView = await reports.access(createContext('root'))
+	expect(rootView.expiresAt).toBeNull()
+	expect(rootView.can(reports.exportAction)).toBe(true)
+	expect(
+		await permissions.can(
+			{ definition: definition(), action: 'report.offline' },
+			createContext('cold:offline'),
+		),
+	).toBe(false)
 	expect(read).not.toHaveBeenCalled()
 	await expect(async () => reports.can(createContext('root'), Object.create(null))).rejects.toThrow(
 		TypeError,

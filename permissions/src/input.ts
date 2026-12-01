@@ -89,12 +89,21 @@ export function contextKeys(scopes: PermissionEngine.Scopes, event: Perm.Context
 	return { subjectKey, context, signal, event }
 }
 
-export function decisionContext(
+export function isNativeContext(input: unknown): input is Perm.Context {
+	return Boolean(input && typeof input === 'object' && 'toScopes' in input)
+}
+
+export function decisionContextDto(
 	scopes: PermissionEngine.Scopes,
-	input: Perm.Context | PermissionSubjectRequest,
+	input: PermissionSubjectRequest,
 ): Perm.Context {
-	if (input && typeof input === 'object' && 'toScopes' in input) return input
-	fields(input, ' subjectKey scopes signal ')
+	requirePlainObject(input, 'request')
+	const keys = Reflect.ownKeys(input)
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i]
+		if (key !== 'subjectKey' && key !== 'scopes' && key !== 'signal')
+			throw new TypeError(`Unexpected request field: ${String(key)}`)
+	}
 	return scopes.contextFromDto(input.subjectKey, input.scopes, input.signal)
 }
 

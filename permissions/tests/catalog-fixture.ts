@@ -15,6 +15,8 @@ export { createContext } from '../../../packages/services/src/permissions/contex
 export class CatalogFixture {
 	readonly #registry = new ScopeRegistry()
 	readonly #scopes = new Map<string, ScopeRegistration>()
+	readonly #ordinals = new Map<string, Map<string, number>>()
+	#nextOrdinal = 0
 	#actions: PermissionEngine.Action[] = []
 	catalog: PermissionEngine.Catalog
 
@@ -35,7 +37,15 @@ export class CatalogFixture {
 		defaultEffect: 'allow' | 'deny',
 		description: PermissionEngine.Action['description'] = action,
 	): PermissionEngine.Action {
-		const descriptor = Object.freeze({ definition, action, defaultEffect, description })
+		const definitionKey = formatPluginDefinitionReference(definition)
+		let known = this.#ordinals.get(definitionKey)
+		if (!known) this.#ordinals.set(definitionKey, (known = new Map()))
+		let ordinal = known.get(action)
+		if (ordinal === undefined) {
+			ordinal = this.#nextOrdinal++
+			known.set(action, ordinal)
+		}
+		const descriptor = Object.freeze({ definition, ordinal, action, defaultEffect, description })
 		this.#actions.push(descriptor)
 		return descriptor
 	}

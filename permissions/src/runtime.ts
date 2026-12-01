@@ -87,12 +87,15 @@ const ATTEMPTS = 3
 const MAX_PENDING_WRITES = 128
 const NO_ROLES: readonly SelectedRole[] = []
 const NO_ROLE_INDEXES: readonly OwnerIndex[] = []
+const ALLOW_ALL_POLICY: BoundPolicy = {
+	tiers: [],
+	explicitRoles: NO_ROLES,
+	maxRank: null,
+	isSuperSubject: true,
+	expiresAt: Infinity,
+}
 const ALLOWED = Promise.resolve(true)
 const DENIED = Promise.resolve(false)
-
-function cacheMiss(): undefined {
-	return undefined
-}
 
 export function publicRole(row: StoredRole): PermissionRole {
 	return Object.freeze({ ...row, isBase: row.roleId === BASE_ROLE_ID })
@@ -172,6 +175,10 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		await Promise.allSettled([this.#reads.stop(), this.#writes, this.#opening])
 	}
 
+	get isReady(): boolean {
+		return this.#view !== undefined
+	}
+
 	current(): PolicySnapshot {
 		if (this.#view) return this.#view
 		if (this.#active && !this.#opening) this.recover()
@@ -183,44 +190,59 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 	}
 
 	readonly cached: NonNullable<PermissionEngine.Runtime['cached']> = {
-		can: (action, event) => this.#view && this.readDecision(action, event, cacheMiss),
+		can: (action, event) => {
+			const snapshot = this.#view
+			if (!snapshot) return undefined
+			const catalog = this.catalog.refresh()
+			const compiled = this.catalog.slot(action)
+			if (!compiled) return false
+			const values = catalog.scopes.contextValues(event)
+			if (!this.enforce) return true
+			return this.evaluateHot(snapshot, compiled, event.subjectKey, values)
+		},
 		access: (event) => {
 			const snapshot = this.#view
 			if (!snapshot) return undefined
-			const request = contextKeys(this.catalog.scopes, event)
-			return this.cachedAccess(snapshot, request, this.isSuperSubject(request.subjectKey))
+			const catalog = this.catalog.refresh()
+			const values = catalog.scopes.contextValues(event)
+			const { subjectKey } = event
+			if (!this.enforce || this.isSuperSubject(subjectKey)) {
+				return this.createAccess(snapshot.revision, ALLOW_ALL_POLICY)
+			}
+			return this.cachedAccess(snapshot, subjectKey, values, false)
 		},
 	}
 
 	can(action: PermissionEngine.Action, event: Perm.Context): Promise<boolean> {
 		try {
-			const allowed = this.readDecision(action, event, this.evaluateCold)
-			return typeof allowed === 'boolean' ? (allowed ? ALLOWED : DENIED) : allowed
+			const snapshot = this.current()
+			const catalog = this.catalog.refresh()
+			const compiled = this.catalog.slot(action)
+			if (!compiled) return DENIED
+			const request = contextKeys(catalog.scopes, event)
+			if (!this.enforce) return ALLOWED
+			const allowed = this.evaluateHot(snapshot, compiled, request.subjectKey, request.context)
+			return allowed === undefined
+				? this.evaluateCold(compiled, request)
+				: allowed
+					? ALLOWED
+					: DENIED
 		} catch (error) {
 			return Promise.reject(error)
 		}
 	}
 
-	private readDecision<T>(
-		action: PermissionEngine.Action,
-		event: Perm.Context,
-		onMiss: (action: ActionSlot, request: RequestKeys) => T,
-	): boolean | T {
-		const catalog = this.catalog.refresh()
-		const compiled = this.catalog.slot(action)
-		if (!compiled) return false
-		const request = contextKeys(catalog.scopes, event)
-		if (!this.enforce) {
-			this.current()
-			return true
-		}
-		return this.evaluate(compiled, request) ?? onMiss(compiled, request)
-	}
-
 	/** Return undefined when resident policy cannot decide this action. */
 	evaluate(action: ActionSlot, request: RequestKeys): boolean | undefined {
-		const snapshot = this.current()
-		const { subjectKey, context } = request
+		return this.evaluateHot(this.current(), action, request.subjectKey, request.context)
+	}
+
+	private evaluateHot(
+		snapshot: PolicySnapshot,
+		action: ActionSlot,
+		subjectKey: string,
+		context: ContextValues,
+	): boolean | undefined {
 		if (this.isSuperSubject(subjectKey)) return true
 		const subject = this.#cache.get(subjectKey)
 		if (subject && !('oversized' in subject)) {
@@ -241,7 +263,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		return undefined
 	}
 
-	private readonly evaluateCold = (action: ActionSlot, request: RequestKeys): Promise<boolean> => {
+	private evaluateCold(action: ActionSlot, request: RequestKeys): Promise<boolean> {
 		const { context, signal } = request
 		return this.stable(
 			(stamp) =>
@@ -249,11 +271,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 					stamp,
 					request,
 					action,
-					({ subject: loadedSubject, memberships, indexes, now }) => {
-						if (loadedSubject.hasTimed) {
-							const direct = ownerEffect(loadedSubject, context, now, action.word, action.bit)
-							if (direct !== 0) return direct === 1
-						}
+					({ memberships, indexes, now }) => {
 						const allowed = canFromRoles(
 							action,
 							context,
@@ -276,15 +294,33 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		)
 	}
 
-	async access(event: Perm.Context): Promise<PermissionEngine.View> {
-		return this.bind(contextKeys(this.catalog.scopes, event))
+	access(event: Perm.Context): Promise<PermissionEngine.View> {
+		try {
+			const snapshot = this.current()
+			const catalog = this.catalog.refresh()
+			const request = contextKeys(catalog.scopes, event)
+			if (!this.enforce || this.isSuperSubject(request.subjectKey)) {
+				return Promise.resolve(this.createAccess(snapshot.revision, ALLOW_ALL_POLICY))
+			}
+			const view = this.bindWith(snapshot, request, false)
+			return view instanceof Promise ? view : Promise.resolve(view)
+		} catch (error) {
+			return Promise.reject(error)
+		}
 	}
 
 	bind(request: RequestKeys): AccessView | Promise<AccessView> {
 		const snapshot = this.current()
 		this.catalog.refresh()
-		const isSuperSubject = this.isSuperSubject(request.subjectKey)
-		const cached = this.cachedAccess(snapshot, request, isSuperSubject)
+		return this.bindWith(snapshot, request, this.isSuperSubject(request.subjectKey))
+	}
+
+	private bindWith(
+		snapshot: PolicySnapshot,
+		request: RequestKeys,
+		isSuperSubject: boolean,
+	): AccessView | Promise<AccessView> {
+		const cached = this.cachedAccess(snapshot, request.subjectKey, request.context, isSuperSubject)
 		if (cached) return cached
 		return this.stable(
 			(stamp) =>
@@ -299,10 +335,11 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 
 	private cachedAccess(
 		snapshot: PolicySnapshot,
-		request: RequestKeys,
+		subjectKey: string,
+		context: ContextValues,
 		isSuperSubject: boolean,
 	): AccessView | undefined {
-		const hot = this.selectHot(snapshot, request, isSuperSubject)
+		const hot = this.selectHot(snapshot, subjectKey, context, isSuperSubject)
 		if (!hot) return undefined
 		const binding = bindPolicy(hot)
 		return this.bindingFresh(binding) ? this.createAccess(snapshot.revision, binding) : undefined
@@ -445,13 +482,13 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 
 	private selectHot(
 		snapshot: PolicySnapshot,
-		request: RequestKeys,
+		subjectKey: string,
+		context: ContextValues,
 		isSuperSubject: boolean,
 	): BindingInput | undefined {
-		const subject = this.#cache.get(request.subjectKey)
+		const subject = this.#cache.get(subjectKey)
 		const base = this.#cachedRole(BASE_ROLE_ID)
 		if (!subject || !base || 'oversized' in subject) return
-		const context = request.context
 		let now = this.selectionTime(subject, base)
 		const memberships = activeMemberships(subject, context, now)
 		if (memberships.length === 0)

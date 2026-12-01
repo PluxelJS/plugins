@@ -27,20 +27,19 @@ export function patternsOf(action: string): readonly string[] {
 }
 
 export interface ActionSlot extends PermissionEngine.Action {
+	readonly descriptor: PermissionEngine.Action
 	readonly definitionKey: string
-	readonly ordinal: number
 	readonly word: number
 	readonly bit: number
 	readonly patterns: readonly string[]
 	readonly defaultAllow: boolean
 }
 
-/** Compiled bit positions derived from the Host's committed action descriptors. */
+/** Compiled bit positions indexed by the Host's committed action ordinals. */
 export class PermissionCatalog {
-	readonly #ordinals = new Map<string, Map<string, number>>()
 	#definitions = new Map<string, Map<string, ActionSlot>>()
-	#slots = new Map<PermissionEngine.Action, ActionSlot>()
-	#ordinal = 0
+	#slots: (ActionSlot | undefined)[] = []
+	#wordCount = 0
 	#current: PermissionEngine.Catalog | undefined
 	#scopeCount = 0
 	#defaults = new Uint32Array(0)
@@ -62,7 +61,7 @@ export class PermissionCatalog {
 		return this.#defaults
 	}
 
-	get slots(): ReadonlyMap<PermissionEngine.Action, ActionSlot> {
+	get slots(): readonly (ActionSlot | undefined)[] {
 		return this.#slots
 	}
 
@@ -75,35 +74,41 @@ export class PermissionCatalog {
 		if (current === this.#current) return current
 
 		const definitions = new Map<string, Map<string, ActionSlot>>()
-		const slots = new Map<PermissionEngine.Action, ActionSlot>()
+		const slots: (ActionSlot | undefined)[] = []
+		let maxOrdinal = -1
 		let actionAdded = false
 		for (const descriptor of current.actions()) {
-			const { definition, action, defaultEffect, description } = descriptor
-			let slot = this.#slots.get(descriptor)
-			const definitionKey = slot?.definitionKey ?? formatPluginDefinitionReference(definition)
-			const previous = this.#definitions.get(definitionKey)?.get(action)
-			if (!slot) {
-				const ordinal = previous?.ordinal ?? this.ordinal(definitionKey, action)
+			const { definition, action, ordinal, defaultEffect, description } = descriptor
+			if (ordinal > maxOrdinal) maxOrdinal = ordinal
+			let slot = this.#slots[ordinal]
+			if (slot?.descriptor !== descriptor) {
+				const definitionKey = slot?.definitionKey ?? formatPluginDefinitionReference(definition)
+				const previous = this.#definitions.get(definitionKey)?.get(action)
 				slot = {
+					descriptor,
 					definition,
 					definitionKey,
 					action,
+					ordinal,
 					description,
 					defaultEffect,
 					defaultAllow: defaultEffect === 'allow',
-					ordinal,
 					word: ordinal >>> 5,
 					bit: 1 << (ordinal & 31),
 					patterns: previous?.patterns ?? patternsOf(action),
 				}
+				actionAdded ||= previous === undefined
 			}
-			actionAdded ||= previous === undefined
-			let actions = definitions.get(definitionKey)
-			if (!actions) definitions.set(definitionKey, (actions = new Map()))
+			let actions = definitions.get(slot.definitionKey)
+			if (!actions) definitions.set(slot.definitionKey, (actions = new Map()))
 			actions.set(action, slot)
-			slots.set(descriptor, slot)
+			slots[ordinal] = slot
 		}
-		const defaults = new Uint32Array(Math.ceil(this.#ordinal / 32))
+		if (maxOrdinal >= 0) {
+			const words = (maxOrdinal >>> 5) + 1
+			if (words > this.#wordCount) this.#wordCount = words
+		}
+		const defaults = new Uint32Array(this.#wordCount)
 		for (const actions of definitions.values()) {
 			for (const { defaultAllow, word, bit } of actions.values()) {
 				if (defaultAllow) defaults[word] = (defaults[word]! | bit) >>> 0
@@ -122,7 +127,8 @@ export class PermissionCatalog {
 	}
 
 	slot(action: PermissionEngine.Action): ActionSlot | undefined {
-		return this.#slots.get(action)
+		const slot = this.#slots[action.ordinal]
+		return slot?.descriptor === action ? slot : undefined
 	}
 
 	action(definition: string, action: string): ActionSlot | undefined {
@@ -146,16 +152,5 @@ export class PermissionCatalog {
 			return
 		}
 		for (const actions of this.#definitions.values()) yield* actions.values()
-	}
-
-	private ordinal(definition: string, action: string): number {
-		let known = this.#ordinals.get(definition)
-		if (!known) this.#ordinals.set(definition, (known = new Map()))
-		const existing = known.get(action)
-		if (existing !== undefined) return existing
-		const ordinal = this.#ordinal++
-		if (ordinal > 0xffff_ffff) throw new Error('Permission catalog exhausted its ordinal space')
-		known.set(action, ordinal)
-		return ordinal
 	}
 }

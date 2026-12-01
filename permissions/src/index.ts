@@ -38,12 +38,13 @@ import {
 import { PermissionsDatabase } from './database.ts'
 import {
 	compareText,
-	decisionContext,
+	decisionContextDto,
 	definitionKey,
 	effect,
 	fields,
 	integer,
 	InvalidPolicy,
+	isNativeContext,
 	permissionOwner,
 	requestKeys,
 	rank as rankValue,
@@ -146,20 +147,39 @@ export class Permissions extends BasePlugin {
 	}
 
 	/** Check the actual decision for a catalog address. An inactive action is denied. */
-	async can(
+	can(
 		address: PermissionAddress,
 		context: Perm.Context | PermissionSubjectRequest,
 	): Promise<boolean> {
-		const { decisions, runtime } = generation(this.ctx.pluginInfo)
-		return decisions.can(address, decisionContext(runtime.catalog.scopes, context))
+		try {
+			const { decisions, runtime } = generation(this.ctx.pluginInfo)
+			const event = isNativeContext(context)
+				? context
+				: decisionContextDto(runtime.catalog.scopes, context)
+			const pending = decisions.can(address, event)
+			if (runtime.isReady) return pending
+			return pending.then((allowed) => {
+				runtime.current()
+				return allowed
+			})
+		} catch (error) {
+			return Promise.reject(error)
+		}
 	}
 
 	/** Bind address checks to one subject, scope set and policy revision in this process. */
-	async access(
+	access(
 		context: Perm.Context | PermissionSubjectRequest,
 	): Promise<Perm.Access<PermissionAddress>> {
-		const { decisions, runtime } = generation(this.ctx.pluginInfo)
-		return decisions.access(decisionContext(runtime.catalog.scopes, context))
+		try {
+			const { decisions, runtime } = generation(this.ctx.pluginInfo)
+			const event = isNativeContext(context)
+				? context
+				: decisionContextDto(runtime.catalog.scopes, context)
+			return decisions.access(event)
+		} catch (error) {
+			return Promise.reject(error)
+		}
 	}
 
 	explain(input: PermissionAddress & PermissionRequest): Promise<PermissionExplanation> {

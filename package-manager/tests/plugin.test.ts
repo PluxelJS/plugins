@@ -60,8 +60,8 @@ describe('PackageManagerPlugin', () => {
 		const independent = { minimumReleaseAgeMinutes: 90 }
 		await using host = await createHost({
 			plugins: [{ plugin: PackageManagerPlugin, config: { ignoreScripts: true } }],
-			config: { mode: 'declared-first', document: false },
-			policy: { document: false },
+			config: { mode: 'declared-first' },
+			document: false,
 		})
 		await expect(host.config.patch(owner, { set: independent })).resolves.toMatchObject({
 			ok: true,

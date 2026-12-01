@@ -51,7 +51,7 @@ async function withPersistentCache(
 	await using host = await createTestHost({
 		services: [],
 		coreConfig: { zenfs: storage },
-		config: { document: false },
+		document: false,
 	})
 	await host.commit((change) => {
 		change.start(MemoryCacheBackendPlugin.nodeAddress(), {
@@ -213,8 +213,7 @@ describe('MemoryCacheBackendPlugin persistence', () => {
 		await using host = await createTestHost({
 			services: [],
 			coreConfig: { zenfs: instrumented },
-			config: { document: false },
-			policy: { document: false },
+			document: false,
 		})
 		const failure = await host.commitExpectFail((change) => {
 			change.start(MemoryCacheBackendPlugin.nodeAddress(), {

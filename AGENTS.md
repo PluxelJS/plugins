@@ -11,7 +11,7 @@
   要向其他 Plugin 提供可放置的 renderer 时声明 Attachment。
 - 配置 schema 从插件的权威公开入口导出同一实例，供 Host env/file bindings 使用；不另建环境解析或 RPC 专属配置层。部署配置、业务保存状态与调用参数各有明确所有者，保存状态不得暗中绕过部署预算或策略。仅持久化操作需要的服务在该能力边界取得，基础能力不为可选编辑界面强制建立存储。修改这些边界时验证无 Workbench 的真实 Host 路径。
 - Host 在一份 `pluxel.yaml` 中保存节点配置与部署策略。隔离测试需要关闭这份文档的 I/O 时，在 Host 顶层写 `document: false`。在线修改后分别核对保存回执和运行代采用结果。[Host 部署配置](https://github.com/PluxelJS/pluxel/blob/main/docs/host/configuration.md#离线部署文件与在线采用)
-- 操作已有实例使用 `vp exec pluxel script run ./dev/task.ts --receipt-file task.receipt`。本地按项目和 profile 选择，同一目标有多个实例时加 `--instance ID`，远端用 `--endpoint`。查询或取消用 `script result` 或 `script cancel` 加原 `--receipt-file`。业务写入还需核对脚本返回的领域回执。[执行与恢复](https://github.com/PluxelJS/pluxel/blob/main/docs/development/scripts.md#保存和恢复-receipt)
+- 操作已有实例使用 `vp exec pluxel agent run-script ./dev/task.ts --receipt-file task.receipt`。本地按项目和 profile 选择，同一目标有多个实例时加 `--instance ID`，远端用 `--endpoint`。查询或取消用 `agent get-script-result` 或 `agent cancel-script` 加原 `--receipt-file`。业务写入还需核对脚本返回的领域回执。[执行与恢复](https://github.com/PluxelJS/pluxel/blob/main/docs/development/scripts.md#保存和恢复-receipt)
 - 包内问题优先在包内解决。只有当需求能够表达为可复用的跨插件不变量，而不是单个插件的实现捷径时，
   才提议修改 Pluxel core/runtime。
 - Pluxel 作者 API 变化时，在同一变更中更新受影响的官方插件，使它们始终代表当前推荐写法。

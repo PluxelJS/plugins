@@ -39,7 +39,7 @@ ordinary config 只保存 per-bucket Vault namespace/key 引用，不保存 acce
 remote/vault，保持 definition topology 不随 config 或 bucket 数变化；只有选中的 remote/vault bucket 接受 rotation，local/anonymous 明确
 报告 `not-applicable`、拒绝 action 且不访问 Vault。一次性 password form 覆盖当前配置引用的
 Vault record。Handler 重新检查 authenticated Management principal、generation 仍在运行且 backend 仍为 remote/vault，串行
-执行 `kv.set()` + `flush()`，只返回通用成功/失败 message；旧值、新值不进入 Content plan、load、result 或日志，Vault
+等待 `kv.set()` 提交后返回通用成功或失败消息。旧值、新值不进入 Content plan、load、result 或日志，Vault
 namespace/key 也不进入 Content transport。新 credential 经 watch 应用于后续请求。在线轮换需要可写记录。环境或文件绑定通过修改部署输入并重启应用更新。使用只读 sealed Vault 的记录随新密文和新 Host 根一起发布。
 
 这条路径不承担首次 provisioning：missing/invalid credential 会让 `init()` 失败，失败 generation 的 publication 会随 rollback

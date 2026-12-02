@@ -1,7 +1,6 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Playwright } from '@pluxel/plugin-playwright'
 import type { BrowserContext } from 'playwright-core'
-import * as v from 'valibot'
 import { InvoiceConfig, InvoiceCredentialSchema } from './config.ts'
 import {
 	InvoiceError,
@@ -63,11 +62,11 @@ export class InvoicePlugin extends BasePlugin {
 			{ tag: 'invoice-operations', phase: 'shutdown' },
 		)
 		if (this.config.vlm) {
-			const record = await this.ctx.vault.kv().get(this.config.vlm.credentialKey)
-			const parsed = v.safeParse(InvoiceCredentialSchema, record.value)
-			if (!record.exists || !parsed.success)
-				throw new Error('Invoice Vault credential is missing or invalid')
-			this.apiKey = parsed.output.apiKey
+			const record = await this.ctx.vault
+				.kv()
+				.read(this.config.vlm.credentialKey, InvoiceCredentialSchema)
+			if (!record.exists) throw new Error('Invoice Vault credential is missing')
+			this.apiKey = record.value.apiKey
 		}
 	}
 

@@ -12,7 +12,7 @@ import { createContext } from '@pluxel/services/permissions'
 import { createHost } from '@pluxel/host'
 import { installPluginSources } from '@pluxel/host/internal'
 import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub, type RpcTarget } from 'capnweb'
-import { createCommandTarget } from '@pluxel/commands/capnweb'
+import { compileCommandExports } from '@pluxel/commands/capnweb'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { PackageManagerPlugin } from '../src/index.ts'
 
@@ -131,10 +131,12 @@ it('materializes successive in-memory manifests and preserves publication on nat
 			return { packages: { prepare, confirm } }
 		}
 		const context = { permissionContext: createContext('job:package-review') }
+		const commandPublication = await compileCommandExports(members())
 		using rpc = new RpcStub(
-			createCommandTarget(members, (command, input) =>
-				catalog.execute(command, input, context),
-			) as PackageApi,
+			commandPublication.openSession(
+				(command, input, { signal }) => catalog.execute(command, input, { ...context, signal }),
+				{ current: members },
+			) as unknown as PackageApi,
 		)
 		using packages = await rpc.packages()
 		await expect(
@@ -177,11 +179,14 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		// Lose the HTTP reply after the Host has accepted and committed this confirmation.
 		const rollback = await packages.prepare({ specs: [`${name}@1.0.0`] })
 		const dropped = createServer((req, res) => {
-			const target = createCommandTarget(members, async (command, input) => {
-				const outcome = await catalog.execute(command, input, context)
-				res.destroy()
-				return outcome
-			})
+			const target = commandPublication.openSession(
+				async (command, input, { signal }) => {
+					const outcome = await catalog.execute(command, input, { ...context, signal })
+					res.destroy()
+					return outcome
+				},
+				{ current: members },
+			)
 			void nodeHttpBatchRpcResponse(req, res, target)
 		})
 		try {

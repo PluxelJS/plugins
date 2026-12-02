@@ -543,7 +543,6 @@ export class S3Plugin extends S3 {
 				await vault
 					.kv(reference.namespace ? { namespace: reference.namespace } : undefined)
 					.set(key, credentials)
-				await vault.flush()
 			} catch {
 				return Object.freeze({
 					ok: false as const,

@@ -1,5 +1,5 @@
 import * as v from 'valibot'
-import type { VaultKvHandle } from '@pluxel/core/vault'
+import { VaultError, type VaultKvHandle, type VaultStorageApi } from '@pluxel/core/vault'
 import { normalizeUsername, parsePasswordRecord, type PasswordRecord } from './password.ts'
 import { parseTotpRecord, type TotpRecord } from './totp.ts'
 
@@ -51,18 +51,6 @@ function parseAccount(value: unknown): LocalAccountRecord | undefined {
 	})
 }
 
-function parseOidcSecret(value: unknown): string | undefined {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-	const record = value as Partial<OidcSecretRecord>
-	return record.version === 1 &&
-		record.type === 'oidc-client-secret' &&
-		typeof record.secret === 'string' &&
-		record.secret.length > 0 &&
-		record.secret.length <= 4_096
-		? record.secret
-		: undefined
-}
-
 export const AuthVaultSchema = v.object({
 	[ACCOUNT_KEY]: v.optional(
 		v.pipe(
@@ -105,12 +93,7 @@ export const AuthVaultSchema = v.object({
 export class CredentialStore {
 	private readonly kv: VaultKvHandle
 
-	constructor(
-		private readonly vault: Readonly<{
-			kv(): VaultKvHandle
-			flush(): Promise<void>
-		}>,
-	) {
+	constructor(vault: Pick<VaultStorageApi, 'kv'>) {
 		this.kv = vault.kv()
 	}
 
@@ -131,24 +114,32 @@ export class CredentialStore {
 	}
 
 	async loadAccount(): Promise<{ account?: LocalAccountRecord; invalid: boolean }> {
-		const snapshot = await this.kv.get(ACCOUNT_KEY)
-		const value = snapshot?.value
-		if (value === undefined) return { invalid: false }
-		const account = parseAccount(value)
-		return account ? { account, invalid: false } : { invalid: true }
+		try {
+			const { value } = await this.kv.read(ACCOUNT_KEY, AuthVaultSchema.entries[ACCOUNT_KEY])
+			return value ? { account: value, invalid: false } : { invalid: false }
+		} catch (error) {
+			if (error instanceof VaultError && error.code === 'VALIDATION_FAILED')
+				return { invalid: true }
+			throw error
+		}
 	}
 
 	async saveAccount(account: LocalAccountRecord): Promise<void> {
 		await this.kv.set(ACCOUNT_KEY, account)
-		await this.vault.flush()
 	}
 
 	async loadOidcSecret(): Promise<{ secret?: string; invalid: boolean }> {
-		const snapshot = await this.kv.get(OIDC_SECRET_KEY)
-		const value = snapshot?.value
-		if (value === undefined) return { invalid: false }
-		const secret = parseOidcSecret(value)
-		return secret ? { secret, invalid: false } : { invalid: true }
+		try {
+			const { value } = await this.kv.read(
+				OIDC_SECRET_KEY,
+				AuthVaultSchema.entries[OIDC_SECRET_KEY],
+			)
+			return value ? { secret: value.secret, invalid: false } : { invalid: false }
+		} catch (error) {
+			if (error instanceof VaultError && error.code === 'VALIDATION_FAILED')
+				return { invalid: true }
+			throw error
+		}
 	}
 
 	async saveOidcSecret(secret: string): Promise<void> {
@@ -158,6 +149,5 @@ export class CredentialStore {
 			type: 'oidc-client-secret',
 			secret,
 		} satisfies OidcSecretRecord)
-		await this.vault.flush()
 	}
 }

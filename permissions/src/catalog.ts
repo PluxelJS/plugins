@@ -153,7 +153,7 @@ export class PermissionCatalog {
 
 		const rows = [...this.entries(definition)]
 		if (search) return rows.filter(matches).sort(compareActions)
-		if (rows.length) {
+		if (rows.length > 0) {
 			rows.sort(compareActions)
 			this.#orderedActions ??= new Map()
 			this.#orderedActions.set(definition, rows)

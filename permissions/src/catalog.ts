@@ -1,5 +1,6 @@
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import type { PermissionEngine } from '@pluxel/services/permissions'
+import { compareText } from './input.ts'
 
 const ACTION = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 
@@ -35,9 +36,16 @@ export interface ActionSlot extends PermissionEngine.Action {
 	readonly defaultAllow: boolean
 }
 
+function compareActions(left: ActionSlot, right: ActionSlot): number {
+	return (
+		compareText(left.definitionKey, right.definitionKey) || compareText(left.action, right.action)
+	)
+}
+
 /** Compiled bit positions indexed by the Host's committed action ordinals. */
 export class PermissionCatalog {
 	#definitions = new Map<string, Map<string, ActionSlot>>()
+	#orderedActions?: Map<string | undefined, readonly ActionSlot[]>
 	#slots: (ActionSlot | undefined)[] = []
 	#wordCount = 0
 	#current: PermissionEngine.Catalog | undefined
@@ -119,6 +127,7 @@ export class PermissionCatalog {
 		const scopeAdded = scopeCount > this.#scopeCount
 		this.#scopeCount = scopeCount
 		this.#definitions = definitions
+		this.#orderedActions = undefined
 		this.#slots = slots
 		this.#defaults = defaults
 		this.#current = current
@@ -133,6 +142,23 @@ export class PermissionCatalog {
 
 	action(definition: string, action: string): ActionSlot | undefined {
 		return this.#definitions.get(definition)?.get(action)
+	}
+
+	listActions(definition: string | undefined, search: string): readonly ActionSlot[] {
+		this.refresh()
+		const ordered = this.#orderedActions?.get(definition)
+		const matches = (row: ActionSlot) =>
+			row.action.includes(search) || row.definitionKey.toLowerCase().includes(search)
+		if (ordered) return search ? ordered.filter(matches) : ordered
+
+		const rows = [...this.entries(definition)]
+		if (search) return rows.filter(matches).sort(compareActions)
+		if (rows.length) {
+			rows.sort(compareActions)
+			this.#orderedActions ??= new Map()
+			this.#orderedActions.set(definition, rows)
+		}
+		return rows
 	}
 
 	*expand(definition: string, pattern: string): IterableIterator<ActionSlot> {

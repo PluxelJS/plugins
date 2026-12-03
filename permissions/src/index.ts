@@ -241,22 +241,11 @@ export class Permissions extends BasePlugin {
 				: textKey(input.query, 'query').toLowerCase()
 		const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
 		const catalog = generation(this.ctx.pluginInfo).runtime.catalog
-		catalog.refresh()
-		const actions = [...catalog.entries(definition)]
-			.filter(
-				(row) =>
-					!search ||
-					row.action.includes(search) ||
-					row.definitionKey.toLowerCase().includes(search),
-			)
-			.sort(
-				(a, b) => compareText(a.definitionKey, b.definitionKey) || compareText(a.action, b.action),
-			)
 		return this.catalogPage(
 			'actions',
 			[definition, search, locale],
 			input.cursor,
-			actions,
+			catalog.listActions(definition, search),
 			(action) => publicAction(action, locale),
 		)
 	}

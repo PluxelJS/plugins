@@ -965,6 +965,8 @@ it('invalidates versioned cursors after policy and catalog publications', async 
 	expect(first.items).toHaveLength(50)
 	const next = await permissions.listActions({ cursor: first.nextCursor! })
 	expect(next.items).toHaveLength(5)
+	const names = [...first.items, ...next.items].map((row) => row.action)
+	expect(names).toEqual(Array.from({ length: 55 }, (_, index) => `more.action.${index}`).sort())
 	await host.start(Reports.nodeAddress())
 	await expect(permissions.listActions({ cursor: first.nextCursor! })).rejects.toBeInstanceOf(
 		PermissionPageError,
@@ -994,6 +996,26 @@ it('invalidates versioned cursors after policy and catalog publications', async 
 	await expect(permissions.listGrants({ cursor: firstGrant.nextCursor! })).rejects.toBeInstanceOf(
 		PermissionPageError,
 	)
+})
+
+it('renders current descriptions and withdraws actions from cached catalog listings', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions] = await host.start([Permissions.nodeAddress(), Reports.nodeAddress()])
+	const scope = { definition: definition() }
+	const search = { ...scope, query: 'READ', locale: 'en' }
+	const first = await permissions.listActions(search)
+	expect(first.items.map((item) => item.action)).toEqual(['report.read'])
+	expect((await permissions.listActions(scope)).items.map((item) => item.action)).toEqual([
+		'report.export',
+		'report.read',
+	])
+	describeRead.mockReturnValueOnce('Updated translation')
+	const next = await permissions.listActions(search)
+	expect(next.items[0]?.description).toBe('Updated translation')
+	expect(describeRead).toHaveBeenLastCalledWith('en')
+	await host.stop(Reports.nodeAddress())
+	expect((await permissions.listActions(scope)).items).toEqual([])
 })
 
 it('keeps resolved exact owners hot across catalog publication and rebuilds wildcard owners', async () => {

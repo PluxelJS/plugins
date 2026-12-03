@@ -6,7 +6,6 @@ import { resolve } from 'node:path'
 import { BasePlugin, Plugin, parsePluginNodeAddress, defineServiceRef } from '@pluxel/core'
 import { createHost, defineHostApplication, envBinding, resolveHostApplication } from '@pluxel/host'
 import { commands } from '@pluxel/services/commands'
-import { createContext } from '@pluxel/services/permissions'
 
 import { createResolvedHost, installPluginSources } from '@pluxel/host/internal'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
@@ -225,12 +224,11 @@ describe('PackageManagerPlugin', () => {
 		expect(
 			host.commands.snapshot().descriptors.some(({ name }) => name === 'package.install'),
 		).toBe(true)
-		const context = { permissionContext: createContext('job:package-manager-test') }
+
 		await expect(
 			host.commands.execute(
 				{ node: PackageManagerPlugin.nodeAddress(), name: 'package.install' },
 				{ specs: [] },
-				context,
 			),
 		).resolves.toMatchObject({
 			status: 'error',
@@ -240,7 +238,6 @@ describe('PackageManagerPlugin', () => {
 			host.commands.execute(
 				{ node: PackageManagerPlugin.nodeAddress(), name: 'package.confirm' },
 				{ planId: 'expired-plan' },
-				context,
 			),
 		).resolves.toMatchObject({
 			status: 'ok',

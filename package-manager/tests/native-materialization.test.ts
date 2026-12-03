@@ -8,7 +8,6 @@ import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { Commands, commands } from '@pluxel/services/commands'
-import { createContext } from '@pluxel/services/permissions'
 import { createHost } from '@pluxel/host'
 import { installPluginSources } from '@pluxel/host/internal'
 import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub, type RpcTarget } from 'capnweb'
@@ -17,7 +16,7 @@ import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { PackageManagerPlugin } from '../src/index.ts'
 
 interface PackageApi extends RpcTarget {
-	packages(): PackageMethods
+	readonly packages: PackageMethods
 }
 interface PackageMethods extends RpcTarget {
 	prepare(input: { specs: string[] }): Promise<{ id: string }>
@@ -130,15 +129,15 @@ it('materializes successive in-memory manifests and preserves publication on nat
 			if (!prepare || !confirm) throw new Error('PackageManager commands are unavailable')
 			return { packages: { prepare, confirm } }
 		}
-		const context = { permissionContext: createContext('job:package-review') }
+
 		const commandPublication = await compileCommandExports(members())
 		using rpc = new RpcStub(
 			commandPublication.openSession(
-				(command, input, { signal }) => catalog.execute(command, input, { ...context, signal }),
+				(command, input, { signal }) => catalog.execute(command, input, { signal }),
 				{ current: members },
 			) as unknown as PackageApi,
 		)
-		using packages = await rpc.packages()
+		using packages = await rpc.packages
 		await expect(
 			packages.prepare({ specs: ['https://example.invalid/plugin.tgz'] }),
 		).rejects.toMatchObject({
@@ -181,7 +180,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		const dropped = createServer((req, res) => {
 			const target = commandPublication.openSession(
 				async (command, input, { signal }) => {
-					const outcome = await catalog.execute(command, input, { ...context, signal })
+					const outcome = await catalog.execute(command, input, { signal })
 					res.destroy()
 					return outcome
 				},
@@ -194,7 +193,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 			using client = newHttpBatchRpcSession<PackageApi>(
 				'http://127.0.0.1:' + (dropped.address() as AddressInfo).port,
 			)
-			using remote = client.packages()
+			const remote = client.packages
 			await expect(remote.confirm({ planId: rollback.id })).rejects.toThrow(/fetch failed/i)
 		} finally {
 			dropped.closeAllConnections()

@@ -38,38 +38,37 @@ export class Reports extends BasePlugin {
 		super()
 	}
 
+	private readonly exportReport = this.perm.protect({
+		action: this.actions.export,
+		scope: { key: this.project, fromInput: 'project' },
+		execute: ({
+			project,
+		}: {
+			project: string
+		}): Result<readonly string[], { code: 'PROJECT_NOT_FOUND' }> => {
+			const details = this.store.readDetails(project)
+			return details === undefined ? Result.err({ code: 'PROJECT_NOT_FOUND' }) : Result.ok(details)
+		},
+	})
+
 	protected override init() {
 		this.ctx.service(Commands).register({
 			name: 'report.export',
 			description: 'Export the details for a project',
 			input: obj({ project: Type.String() }),
 			output: Type.Array(Type.String()),
-			execute: async ({ project }, { permissionContext, signal }) => {
-				if (signal !== permissionContext.signal) throw new Error('Command identity signal mismatch')
-				const exported = await this.exportDetails(project, permissionContext)
-				return exported.isErr()
-					? Result.err(
-							exported.error.code === 'FORBIDDEN'
-								? exported.error
-								: {
-										code: 'REJECTED',
-										reason: exported.error.code,
-										message: 'Project was not found',
-									},
-						)
-					: Result.ok([...exported.value])
-			},
+			operation: this.exportReport,
+			mapResult: (result) =>
+				result.mapError((error) => ({
+					code: 'REJECTED' as const,
+					reason: error.code,
+					message: 'Project was not found',
+				})),
 		})
 	}
 
-	async exportDetails(project: string, context: Perm.Context) {
-		if (!(await this.perm.can(this.actions.export, context.with(this.project, project)))) {
-			return Result.err({ code: 'FORBIDDEN', message: 'Report export denied' } as const)
-		}
-		const details = this.store.readDetails(project)
-		return details === undefined
-			? Result.err({ code: 'PROJECT_NOT_FOUND' } as const)
-			: Result.ok(details)
+	exportDetails(project: string, caller: Perm.Context) {
+		return this.exportReport.execute({ project }, caller)
 	}
 }
 

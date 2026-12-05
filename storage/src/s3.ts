@@ -320,14 +320,13 @@ export class S3Plugin extends S3 {
 			this.deactivate()
 			throw error
 		}
-		const workbench = this.ctx.service(WorkbenchRef)
-		if (!workbench) return
+		if (!this.ctx.service(WorkbenchRef)) return
 		const dataChanged = this.ctx.events.channel<[]>({ errorPolicy: 'throw' })
 		this.workbenchDataChanged = dataChanged
 		// Workbench accepts any number of concurrent opens.
 		dataChanged.maxListeners = 0
 		this.credentialMutation = Promise.resolve()
-		workbench.publish(S3Workbench, {
+		this.ctx.service(WorkbenchRef)?.publish(S3Workbench, {
 			buckets: ({ principal, signal: contentSignal }) => ({
 				subscribe: (changed) => dataChanged.on(changed),
 				load: () => ({ status: this.workbenchStatus(contentSignal) }),

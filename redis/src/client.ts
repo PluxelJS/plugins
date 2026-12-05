@@ -218,13 +218,12 @@ export class RedisPlugin extends Redis {
 			this.deactivate()
 			throw error
 		}
-		const workbench = this.ctx.service(WorkbenchRef)
-		if (!workbench) return
+		if (!this.ctx.service(WorkbenchRef)) return
 		const dataChanged = this.ctx.events.channel<[]>({ errorPolicy: 'throw' })
 		this.workbenchDataChanged = dataChanged
 		// Workbench accepts any number of concurrent opens.
 		dataChanged.maxListeners = 0
-		workbench.publish(RedisWorkbench, {
+		this.ctx.service(WorkbenchRef)?.publish(RedisWorkbench, {
 			connections: ({ signal: openSignal }) => ({
 				subscribe: (changed) => dataChanged.on(changed),
 				load: () => ({ status: this.workbenchStatus(openSignal) }),

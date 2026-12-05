@@ -1,7 +1,13 @@
 import type { Workbench } from '@pluxel/workbench'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import type { Logger, Meter, Tracer } from '@opentelemetry/api'
-import { BasePlugin, formatPluginNodeReference, Plugin, defineServiceRef } from '@pluxel/core'
+import {
+	BasePlugin,
+	type EvtChannel,
+	formatPluginNodeReference,
+	Plugin,
+	defineServiceRef,
+} from '@pluxel/core'
 import { OtelConfig, type OtelSignal } from './config.ts'
 import { safeErrorType } from './diagnostics.ts'
 import type { OtlpExportState } from './otlp.ts'
@@ -28,7 +34,7 @@ export abstract class Otel extends BasePlugin {
 	private readonly loggers = new WeakMap<object, Logger>()
 	private readonly otlpFailures = new Map<OtelSignal, FailureState>()
 	private readonly otlpStates = new Map<OtelSignal, OtlpExportState>()
-	private readonly workbenchDataListeners = new Set<() => void>()
+	private workbenchDataChanged?: EvtChannel<[]>
 	private runtime: OtelRuntime | undefined
 	private prometheusPath: string | undefined
 	private prometheusFailureLogAt = Number.NEGATIVE_INFINITY
@@ -85,15 +91,13 @@ export abstract class Otel extends BasePlugin {
 
 	/** Bind OtelWorkbench.operations in the concrete Plugin's own init() publication. */
 	protected workbenchOperations() {
+		const dataChanged = (this.workbenchDataChanged ??= this.ctx.events.channel<[]>({
+			errorPolicy: 'throw',
+		}))
+		// Workbench accepts any number of concurrent opens.
+		dataChanged.maxListeners = 0
 		return {
-			subscribe: (changed: () => void): Disposable => {
-				this.workbenchDataListeners.add(changed)
-				return {
-					[Symbol.dispose]: () => {
-						this.workbenchDataListeners.delete(changed)
-					},
-				}
-			},
+			subscribe: (changed: () => void): Disposable => dataChanged.on(changed),
 			load: () => ({ status: this.workbenchStatus() }),
 			actions: {
 				flush: async () => {
@@ -198,7 +202,7 @@ export abstract class Otel extends BasePlugin {
 		const previous = this.otlpStates.get(state.signal)
 		this.otlpStates.set(state.signal, state)
 		if (!sameExportState(previous, state)) {
-			for (const changed of this.workbenchDataListeners) changed()
+			this.workbenchDataChanged?.emit()
 		}
 		const failure = this.otlpFailures.get(state.signal) ?? {
 			failing: false,

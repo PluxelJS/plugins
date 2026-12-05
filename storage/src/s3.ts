@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { type Context, Plugin, defineServiceRef } from '@pluxel/core'
+import { type Context, type EvtChannel, Plugin, defineServiceRef } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
@@ -265,7 +265,7 @@ export class S3Plugin extends S3 {
 	private readonly activeOwners = new Set<S3OwnerState>()
 	private credentialMutation?: Promise<void>
 	private active = false
-	private workbenchDataListeners?: Set<() => void>
+	private workbenchDataChanged?: EvtChannel<[]>
 
 	override bucket(bucketId = 'default'): S3Bucket {
 		this.assertRunning()
@@ -320,20 +320,16 @@ export class S3Plugin extends S3 {
 			this.deactivate()
 			throw error
 		}
-		if (this.ctx.service(WorkbenchRef)) {
-			this.workbenchDataListeners = new Set()
-			this.credentialMutation = Promise.resolve()
-		}
-		this.ctx.service(WorkbenchRef)?.publish(S3Workbench, {
+		const workbench = this.ctx.service(WorkbenchRef)
+		if (!workbench) return
+		const dataChanged = this.ctx.events.channel<[]>({ errorPolicy: 'throw' })
+		this.workbenchDataChanged = dataChanged
+		// Workbench accepts any number of concurrent opens.
+		dataChanged.maxListeners = 0
+		this.credentialMutation = Promise.resolve()
+		workbench.publish(S3Workbench, {
 			buckets: ({ principal, signal: contentSignal }) => ({
-				subscribe: (changed) => {
-					this.workbenchDataListeners!.add(changed)
-					return {
-						[Symbol.dispose]: () => {
-							this.workbenchDataListeners?.delete(changed)
-						},
-					}
-				},
+				subscribe: (changed) => dataChanged.on(changed),
 				load: () => ({ status: this.workbenchStatus(contentSignal) }),
 				actions: {
 					rotate: (input) => this.rotateCredentials(principal, contentSignal, input),
@@ -419,7 +415,7 @@ export class S3Plugin extends S3 {
 							state.credentialError =
 								error instanceof Error ? error : new Error('Invalid S3 credentials')
 						}
-						this.notifyWorkbenchDataChanged()
+						this.workbenchDataChanged?.emit()
 					})
 				disposeWatch = subscription.dispose
 				snapshot ??= subscription.snapshot
@@ -549,7 +545,7 @@ export class S3Plugin extends S3 {
 					message: 'The replacement credentials could not be persisted.',
 				})
 			}
-			this.notifyWorkbenchDataChanged()
+			this.workbenchDataChanged?.emit()
 			return Object.freeze({
 				ok: true as const,
 				message: `Credentials for bucket "${input.bucketId}" were saved. New requests use the updated credentials.`,
@@ -616,13 +612,9 @@ export class S3Plugin extends S3 {
 		if (!this.active) return
 		this.active = false
 		for (const owner of this.activeOwners) this.releaseOwner(owner)
-		this.workbenchDataListeners?.clear()
-		this.workbenchDataListeners = undefined
+		this.workbenchDataChanged?.clear()
+		this.workbenchDataChanged = undefined
 		this.credentialMutation = undefined
-	}
-
-	private notifyWorkbenchDataChanged(): void {
-		for (const changed of this.workbenchDataListeners ?? []) changed()
 	}
 }
 

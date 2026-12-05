@@ -4,6 +4,7 @@ import {
 	formatPluginNodeReference,
 	Plugin,
 	type Context,
+	type EvtChannel,
 	defineServiceRef,
 } from '@pluxel/core'
 import * as f from 'valibot-form'
@@ -163,7 +164,7 @@ export class RedisPlugin extends Redis {
 	private readonly owners = new WeakMap<Context, RedisOwnerState>()
 	private readonly activeOwners = new Set<RedisOwnerState>()
 	private active = false
-	private workbenchDataListeners?: Set<() => void>
+	private workbenchDataChanged?: EvtChannel<[]>
 
 	override connection(connectionId = 'default'): RedisConnection {
 		this.assertRunning()
@@ -217,17 +218,15 @@ export class RedisPlugin extends Redis {
 			this.deactivate()
 			throw error
 		}
-		this.ctx.service(WorkbenchRef)?.publish(RedisWorkbench, {
+		const workbench = this.ctx.service(WorkbenchRef)
+		if (!workbench) return
+		const dataChanged = this.ctx.events.channel<[]>({ errorPolicy: 'throw' })
+		this.workbenchDataChanged = dataChanged
+		// Workbench accepts any number of concurrent opens.
+		dataChanged.maxListeners = 0
+		workbench.publish(RedisWorkbench, {
 			connections: ({ signal: openSignal }) => ({
-				subscribe: (changed) => {
-					const listeners = (this.workbenchDataListeners ??= new Set())
-					listeners.add(changed)
-					return {
-						[Symbol.dispose]: () => {
-							listeners.delete(changed)
-						},
-					}
-				},
+				subscribe: (changed) => dataChanged.on(changed),
 				load: () => ({ status: this.workbenchStatus(openSignal) }),
 				actions: {
 					ping: ({ connectionId, payload }) => this.pingRedis(openSignal, connectionId, payload),
@@ -263,7 +262,7 @@ export class RedisPlugin extends Redis {
 			this.ctx.logger.error('Redis client error', { connectionId: config.id, error })
 			if (!state.workbench) return
 			state.workbench.recentErrorType = safeErrorType(error)
-			this.notifyWorkbenchDataChanged()
+			this.workbenchDataChanged?.emit()
 		}
 		client.on('error', onError)
 
@@ -298,7 +297,7 @@ export class RedisPlugin extends Redis {
 		if (state.workbench) {
 			const connectionChanged = (): void => {
 				if (client.isReady) state.workbench!.recentErrorType = null
-				this.notifyWorkbenchDataChanged()
+				this.workbenchDataChanged?.emit()
 			}
 			client.on('ready', connectionChanged)
 			client.on('reconnecting', connectionChanged)
@@ -355,7 +354,7 @@ export class RedisPlugin extends Redis {
 			if (reply !== expected) throw new TypeError('Redis returned an unexpected PING reply.')
 			const latencyMs = Math.max(0, Math.round(performance.now() - startedAt))
 			state.workbench.ping = { state: 'succeeded', latencyMs, errorType: null }
-			this.notifyWorkbenchDataChanged()
+			this.workbenchDataChanged?.emit()
 			return {
 				ok: true,
 				message: `Redis connection "${connectionId}" replied in ${latencyMs} ms.`,
@@ -366,7 +365,7 @@ export class RedisPlugin extends Redis {
 				latencyMs: null,
 				errorType: safeErrorType(error),
 			}
-			this.notifyWorkbenchDataChanged()
+			this.workbenchDataChanged?.emit()
 			return { ok: false, message: 'Redis PING failed. Check the Plugin logs.' }
 		}
 	}
@@ -422,12 +421,8 @@ export class RedisPlugin extends Redis {
 		if (!this.active) return
 		this.active = false
 		for (const owner of this.activeOwners) this.releaseOwner(owner)
-		this.workbenchDataListeners?.clear()
-		this.workbenchDataListeners = undefined
-	}
-
-	private notifyWorkbenchDataChanged(): void {
-		for (const changed of this.workbenchDataListeners ?? []) changed()
+		this.workbenchDataChanged?.clear()
+		this.workbenchDataChanged = undefined
 	}
 }
 

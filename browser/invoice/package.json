@@ -54,6 +54,7 @@
 		"@pluxel/core": "workspace:*",
 		"@pluxel/host": "workspace:*",
 		"@pluxel/plugin-playwright": "workspace:*",
+		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/test": "workspace:*",
 		"@types/jsdom": "catalog:types",
 		"jsdom": "catalog:dev",

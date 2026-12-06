@@ -64,13 +64,7 @@
 	},
 	"peerDependencies": {
 		"@pluxel/core": "workspace:^",
-		"@pluxel/host": "workspace:^",
 		"@pluxel/plugin-playwright": "workspace:^"
-	},
-	"peerDependenciesMeta": {
-		"@pluxel/host": {
-			"optional": true
-		}
 	},
 	"pluxel": {
 		"artifactRoot": "dist",

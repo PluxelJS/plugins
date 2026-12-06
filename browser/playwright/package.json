@@ -60,13 +60,7 @@
 		"vitest": "catalog:test"
 	},
 	"peerDependencies": {
-		"@pluxel/core": "workspace:^",
-		"@pluxel/host": "workspace:^"
-	},
-	"peerDependenciesMeta": {
-		"@pluxel/host": {
-			"optional": true
-		}
+		"@pluxel/core": "workspace:^"
 	},
 	"engines": {
 		"node": ">=24"

@@ -1,5 +1,6 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderPluginDescriptors,
@@ -42,7 +43,7 @@ export async function packageControlFiles(
 		),
 	}
 	const unsigned: Omit<PluginControlManifest, 'snapshot'> = {
-		format: 3,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'package-control-fixture',
 		definitions,
 		services: [],

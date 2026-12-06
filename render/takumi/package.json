@@ -57,7 +57,6 @@
 	"devDependencies": {
 		"@pluxel/cli": "workspace:*",
 		"@pluxel/core": "workspace:*",
-		"@pluxel/host": "workspace:*",
 		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/services": "workspace:*",
 		"@pluxel/test": "workspace:*",
@@ -69,14 +68,10 @@
 	},
 	"peerDependencies": {
 		"@pluxel/core": "workspace:^",
-		"@pluxel/host": "workspace:^",
 		"@pluxel/services": "workspace:^",
 		"react": "catalog:frontend"
 	},
 	"peerDependenciesMeta": {
-		"@pluxel/host": {
-			"optional": true
-		},
 		"react": {
 			"optional": true
 		}

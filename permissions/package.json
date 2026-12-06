@@ -76,7 +76,6 @@
 	"peerDependencies": {
 		"@mantine/core": "catalog:frontend",
 		"@pluxel/core": "workspace:^",
-		"@pluxel/host": "workspace:^",
 		"@pluxel/services": "workspace:^",
 		"@pluxel/workbench": "workspace:^",
 		"capnweb": "catalog:prod",
@@ -86,9 +85,6 @@
 	},
 	"peerDependenciesMeta": {
 		"@mantine/core": {
-			"optional": true
-		},
-		"@pluxel/host": {
 			"optional": true
 		},
 		"react": {

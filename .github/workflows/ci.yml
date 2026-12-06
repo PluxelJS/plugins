@@ -12,5 +12,5 @@ jobs:
       contents: read
     uses: PluxelJS/pluxel/.github/workflows/plugin-build.yml@12ababd0f83b83bb78039e675a61f5e53d384585
     with:
-      framework-ref: e22fb6537d74b4e6d6a23949ccbae05e33244302
+      framework-ref: 528fbf12a95abb67fc07ae37621e4ebf92773d5d
       pack-artifact: false

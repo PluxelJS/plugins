@@ -4,6 +4,7 @@ import {
 	check,
 	index,
 	integer,
+	primaryKey,
 	sqliteTable,
 	text,
 	uniqueIndex,
@@ -25,20 +26,23 @@ export const policyState = sqliteTable(
 		id: integer().primaryKey(),
 		revision: integer().notNull(),
 		writerEpoch: integer('writer_epoch').notNull(),
+		nextRoleId: integer('next_role_id').notNull(),
 	},
 	(table) => [
 		check('policy_state_singleton', sql`${table.id} = 1`),
 		check('policy_revision_valid', safeInteger(table.revision, 0)),
 		check('policy_writer_epoch_valid', safeInteger(table.writerEpoch, 0)),
+		check('policy_next_role_id_valid', safeInteger(table.nextRoleId, 2)),
 	],
 )
 
 export const permissionRoles = sqliteTable(
 	'permission_roles',
 	{
-		roleId: integer('role_id').primaryKey({ autoIncrement: true }),
+		roleId: integer('role_id').primaryKey(),
 		name: text().notNull(),
 		rank: integer(),
+		description: text(),
 	},
 	(table) => [
 		check('permission_role_id_valid', safeInteger(table.roleId, BASE_ROLE_ID)),
@@ -47,6 +51,35 @@ export const permissionRoles = sqliteTable(
 			'permission_role_rank_valid',
 			sql`${table.rank} is null or (${table.roleId} > 1 and ${safeInteger(table.rank, 0)})`,
 		),
+		check(
+			'permission_role_description_valid',
+			sql`${table.description} is null or (${validText(table.description)})`,
+		),
+	],
+)
+
+export const permissionRoleParents = sqliteTable(
+	'permission_role_parents',
+	{
+		childRoleId: integer('child_role_id')
+			.notNull()
+			.references(() => permissionRoles.roleId, { onDelete: 'cascade' }),
+		parentRoleId: integer('parent_role_id')
+			.notNull()
+			.references(() => permissionRoles.roleId, { onDelete: 'cascade' }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.childRoleId, table.parentRoleId] }),
+		check(
+			'permission_role_parent_child_valid',
+			sql`${table.childRoleId} > 1 and ${safeInteger(table.childRoleId, 2)}`,
+		),
+		check(
+			'permission_role_parent_parent_valid',
+			sql`${table.parentRoleId} > 1 and ${safeInteger(table.parentRoleId, 2)}`,
+		),
+		check('permission_role_parent_distinct', sql`${table.childRoleId} <> ${table.parentRoleId}`),
+		index('idx_role_parents_by_parent').on(table.parentRoleId, table.childRoleId),
 	],
 )
 
@@ -85,7 +118,11 @@ function selectorChecks(
 			case when json_array_length(${selectorJson}) = 1 and json_array_length(${selectorJson}, '$[0].values') = 1
 				then ${primaryScopeKey} is not null and ${primaryScopeVal} is not null
 					and ${validText(primaryScopeKey)} and ${validText(primaryScopeVal)}
-					and ${primaryScopeKey} = json_extract(${selectorJson}, '$[0].key')
+					and ${primaryScopeKey} = case
+						when json_extract(${selectorJson}, '$[0].definition') is not null
+						then json_extract(${selectorJson}, '$[0].definition') || '#' || json_extract(${selectorJson}, '$[0].key')
+						else json_extract(${selectorJson}, '$[0].key')
+					end
 					and ${primaryScopeVal} = json_extract(${selectorJson}, '$[0].values[0]')
 				else ${primaryScopeKey} is null and ${primaryScopeVal} is null
 			end
@@ -173,5 +210,11 @@ export const permissionMemberships = sqliteTable(
 )
 
 export const PermissionsDatabase = defineDatabase({
-	schema: { policyState, permissionRoles, permissionGrants, permissionMemberships },
+	schema: {
+		policyState,
+		permissionRoles,
+		permissionRoleParents,
+		permissionGrants,
+		permissionMemberships,
+	},
 })

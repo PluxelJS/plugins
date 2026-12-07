@@ -69,19 +69,13 @@ class DatabaseProbe extends BasePlugin {
 	}
 }
 
-const projectDimension = definePerm.scope('scope', String)
-const domainDimension = definePerm.scope('domain', BigInt)
-const actions = definePerm.actions({
-	read: { action: 'example.read', description: 'Read example', defaultEffect: 'deny' },
-	admin: { action: 'example.admin', description: 'Administer example', defaultEffect: 'deny' },
-})
-
 @Plugin()
 class D1Consumer extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	readonly project = this.perm.registerScope(projectDimension)
-	readonly domain = this.perm.registerScope(domainDimension)
-	private readonly actions = this.perm.registerActions(actions)
+	private readonly registered = this.perm.register(d1Perms)
+	readonly project = this.registered.scopes.project
+	readonly domain = this.registered.scopes.domain
+	private readonly actions = this.registered.actions
 
 	can(subjectKey: string, project: string) {
 		return this.perm.can(
@@ -95,6 +89,22 @@ class D1Consumer extends BasePlugin {
 	}
 }
 
+const d1Perms = definePerm.plugin(D1Consumer, {
+	scopes: {
+		project: { key: 'scope', type: String },
+		domain: { key: 'domain', type: BigInt },
+	},
+	actions: {
+		read: {
+			action: 'example.read',
+			description: 'Read example',
+			defaultEffect: 'deny',
+			scopes: ['project'],
+		},
+		admin: { action: 'example.admin', description: 'Administer example', defaultEffect: 'deny' },
+	},
+})
+
 @Plugin()
 class DuplicatePermissions extends Permissions {}
 
@@ -102,10 +112,32 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 	using db = new DatabaseSync(':memory:')
 	const schema = await readFile(new URL('../drizzle/0000_permissions.sql', import.meta.url), 'utf8')
 	db.exec(schema)
-	expect(db.prepare('select name, rank from permission_roles where role_id = 1').get()).toEqual({
+	expect(
+		db.prepare('select name, rank, description from permission_roles where role_id = 1').get(),
+	).toEqual({
 		name: '@everyone',
 		rank: null,
+		description: null,
 	})
+	expect(
+		db.prepare('select revision, writer_epoch, next_role_id from policy_state where id = 1').get(),
+	).toEqual({
+		revision: 0,
+		writer_epoch: 0,
+		next_role_id: 2,
+	})
+	expect(() => db.exec('update policy_state set next_role_id = 1 where id = 1')).toThrow(
+		/constraint/i,
+	)
+	expect(() =>
+		db.exec("insert into permission_roles (role_id, name, description) values (2, 'Bad', '')"),
+	).toThrow(/constraint/i)
+	expect(() =>
+		db.exec('insert into permission_role_parents (child_role_id, parent_role_id) values (2, 2)'),
+	).toThrow(/constraint/i)
+	expect(() =>
+		db.exec('insert into permission_role_parents (child_role_id, parent_role_id) values (1, 2)'),
+	).toThrow(/constraint/i)
 	expect(() => db.exec('delete from permission_roles where role_id = 1')).toThrow(/base role/i)
 	expect(() => db.exec('update permission_roles set role_id = 4 where role_id = 1')).toThrow(
 		/base role ID/i,
@@ -127,6 +159,27 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 			"insert into permission_memberships (subject_key, role_id, selector_json, selector_hash) values ('user', 1, '[]', '')",
 		),
 	).toThrow(/constraint/i)
+	// Plugin-owned single-term selectors require primary_scope_key = definition || '#' || key.
+	const ownedSelectorJson = JSON.stringify([
+		{ definition: 'package:chat::Chat', key: 'channel', values: ['42'] },
+	])
+	const ownedHash = createHash('sha256').update(ownedSelectorJson).digest('hex')
+	expect(() =>
+		db
+			.prepare(
+				`insert into permission_grants (owner_kind, owner_id, definition_key, pattern, effect, selector_json, selector_hash, primary_scope_key, primary_scope_val)
+				values ('subject', 'u1', 'package:chat::Chat', 'send', 'allow', ?, ?, 'channel', '42')`,
+			)
+			.run(ownedSelectorJson, ownedHash),
+	).toThrow(/constraint/i)
+	expect(() =>
+		db
+			.prepare(
+				`insert into permission_grants (owner_kind, owner_id, definition_key, pattern, effect, selector_json, selector_hash, primary_scope_key, primary_scope_val)
+				values ('subject', 'u1', 'package:chat::Chat', 'send', 'allow', ?, ?, 'package:chat::Chat#channel', '42')`,
+			)
+			.run(ownedSelectorJson, ownedHash),
+	).not.toThrow()
 	for (const [query, expected] of [
 		[
 			"select * from permission_grants where owner_kind = 'role' and owner_id = '5'",
@@ -137,7 +190,7 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 			/idx_grants_by_owner_scope/,
 		],
 		[
-			"select * from permission_grants where owner_kind = 'subject' and owner_id = 'abc' and (primary_scope_key, primary_scope_val) in (select json_extract(fact.value, '$.key'), json_extract(fact.value, '$.value') from json_each('[{\"key\":\"scope\",\"value\":\"a\"}]') fact)",
+			"select * from permission_grants where owner_kind = 'subject' and owner_id = 'abc' and (primary_scope_key, primary_scope_val) in (select json_extract(fact.value, '$.scopeId'), json_extract(fact.value, '$.value') from json_each('[{\"scopeId\":\"scope\",\"value\":\"a\"}]') fact)",
 			/idx_grants_by_owner_scope.*primary_scope_key.*primary_scope_val/,
 		],
 		[
@@ -155,6 +208,10 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 		],
 		['delete from permission_grants where expires_at <= 100', /idx_grants_by_expiry/],
 		['delete from permission_memberships where expires_at <= 100', /idx_memberships_by_expiry/],
+		[
+			'select child_role_id from permission_role_parents where parent_role_id = 2',
+			/idx_role_parents_by_parent/,
+		],
 	] as const) {
 		const plan = db
 			.prepare(`EXPLAIN QUERY PLAN ${query}`)
@@ -183,15 +240,18 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 			update policy_state set revision = 19 where id = 1;
 			insert into permission_roles(role_id, name, rank) values (41, 'Legacy', 5);
 		`)
-		const legacySelector = [{ key: 'scope', values: ['legacy-project'] }]
+		const legacySelector = [{ definition, key: 'scope', values: ['legacy-project'] }]
 		const offlineSelector = [{ key: 'offline.domain', values: ['old'] }]
-		const canonical = (selector: typeof legacySelector) => {
+		const canonical = (
+			selector: readonly { definition?: string; key: string; values: string[] }[],
+		) => {
 			const json = JSON.stringify(selector)
+			const term = selector[0]!
 			return [
 				json,
 				createHash('sha256').update(json).digest('hex'),
-				selector[0]!.key,
-				selector[0]!.values[0]!,
+				term.definition ? `${term.definition}#${term.key}` : term.key,
+				term.values[0]!,
 			] as const
 		}
 		const grant = db.prepare(`
@@ -215,7 +275,7 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 		expect(await consumer.can('legacy:42', 'other-project')).toBe(false)
 		const { items } = await permissions.listGrants()
 		expect(items.map(({ grantId, selector }) => [grantId, selector])).toEqual([
-			[701, [{ key: 'scope', values: ['legacy-project'] }]],
+			[701, [{ definition: D1Consumer.address(), key: 'scope', values: ['legacy-project'] }]],
 			[702, [{ key: 'offline.domain', values: ['old'] }]],
 		])
 		const membership = await permissions.listSubjectRoles({ subjectKey: 'legacy:42' })
@@ -225,7 +285,7 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 				definition: D1Consumer.address(),
 				action: 'example.read',
 				subjectKey: 'legacy:42',
-				scopes: [{ key: 'scope', value: 'legacy-project' }],
+				scopes: [{ definition: D1Consumer.address(), key: 'scope', value: 'legacy-project' }],
 			}),
 		).toMatchObject({
 			allowed: true,
@@ -493,7 +553,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 		expect(bindingPage.items).toHaveLength(50)
 		const nextPage = await permissions.listRoleMembers({ roleId, cursor: bindingPage.nextCursor! })
 		expect(nextPage.items).toHaveLength(50)
-		const scoped = await permissions.listByScope({ key: 'scope', value: 'set-0' })
+		const scoped = await permissions.listByScope({ scope: d1Perms.scopes.project.of('set-0') })
 		expect(scoped.items).toHaveLength(2)
 
 		now = expiry
@@ -507,6 +567,110 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 		expect(deletion.isOk() && deletion.value.policyRevision).toBe(4)
 		expect(await permissions.listGrants()).toMatchObject({ items: [] })
 		expect(await permissions.listRoleMembers({ roleId })).toMatchObject({ items: [] })
+
+		// Unified atomic D1 batch: create parent + child roles, wire inheritance, grant via new-role, assign via roleRef.
+		const unified = await permissions.applyChanges({
+			expectedRevision: 4,
+			changes: [
+				{
+					kind: 'create-role',
+					ref: 'helper',
+					name: 'Helper',
+					rank: 5,
+					description: 'First responder',
+				},
+				{
+					kind: 'create-role',
+					ref: 'mod',
+					name: 'Moderator',
+					rank: 20,
+					parents: [{ kind: 'new-role', ref: 'helper' }],
+				},
+				{
+					kind: 'set-grant',
+					owner: { kind: 'new-role', ref: 'helper' },
+					definition,
+					pattern: 'example.read',
+					effect: 'allow',
+					selector: project.eq('alpha'),
+				},
+				{
+					kind: 'assign-role',
+					subjectKey: 'd1:mod',
+					roleRef: 'mod',
+					selector: project.eq('alpha'),
+				},
+			],
+		})
+		if (unified.isErr()) throw new Error(unified.error.message)
+		expect(unified.value.policyRevision).toBe(5)
+		const helperId = unified.value.createdRoles!.helper!
+		const modId = unified.value.createdRoles!.mod!
+		expect(helperId).toBeGreaterThan(roleId)
+		expect(modId).toBe(helperId + 1)
+		expect(await consumer.can('d1:mod', 'alpha')).toBe(true)
+		expect(await consumer.can('d1:mod', 'beta')).toBe(false)
+
+		// Verify update-grant & update-membership preserve IDs while moving selectors on D1.
+		const helperGrants = await permissions.listGrants({ owner: { kind: 'role', roleId: helperId } })
+		const modMemberships = await permissions.listSubjectRoles({ subjectKey: 'd1:mod' })
+		const grantId = helperGrants.items[0]!.grantId
+		const membershipId = modMemberships.items[0]!.membershipId
+		const edited = await permissions.applyChanges({
+			expectedRevision: 5,
+			changes: [
+				{ kind: 'update-grant', grantId, selector: project.eq('beta') },
+				{ kind: 'update-membership', membershipId, selector: project.eq('beta') },
+			],
+		})
+		if (edited.isErr()) throw new Error(edited.error.message)
+		expect(edited.value.policyRevision).toBe(6)
+		expect(await consumer.can('d1:mod', 'alpha')).toBe(false)
+		expect(await consumer.can('d1:mod', 'beta')).toBe(true)
+		const helperGrantsAfter = await permissions.listGrants({
+			owner: { kind: 'role', roleId: helperId },
+		})
+		expect(helperGrantsAfter.items[0]!.grantId).toBe(grantId)
+		const modRoles = await permissions.listSubjectRoles({ subjectKey: 'd1:mod' })
+		expect(modRoles.items[0]!.membershipId).toBe(membershipId)
+
+		// Verify read models on D1.
+		const overview = await permissions.getWorkspaceOverview()
+		expect(overview.roles.find((r) => r.roleId === helperId)).toMatchObject({
+			name: 'Helper',
+			description: 'First responder',
+			grantCount: 1,
+			memberCount: 0,
+			parentIds: [],
+		})
+		expect(overview.roles.find((r) => r.roleId === modId)).toMatchObject({
+			name: 'Moderator',
+			grantCount: 0,
+			memberCount: 1,
+			parentIds: [helperId],
+		})
+		const modPolicy = await permissions.getOwnerPolicy({ owner: { kind: 'role', roleId: modId } })
+		expect(modPolicy.inheritedGrants).toHaveLength(1)
+		expect(modPolicy.inheritedGrants[0]).toMatchObject({
+			fromRoleId: helperId,
+			viaRoleId: helperId,
+			grant: { grantId },
+		})
+		const helperPolicy = await permissions.getOwnerPolicy({
+			owner: { kind: 'role', roleId: helperId },
+		})
+		expect(helperPolicy.childRoleIds).toEqual([modId])
+		const subjectsPage = await permissions.listPolicySubjects({ roleId: modId })
+		expect(subjectsPage.items).toEqual([{ subjectKey: 'd1:mod', grantCount: 0, roleIds: [modId] }])
+
+		// Deleting parent cascades permission_role_parents cleanly on D1.
+		const delParent = await permissions.deleteRole({ roleId: helperId, expectedRevision: 6 })
+		expect(delParent.isOk() && delParent.value.policyRevision).toBe(7)
+		expect(await consumer.can('d1:mod', 'beta')).toBe(false)
+		const modPolicyAfterDelete = await permissions.getOwnerPolicy({
+			owner: { kind: 'role', roleId: modId },
+		})
+		expect(modPolicyAfterDelete.role?.parentIds).toEqual([])
 	} finally {
 		await runtime.dispose()
 	}
@@ -637,3 +801,174 @@ it.each([{ maxOwners: 4 }, { maxBytes: 8_500 }])(
 		await reads.stop()
 	},
 )
+
+it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key collisions atomically', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const [permissions, consumer] = await host.start([
+		Permissions.nodeAddress(),
+		D1Consumer.nodeAddress(),
+	])
+	const definition = D1Consumer.address()
+
+	// Create A -> B -> C chain atomically.
+	const initial = await permissions.applyChanges({
+		expectedRevision: 0,
+		changes: [
+			{ kind: 'create-role', ref: 'c', name: 'C', rank: 10 },
+			{
+				kind: 'create-role',
+				ref: 'b',
+				name: 'B',
+				rank: 20,
+				parents: [{ kind: 'new-role', ref: 'c' }],
+			},
+			{
+				kind: 'create-role',
+				ref: 'a',
+				name: 'A',
+				rank: 30,
+				parents: [{ kind: 'new-role', ref: 'b' }],
+			},
+			{
+				kind: 'set-grant',
+				owner: { kind: 'new-role', ref: 'c' },
+				definition,
+				pattern: 'example.read',
+				effect: 'allow',
+			},
+			{
+				kind: 'set-grant',
+				owner: { kind: 'new-role', ref: 'c' },
+				definition,
+				pattern: 'example.admin',
+				effect: 'deny',
+			},
+		],
+	})
+	if (initial.isErr()) throw new Error(initial.error.message)
+	const { a, b, c } = initial.value.createdRoles!
+	expect(initial.value.policyRevision).toBe(1)
+
+	// Reject 3-cycle: C -> A.
+	const cycle3 = await permissions.setRoleParents({
+		roleId: c!,
+		parentIds: [a!],
+		expectedRevision: 1,
+	})
+	expect(cycle3.isErr() && cycle3.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'parents',
+	})
+
+	// Reject 2-cycle created inside a single batch using new-role refs.
+	const newCycle = await permissions.applyChanges({
+		expectedRevision: 1,
+		changes: [
+			{ kind: 'create-role', ref: 'x', name: 'X', parents: [{ kind: 'new-role', ref: 'y' }] },
+			{ kind: 'create-role', ref: 'y', name: 'Y', parents: [{ kind: 'new-role', ref: 'x' }] },
+		],
+	})
+	expect(newCycle.isErr() && newCycle.error.code).toBe('INVALID_POLICY')
+
+	// Reject self-loop, base role parent, base role child, duplicate ref, unknown ref.
+	for (const bad of [
+		permissions.setRoleParents({ roleId: a!, parentIds: [a!], expectedRevision: 1 }),
+		permissions.setRoleParents({ roleId: a!, parentIds: [BASE_ROLE_ID], expectedRevision: 1 }),
+		permissions.setRoleParents({ roleId: BASE_ROLE_ID, parentIds: [a!], expectedRevision: 1 }),
+		permissions.applyChanges({
+			expectedRevision: 1,
+			changes: [
+				{ kind: 'create-role', ref: 'dup', name: 'D1' },
+				{ kind: 'create-role', ref: 'dup', name: 'D2' },
+			],
+		}),
+		permissions.applyChanges({
+			expectedRevision: 1,
+			changes: [
+				{
+					kind: 'set-grant',
+					owner: { kind: 'new-role', ref: 'missing' },
+					definition,
+					pattern: 'example.read',
+					effect: 'allow',
+				},
+			],
+		}),
+	]) {
+		const res = await bad
+		expect(res.isErr() && res.error.code).toBe('INVALID_POLICY')
+	}
+
+	// Reject update-grant colliding with another existing grant on the same owner/pattern/selector.
+	const cGrants = await permissions.listGrants({ owner: { kind: 'role', roleId: c! } })
+	const readGrant = cGrants.items.find((g) => g.pattern === 'example.read')!
+	const collision = await permissions.applyChanges({
+		expectedRevision: 1,
+		changes: [{ kind: 'update-grant', grantId: readGrant.grantId, pattern: 'example.admin' }],
+	})
+	expect(collision.isErr() && collision.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'changes[0]',
+	})
+
+	// Revision stayed untouched at 1 throughout all rejected mutations.
+	expect(permissions.status().policyRevision).toBe(1)
+
+	// Populate > 50 subjects to verify listPolicySubjects keyset pagination, query, and roleId filter.
+	const seedSubjects = await permissions.applyChanges({
+		expectedRevision: 1,
+		changes: [
+			...Array.from({ length: 55 }, (_, i) => ({
+				kind: 'assign-role' as const,
+				subjectKey: `user:${String(i).padStart(2, '0')}`,
+				roleId: i % 2 === 0 ? a! : b!,
+			})),
+			{
+				kind: 'set-grant',
+				owner: { kind: 'subject', subjectKey: 'user:00' },
+				definition,
+				pattern: 'example.read',
+				effect: 'allow',
+			},
+			{
+				kind: 'set-grant',
+				owner: { kind: 'subject', subjectKey: 'only-grant:1' },
+				definition,
+				pattern: 'example.read',
+				effect: 'deny',
+			},
+		],
+	})
+	if (seedSubjects.isErr()) throw new Error(seedSubjects.error.message)
+
+	const p1 = await permissions.listPolicySubjects()
+	expect(p1.items).toHaveLength(50)
+	expect(p1.nextCursor).not.toBeNull()
+	const p2 = await permissions.listPolicySubjects({ cursor: p1.nextCursor! })
+	expect(p2.items).toHaveLength(6)
+	expect(p2.nextCursor).toBeNull()
+	const allSubjects = [...p1.items, ...p2.items]
+	expect(allSubjects.find((s) => s.subjectKey === 'only-grant:1')).toEqual({
+		subjectKey: 'only-grant:1',
+		grantCount: 1,
+		roleIds: [],
+	})
+	expect(allSubjects.find((s) => s.subjectKey === 'user:00')).toEqual({
+		subjectKey: 'user:00',
+		grantCount: 1,
+		roleIds: [a!],
+	})
+
+	const filteredByQuery = await permissions.listPolicySubjects({ query: 'GRANT' })
+	expect(filteredByQuery.items.map((s) => s.subjectKey)).toEqual(['only-grant:1'])
+	const filteredByRole = await permissions.listPolicySubjects({ roleId: b! })
+	expect(filteredByRole.items).toHaveLength(27)
+	expect(filteredByRole.items.every((s) => s.roleIds.includes(b!))).toBe(true)
+
+	// Verify consumer sees multi-hop inheritance through A -> B -> C.
+	expect(await consumer.can('user:02', 'any')).toBe(true)
+	expect(await consumer.admin('user:02')).toBe(false)
+})

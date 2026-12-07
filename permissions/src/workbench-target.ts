@@ -25,25 +25,58 @@ export function workbenchAccess(
 
 type Input<M extends keyof PermissionsWorkbenchApi> = Parameters<PermissionsWorkbenchApi[M]>[0]
 
+interface CandidateAccess {
+	available(): boolean
+	search(
+		input: Input<'searchCandidatesDto'>,
+	): ReturnType<PermissionsWorkbenchApi['searchCandidatesDto']>
+}
+
 export class PermissionsWorkbenchTarget extends RpcTarget implements PermissionsWorkbenchApi {
 	readonly #permissions: Permissions
 	readonly #signal: AbortSignal
 	readonly #writable: boolean
+	readonly #candidates: CandidateAccess
 
-	constructor(permissions: Permissions, access: 'none' | 'read' | 'write', signal: AbortSignal) {
+	constructor(
+		permissions: Permissions,
+		access: 'none' | 'read' | 'write',
+		signal: AbortSignal,
+		candidates: CandidateAccess,
+	) {
 		super()
 		if (access === 'none') throw new Error('当前管理会话无权查看权限策略。')
 		signal.throwIfAborted()
 		this.#permissions = permissions
 		this.#signal = signal
 		this.#writable = access === 'write'
+		this.#candidates = candidates
 	}
 
 	accessDto() {
 		this.#signal.throwIfAborted()
-		const dto = { writable: this.#writable }
+		const dto = {
+			writable: this.#writable,
+			...(this.#candidates.available() && { candidates: true as const }),
+		}
 		assertWorkbenchDto(dto, 'Permissions access')
 		return dto
+	}
+
+	searchCandidatesDto(input: Input<'searchCandidatesDto'>) {
+		return this.#read(() => this.#candidates.search(input))
+	}
+
+	workspaceOverviewDto(input?: Input<'workspaceOverviewDto'>) {
+		return this.#read(() => this.#permissions.getWorkspaceOverview(input))
+	}
+
+	ownerPolicyDto(input: Input<'ownerPolicyDto'>) {
+		return this.#read(() => this.#permissions.getOwnerPolicy(input))
+	}
+
+	listPolicySubjectsDto(input?: Input<'listPolicySubjectsDto'>) {
+		return this.#read(() => this.#permissions.listPolicySubjects(input))
 	}
 
 	listActionsDto(input: Input<'listActionsDto'>) {
@@ -71,13 +104,30 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	}
 
 	listByScopeDto(input: Input<'listByScopeDto'>) {
-		return this.#read(() => this.#permissions.listByScope(input))
+		return this.#read(() => {
+			fields(input, ' scopeId definition key value cursor ', 'scope policy list')
+			return this.#permissions.listByScope(input)
+		})
 	}
 
 	explainDto(input: Input<'explainDto'>) {
 		return this.#read(() => {
 			fields(input, ' definition action subjectKey scopes ', 'permission test')
+			if (typeof input.action !== 'string') throw new TypeError('Invalid permission action')
 			return this.#permissions.explain({ ...input, signal: this.#signal })
+		})
+	}
+
+	batchExplainDto(input: Input<'batchExplainDto'>) {
+		return this.#read(() => {
+			fields(input, ' subjectKey scopes actions ', 'permission batch test')
+			if (Array.isArray(input.actions)) {
+				for (const entry of input.actions) {
+					fields(entry, ' definition action ', 'permission address')
+					if (typeof entry.action !== 'string') throw new TypeError('Invalid permission action')
+				}
+			}
+			return this.#permissions.batchExplain({ ...input, signal: this.#signal })
 		})
 	}
 
@@ -89,7 +139,17 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	}
 
 	applyChangesDto(input: Input<'applyChangesDto'>) {
-		return this.#write(() => this.#permissions.applyChanges(input))
+		return this.#write(() => {
+			fields(input, ' changes expectedRevision ', 'apply changes')
+			if (Array.isArray(input.changes)) {
+				for (const change of input.changes) {
+					if (change && typeof change === 'object' && 'target' in change) {
+						throw new TypeError('Unexpected policy change field: target')
+					}
+				}
+			}
+			return this.#permissions.applyChanges(input)
+		})
 	}
 
 	createRoleDto(input: Input<'createRoleDto'>) {
@@ -104,6 +164,10 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		return this.#write(() => this.#permissions.deleteRole(input))
 	}
 
+	setRoleParentsDto(input: Input<'setRoleParentsDto'>) {
+		return this.#write(() => this.#permissions.setRoleParents(input))
+	}
+
 	replaceSubjectRolesDto(input: Input<'replaceSubjectRolesDto'>) {
 		return this.#write(() => this.#permissions.replaceSubjectRoles(input))
 	}
@@ -113,7 +177,10 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	}
 
 	clearScopePolicyDto(input: Input<'clearScopePolicyDto'>) {
-		return this.#write(() => this.#permissions.clearScopePolicy(input))
+		return this.#write(() => {
+			fields(input, ' scopeId definition key value expectedRevision ', 'clear scope policy')
+			return this.#permissions.clearScopePolicy(input)
+		})
 	}
 
 	pruneExpiredDto(input: Input<'pruneExpiredDto'>) {

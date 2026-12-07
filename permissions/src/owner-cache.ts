@@ -178,8 +178,27 @@ export class OwnerCache {
 
 	roleDeleted(roleId: number): void {
 		this.#deleteRole(roleId)
+		this.rolesChanged(new Set([roleId]))
+	}
+
+	rolesDeleted(roleIds: ReadonlySet<number>): void {
+		for (const id of roleIds) this.#deleteRole(id)
+		this.rolesChanged(roleIds)
+	}
+
+	rolesChanged(roleIds: ReadonlySet<number>): void {
+		if (roleIds.size === 0) return
 		for (const [key, entry] of this.#subjects) {
-			if ('oversized' in entry || entry.referencedRoleIds.has(roleId)) this.#subjects.delete(key)
+			if ('oversized' in entry) {
+				this.#subjects.delete(key)
+				continue
+			}
+			for (const roleId of roleIds) {
+				if (entry.referencedRoleIds.has(roleId)) {
+					this.#subjects.delete(key)
+					break
+				}
+			}
 		}
 	}
 
@@ -236,6 +255,7 @@ export class OwnerCache {
 		read: (owners: readonly StoredOwner[]) => Promise<readonly OwnerFacts[]>,
 		verify: () => void,
 		signal: AbortSignal | undefined,
+		roleAncestors?: ReadonlyMap<number, readonly number[]>,
 	): Promise<CachedOwner[]> {
 		const misses: {
 			owner: StoredOwner
@@ -267,7 +287,9 @@ export class OwnerCache {
 				const facts = await read(batch.map(({ owner }) => owner))
 				const now = this.clock()
 				verify()
-				const entries = facts.map((rows, index) => this.compile(batch[index]!.key, rows, now))
+				const entries = facts.map((rows, index) =>
+					this.compile(batch[index]!.key, rows, now, roleAncestors),
+				)
 				verify()
 				for (const [index, { key }] of batch.entries()) this.#publish(key, entries[index]!)
 				return entries
@@ -295,11 +317,16 @@ export class OwnerCache {
 		return this.reads.wait(waiting, signal)
 	}
 
-	private compile(key: OwnerKey, rows: OwnerFacts, now: number): CachedOwner {
+	private compile(
+		key: OwnerKey,
+		rows: OwnerFacts,
+		now: number,
+		roleAncestors?: ReadonlyMap<number, readonly number[]>,
+	): CachedOwner {
 		const keySize = typeof key === 'string' ? 48 + 2 * key.length : 8
 		let compiled: OwnerIndex | undefined
 		if (rows.grants.length + rows.memberships.length <= MAX_OWNER_ROWS) {
-			compiled = compileOwner(rows.grants, rows.memberships, this.catalog, now)
+			compiled = compileOwner(rows.grants, rows.memberships, this.catalog, now, roleAncestors)
 			const size = compiled.size + keySize
 			if (size <= MAX_OWNER_BYTES && size <= this.#maxBytes) return { ...compiled, size }
 		}

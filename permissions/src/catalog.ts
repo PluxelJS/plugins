@@ -1,6 +1,9 @@
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import type { PermissionEngine } from '@pluxel/services/permissions'
-import { compareText } from './input.ts'
+
+function compareText(left: string, right: string): number {
+	return left < right ? -1 : left > right ? 1 : 0
+}
 
 const ACTION = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 
@@ -86,7 +89,7 @@ export class PermissionCatalog {
 		let maxOrdinal = -1
 		let actionAdded = false
 		for (const descriptor of current.actions()) {
-			const { definition, action, ordinal, defaultEffect, description } = descriptor
+			const { definition, action, ordinal, defaultEffect, description, scopes } = descriptor
 			if (ordinal > maxOrdinal) maxOrdinal = ordinal
 			let slot = this.#slots[ordinal]
 			if (slot?.descriptor !== descriptor) {
@@ -100,6 +103,7 @@ export class PermissionCatalog {
 					ordinal,
 					description,
 					defaultEffect,
+					...(scopes !== undefined ? { scopes } : {}),
 					defaultAllow: defaultEffect === 'allow',
 					word: ordinal >>> 5,
 					bit: 1 << (ordinal & 31),

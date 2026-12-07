@@ -1,79 +1,169 @@
 import { formatPluginDefinitionReference } from '@pluxel/core'
+import { formatScopeId } from '@pluxel/services/permissions'
 import { createWorkbenchRenderer, type WorkbenchQueryFamilyResource } from '@pluxel/workbench/react'
+import type {
+	PermissionAction,
+	PermissionOwner,
+	PermissionOwnerPolicy,
+	PermissionWorkspaceOverview,
+} from '../contracts.ts'
 import { PermissionsWorkbench, type PermissionsWorkbenchApi } from '../workbench.ts'
-import type { PermissionScope } from '../contracts.ts'
 
 type Input<M extends keyof PermissionsWorkbenchApi> = Parameters<PermissionsWorkbenchApi[M]>[0]
 type Refresh = { readonly refresh: number }
 
 export const managerScope = createWorkbenchRenderer(PermissionsWorkbench.manager)
+
 export const accessQuery = managerScope.query(({ api }) => ({
 	queryKey: ['permissions', 'access'],
 	queryFn: () => api.accessDto(),
-	staleTime: Infinity,
+	staleTime: 5_000,
 }))
 
-export const scopesQuery = managerScope.queryFamily(({ api }, refresh: number) => ({
-	queryKey: ['permissions', 'scopes', refresh],
-	queryFn: async () => {
-		const items: PermissionScope[] = []
-		let cursor: string | null = null
-		do {
-			const page: Awaited<ReturnType<PermissionsWorkbenchApi['listScopesDto']>> =
-				await api.listScopesDto(cursor ? { cursor } : {})
-			items.push(...page.items)
-			cursor = page.nextCursor
-		} while (cursor)
-		return items
-	},
-}))
-
-export const actionsQuery = managerScope.queryFamily(
-	({ api }, { refresh, ...input }: Input<'listActionsDto'> & Refresh) => ({
-		queryKey: ['permissions', 'actions', refresh, input],
-		queryFn: () => api.listActionsDto(input),
+export const workspaceOverviewQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Refresh & { readonly locale?: string },
+	PermissionWorkspaceOverview
+> = managerScope.queryFamily(
+	({ api }, { refresh, locale }: Refresh & { readonly locale?: string }) => ({
+		queryKey: ['permissions', 'workspace-overview', refresh, locale ?? null],
+		queryFn: () => api.workspaceOverviewDto(locale ? { locale } : {}),
 	}),
 )
 
-export const rolesQuery = managerScope.queryFamily(
-	({ api }, { refresh, ...input }: Input<'listRolesDto'> & Refresh) => ({
-		queryKey: ['permissions', 'roles', refresh, input],
-		queryFn: () => api.listRolesDto(input),
+export interface ActionCatalogSnapshot {
+	readonly catalogRevision: number
+	readonly items: readonly PermissionAction[]
+}
+
+function releaseCapnweb(value: unknown): void {
+	if (typeof value === 'object' && value !== null && Symbol.dispose in value) {
+		;(value as Disposable)[Symbol.dispose]()
+	}
+}
+
+export const allActionsQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Refresh & { readonly locale?: string },
+	ActionCatalogSnapshot
+> = managerScope.queryFamily(
+	({ api }, { refresh, locale }: Refresh & { readonly locale?: string }) => ({
+		queryKey: ['permissions', 'all-actions', refresh, locale ?? null],
+		queryFn: async () => {
+			const items: PermissionAction[] = []
+			let cursor: string | null = null
+			let catalogRevision = 0
+			do {
+				const page: Awaited<ReturnType<PermissionsWorkbenchApi['listActionsDto']>> =
+					await api.listActionsDto({
+						...(locale ? { locale } : {}),
+						...(cursor ? { cursor } : {}),
+						limit: 500,
+					})
+				try {
+					catalogRevision = page.catalogRevision
+					items.push(...page.items)
+					cursor = page.nextCursor
+				} finally {
+					releaseCapnweb(page)
+				}
+			} while (cursor)
+			return { catalogRevision, items }
+		},
 	}),
 )
 
-export const grantsQuery = managerScope.queryFamily(
-	({ api }, { refresh, ...input }: Input<'listGrantsDto'> & Refresh) => ({
+export const ownerPolicyQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Refresh & { readonly owner: PermissionOwner },
+	PermissionOwnerPolicy
+> = managerScope.queryFamily(
+	({ api }, { refresh, owner }: Refresh & { readonly owner: PermissionOwner }) => ({
 		queryKey: [
 			'permissions',
-			'grants',
+			'owner-policy',
 			refresh,
-			input.owner
-				? [
-						input.owner.kind,
-						input.owner.kind === 'role' ? input.owner.roleId : input.owner.subjectKey,
-					]
-				: null,
-			input.definition ? formatPluginDefinitionReference(input.definition) : null,
-			input.effect ?? null,
-			input.patternPrefix ?? null,
+			owner.kind,
+			owner.kind === 'role' ? owner.roleId : owner.subjectKey,
+		],
+		queryFn: () => api.ownerPolicyDto({ owner }),
+	}),
+)
+
+export const multiRolePoliciesQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Refresh & { readonly roleIds: readonly number[] },
+	readonly PermissionOwnerPolicy[]
+> = managerScope.queryFamily(
+	({ api }, { refresh, roleIds }: Refresh & { readonly roleIds: readonly number[] }) => {
+		const sorted = [...new Set(roleIds)].sort((a, b) => a - b)
+		return {
+			queryKey: ['permissions', 'multi-role-policies', refresh, sorted],
+			queryFn: async () => {
+				const results: PermissionOwnerPolicy[] = []
+				const fetched = await Promise.all(
+					sorted.map((roleId) => api.ownerPolicyDto({ owner: { kind: 'role', roleId } })),
+				)
+				for (const policy of fetched) {
+					try {
+						const item: PermissionOwnerPolicy = {
+							policyRevision: policy.policyRevision,
+							owner: policy.owner,
+							...(policy.role !== undefined ? { role: policy.role } : {}),
+							...(policy.isSuperSubject !== undefined
+								? { isSuperSubject: policy.isSuperSubject }
+								: {}),
+							directGrants: policy.directGrants,
+							inheritedGrants: policy.inheritedGrants,
+							memberships: policy.memberships,
+							childRoleIds: policy.childRoleIds,
+							truncated: policy.truncated,
+						}
+						results.push(item)
+					} finally {
+						releaseCapnweb(policy)
+					}
+				}
+				return results
+			},
+		}
+	},
+)
+
+export const policySubjectsQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	NonNullable<Input<'listPolicySubjectsDto'>> & Refresh,
+	Awaited<ReturnType<PermissionsWorkbenchApi['listPolicySubjectsDto']>>
+> = managerScope.queryFamily(
+	({ api }, { refresh, ...input }: NonNullable<Input<'listPolicySubjectsDto'>> & Refresh) => ({
+		queryKey: [
+			'permissions',
+			'policy-subjects',
+			refresh,
+			input.query ?? null,
+			input.roleId ?? null,
 			input.cursor ?? null,
 		],
-		queryFn: () => api.listGrantsDto(input),
+		queryFn: () => api.listPolicySubjectsDto(input),
 	}),
 )
 
-export const roleMembersQuery = managerScope.queryFamily(
-	({ api }, { refresh, ...input }: Input<'listRoleMembersDto'> & Refresh) => ({
-		queryKey: ['permissions', 'role-members', refresh, input],
-		queryFn: () => api.listRoleMembersDto(input),
-	}),
-)
-
-export const subjectRolesQuery = managerScope.queryFamily(
-	({ api }, { refresh, ...input }: Input<'listSubjectRolesDto'> & Refresh) => ({
-		queryKey: ['permissions', 'subject-roles', refresh, input],
-		queryFn: () => api.listSubjectRolesDto(input),
+export const candidatesQuery = managerScope.queryFamily(
+	({ api }, input: Input<'searchCandidatesDto'>) => ({
+		queryKey: [
+			'permissions',
+			'candidates',
+			input.kind,
+			input.kind === 'scope' ? (input.scopeId ?? formatScopeId(input.definition, input.key)) : null,
+			input.query,
+			input.limit,
+			input.action
+				? [formatPluginDefinitionReference(input.action.definition), input.action.action]
+				: null,
+			input.scopes?.map(({ definition, key, value }) => [formatScopeId(definition, key), value]) ??
+				[],
+		],
+		queryFn: () => api.searchCandidatesDto(input),
 	}),
 )
 
@@ -83,7 +173,14 @@ export const byScopeQuery: WorkbenchQueryFamilyResource<
 	Awaited<ReturnType<PermissionsWorkbenchApi['listByScopeDto']>>
 > = managerScope.queryFamily(
 	({ api }, { refresh, ...input }: Input<'listByScopeDto'> & Refresh) => ({
-		queryKey: ['permissions', 'by-scope', refresh, input],
+		queryKey: [
+			'permissions',
+			'by-scope',
+			refresh,
+			input.scopeId ?? formatScopeId(input.definition, input.key),
+			input.value,
+			input.cursor ?? null,
+		],
 		queryFn: () => api.listByScopeDto(input),
 	}),
 )
@@ -95,8 +192,44 @@ export const subjectRoleSummaryQuery = managerScope.queryFamily(
 			'subject-role-summary',
 			refresh,
 			input.subjectKey,
-			input.scopes?.map(({ key, value }) => [key, value]) ?? [],
+			input.scopes?.map(({ definition, key, value }) => [formatScopeId(definition, key), value]) ??
+				[],
 		],
 		queryFn: () => api.subjectRoleSummaryDto(input),
+	}),
+)
+
+export const grantsQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Input<'listGrantsDto'> & Refresh,
+	Awaited<ReturnType<PermissionsWorkbenchApi['listGrantsDto']>>
+> = managerScope.queryFamily(
+	({ api }, { refresh, ...input }: Input<'listGrantsDto'> & Refresh) => ({
+		queryKey: [
+			'permissions',
+			'grants',
+			refresh,
+			input.owner
+				? input.owner.kind === 'role'
+					? `role:${input.owner.roleId}`
+					: `subject:${input.owner.subjectKey}`
+				: null,
+			input.definition ? formatPluginDefinitionReference(input.definition) : null,
+			input.effect ?? null,
+			input.patternPrefix ?? null,
+			input.cursor ?? null,
+		],
+		queryFn: () => api.listGrantsDto(input),
+	}),
+)
+
+export const roleMembersQuery: WorkbenchQueryFamilyResource<
+	typeof PermissionsWorkbench.manager,
+	Input<'listRoleMembersDto'> & Refresh,
+	Awaited<ReturnType<PermissionsWorkbenchApi['listRoleMembersDto']>>
+> = managerScope.queryFamily(
+	({ api }, { refresh, ...input }: Input<'listRoleMembersDto'> & Refresh) => ({
+		queryKey: ['permissions', 'role-members', refresh, input.roleId, input.cursor ?? null],
+		queryFn: () => api.listRoleMembersDto(input),
 	}),
 )

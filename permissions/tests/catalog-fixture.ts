@@ -6,9 +6,12 @@ import {
 	type ScopeRegistration,
 } from '../../../packages/services/src/permissions/scope.ts'
 import type { Perm } from '../../../packages/services/src/permissions/token.ts'
-import type { ScopeDefinition } from '../../../packages/services/src/permissions/definition.ts'
+import type { ScopeDef } from '../../../packages/services/src/permissions/definition.ts'
 
-export { scope as fixtureScope } from '../../../packages/services/src/permissions/define.mts'
+export {
+	rootScope as fixtureScope,
+	scope as fixturePluginScope,
+} from '../../../packages/services/src/permissions/define.mts'
 export { createContext } from '../../../packages/services/src/permissions/context.ts'
 
 /** Supplies committed snapshots to the isolated policy engine and benchmark. */
@@ -24,10 +27,10 @@ export class CatalogFixture {
 		this.catalog = this.publish(0)
 	}
 
-	addScope<Value extends ScopeValue>(definition: ScopeDefinition<Value>): Perm.ScopeKey<Value> {
+	addScope<Value extends ScopeValue>(definition: ScopeDef<Value>): Perm.ScopeKey<Value> {
 		const registration = this.#registry.reserve(definition)
 		this.#registry.commit(registration)
-		this.#scopes.set(registration.name, registration)
+		this.#scopes.set(registration.scopeId, registration)
 		return registration.key
 	}
 

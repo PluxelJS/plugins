@@ -1,4 +1,5 @@
-const PAGE_SIZE = 50
+export const PAGE_SIZE = 50
+export const MAX_ACTION_PAGE_SIZE = 500
 
 export class PermissionPageError extends Error {
 	readonly code = 'CURSOR_STALE' as const
@@ -34,14 +35,15 @@ export function page<T, Out>(
 	items: readonly T[],
 	key: (item: T, index: number) => unknown,
 	project: (item: T) => Out,
+	pageSize: number = PAGE_SIZE,
 ) {
 	if (expected !== undefined && expected !== revision)
 		throw new PermissionPageError('Permissions changed between pages. Read the first page again.')
-	const visible = items.slice(0, PAGE_SIZE)
+	const visible = items.slice(0, pageSize)
 	return {
 		items: visible.map(project),
 		nextCursor:
-			items.length > PAGE_SIZE
+			items.length > pageSize
 				? JSON.stringify([query, revision, key(visible[visible.length - 1], visible.length - 1)])
 				: null,
 	}

@@ -96,12 +96,14 @@ function memoryStore(scopes: PermissionEngine.Scopes, counters: { reads: number 
 		async activate() {
 			return {
 				revision: 1,
+				nextRoleId: 5,
 				roles: [
-					{ roleId: 1, name: '@everyone', rank: null },
-					{ roleId: 2, name: 'Reader', rank: 2 },
-					{ roleId: 3, name: 'Editor', rank: 10 },
-					{ roleId: 4, name: 'Moderator', rank: 10 },
+					{ roleId: 1, name: '@everyone', rank: null, description: null },
+					{ roleId: 2, name: 'Reader', rank: 2, description: null },
+					{ roleId: 3, name: 'Editor', rank: 10, description: null },
+					{ roleId: 4, name: 'Moderator', rank: 10, description: null },
 				],
+				roleParents: [],
 			}
 		},
 		async readOwners(owners) {
@@ -118,12 +120,16 @@ function kernelFixture() {
 	const catalog = new CatalogFixture()
 	// Observe encoding on the native context, including newly created events.
 	function observeEncoding<Definition extends object>(declaration: Definition): Definition {
+		const meta = scopeDefinitions.get(declaration)!
 		const codec = definitionCodec(declaration)
 		scopeDefinitions.set(declaration, {
-			...codec,
-			encodeText(value) {
-				counters.encodes++
-				return codec.encodeText(value)
+			...meta,
+			codec: {
+				...codec,
+				encodeText(value) {
+					counters.encodes++
+					return codec.encodeText(value)
+				},
 			},
 		})
 		return declaration

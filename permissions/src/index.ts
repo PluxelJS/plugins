@@ -1,15 +1,21 @@
 import { BasePlugin, Plugin, defineServiceRef, type PluginContext } from '@pluxel/core'
+import { Result } from '@pluxel/core/better-result'
 import { PermissionEngine, PermissionEngineError, type Perm } from '@pluxel/services/permissions'
 import { Sqlite } from '@pluxel/services/sqlite'
 import type { Workbench } from '@pluxel/workbench'
-import { parseAction } from './catalog.ts'
+import { CandidateDirectory } from './candidates.ts'
 import { PermissionsConfig } from './config.ts'
 import {
-	BASE_ROLE_ID,
 	type PermissionAction,
 	type PermissionActionQuery,
+	type PermissionActionTarget,
 	type PermissionAddress,
+	type PermissionApplyReceipt,
+	type PermissionBatchExplainInput,
+	type PermissionBatchExplainResult,
+	type PermissionCandidateSource,
 	type PermissionCatalogPage,
+	type PermissionEditError,
 	type PermissionEditReceipt,
 	type PermissionEditResult,
 	type PermissionExplanation,
@@ -20,19 +26,26 @@ import {
 	type PermissionMembership,
 	type PermissionMembershipInput,
 	type PermissionMembershipKey,
+	type PermissionOwner,
+	type PermissionOwnerPolicy,
 	type PermissionPolicyPage,
+	type PermissionPolicySubject,
+	type PermissionPolicySubjectQuery,
 	type PermissionRequest,
 	type PermissionRole,
 	type PermissionRoleCreate,
 	type PermissionRoleEdit,
+	type PermissionRoleOverview,
+	type PermissionRoleParentsEdit,
 	type PermissionScope,
 	type PermissionScopeEntry,
-	type PermissionScopeResource,
+	type PermissionScopeFilter,
 	type PermissionSelector,
 	type PermissionStatus,
-	type PermissionSubjectRoleSummary,
 	type PermissionSubjectRequest,
+	type PermissionSubjectRoleSummary,
 	type PermissionVersionedEdit,
+	type PermissionWorkspaceOverview,
 	type PolicyChange,
 } from './contracts.ts'
 import { PermissionsDatabase } from './database.ts'
@@ -46,31 +59,37 @@ import {
 	InvalidPolicy,
 	isNativeContext,
 	permissionOwner,
-	requestKeys,
 	rank as rankValue,
+	requestKeys,
+	resolveActionTarget,
+	resolveBatchActionTarget,
+	resolveScopeFilter,
 	revision as expectedPolicyRevision,
 	roleId,
 	textKey,
 } from './input.ts'
 import {
+	batchExplain,
 	effectivePermissions,
 	explain,
+	ownerPolicy,
 	publicAction,
 	publicGrant,
 	publicMembership,
+	publicScope,
 	subjectRoleSummary,
 } from './inspection.ts'
-import { cursor, fetchPageSize, page, tuple } from './page.ts'
+import { cursor, fetchPageSize, MAX_ACTION_PAGE_SIZE, page, PAGE_SIZE, tuple } from './page.ts'
 import {
 	normalizeChange,
 	policyField,
 	requireExplicitRole,
 	requireRole,
+	resolveChanges,
 	storeSelector,
-	validateChanges,
 } from './policy-input.ts'
 import { PolicyStore, storedOwner } from './policy-store.ts'
-import { invalidPolicyResult, PermissionRuntime, publicRole } from './runtime.ts'
+import { invalidPolicyResult, PermissionRuntime } from './runtime.ts'
 import { PermissionsWorkbench } from './workbench.ts'
 
 export { PermissionsConfig } from './config.ts'
@@ -79,6 +98,7 @@ export type * from './contracts.ts'
 export { PermissionPageError } from './page.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
+const MAX_BATCH_EXPLAIN = 64
 type Paged = { readonly cursor?: string }
 type RoleTarget = { readonly roleId: number }
 type SubjectTarget = { readonly subjectKey: string }
@@ -101,9 +121,30 @@ function generation(info: NodeInfo) {
 	return state
 }
 
+function unwrapSingleChangeErr(error: PermissionEditError): PermissionEditError {
+	if (error.code !== 'INVALID_POLICY') return error
+	const stripped = error.field.replace(/^changes\[0\]\.?/, '')
+	return { ...error, field: stripped || error.field }
+}
+
+function unwrapSingleChangeError<T extends PermissionEditReceipt>(
+	result: PermissionEditResult<T>,
+): PermissionEditResult<T> {
+	return result.isErr() ? Result.err(unwrapSingleChangeErr(result.error)) : result
+}
+
+function actionPageLimit(value: unknown): number {
+	const parsed = integer(value, 'limit', 1)
+	if (parsed > MAX_ACTION_PAGE_SIZE) {
+		throw new TypeError(`limit must be a safe integer between 1 and ${MAX_ACTION_PAGE_SIZE}`)
+	}
+	return parsed
+}
+
 @Plugin({ displayName: 'Permissions' })
 export class Permissions extends BasePlugin {
 	private readonly config = this.configs.use(PermissionsConfig)
+	private readonly candidates = new CandidateDirectory()
 
 	protected override async init(): Promise<void> {
 		const slot = this.ctx.service(PermissionEngine)
@@ -115,6 +156,7 @@ export class Permissions extends BasePlugin {
 			warn: (message, cause) => this.ctx.logger.warn('{message}', { message, cause }),
 		})
 		this.ctx.effects.defer(() => runtime.stop(), { tag: 'permissions-runtime', phase: 'shutdown' })
+		this.ctx.effects.defer(() => this.candidates.stop(), { tag: 'permission-candidates' })
 		const decisions = slot.provide(runtime)
 		await runtime.start()
 		generations.set(this.ctx.pluginInfo, {
@@ -131,9 +173,19 @@ export class Permissions extends BasePlugin {
 					this,
 					workbenchAccess(principal, workbenchConfig),
 					signal,
+					{
+						available: () => this.candidates.available,
+						search: (query) =>
+							this.candidates.search(query, { principal, signal }, runtime.catalog.scopes),
+					},
 				)
 			},
 		})
+	}
+
+	/** Make a source available to authorized Workbench readers until disposed or the caller stops. */
+	registerCandidates(source: PermissionCandidateSource): () => void {
+		return this.candidates.register(source, this.ctx.caller ?? this.ctx)
 	}
 
 	/** Current adopted policy and catalog revisions. */
@@ -182,15 +234,32 @@ export class Permissions extends BasePlugin {
 		}
 	}
 
-	explain(input: PermissionAddress & PermissionRequest): Promise<PermissionExplanation> {
+	explain(input: PermissionActionTarget & PermissionRequest): Promise<PermissionExplanation> {
 		fields(input, ' definition action subjectKey scopes context signal ')
 		const { definition, action, ...request } = input
+		const target = resolveActionTarget({ definition, action })
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		return explain(
 			runtime,
-			definitionKey(definition),
-			parseAction(action),
-			requestKeys(runtime.catalog.scopes, request),
+			target.definitionKey,
+			target.name,
+			requestKeys(runtime.catalog.scopes, request as PermissionRequest),
+		)
+	}
+
+	batchExplain(input: PermissionBatchExplainInput): Promise<PermissionBatchExplainResult> {
+		fields(input, ' subjectKey scopes context signal actions ')
+		const { actions, ...request } = input
+		if (!Array.isArray(actions)) throw new TypeError('actions must be an array')
+		if (actions.length > MAX_BATCH_EXPLAIN) {
+			throw new TypeError(`batchExplain supports at most ${MAX_BATCH_EXPLAIN} actions`)
+		}
+		const targets = actions.map(resolveBatchActionTarget)
+		const runtime = generation(this.ctx.pluginInfo).runtime
+		return batchExplain(
+			runtime,
+			targets,
+			requestKeys(runtime.catalog.scopes, request as PermissionRequest),
 		)
 	}
 
@@ -233,29 +302,36 @@ export class Permissions extends BasePlugin {
 	async listActions(
 		input: PermissionActionQuery = {},
 	): Promise<PermissionCatalogPage<PermissionAction>> {
-		fields(input, ' definition query cursor locale ')
+		fields(input, ' definition query cursor locale limit ')
 		const definition = input.definition === undefined ? undefined : definitionKey(input.definition)
 		const search =
 			input.query === undefined || input.query === ''
 				? ''
 				: textKey(input.query, 'query').toLowerCase()
 		const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
+		const limit = input.limit === undefined ? PAGE_SIZE : actionPageLimit(input.limit)
 		const catalog = generation(this.ctx.pluginInfo).runtime.catalog
 		return this.catalogPage(
 			'actions',
-			[definition, search, locale],
+			limit === PAGE_SIZE ? [definition, search, locale] : [definition, search, locale, limit],
 			input.cursor,
 			catalog.listActions(definition, search),
 			(action) => publicAction(action, locale),
+			limit,
 		)
 	}
 
-	async listScopes(input: Paged = {}): Promise<PermissionCatalogPage<PermissionScope>> {
-		fields(input, ' cursor ')
+	async listScopes(
+		input: Paged & { readonly locale?: string } = {},
+	): Promise<PermissionCatalogPage<PermissionScope>> {
+		fields(input, ' cursor locale ')
+		const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
 		const scopes = generation(this.ctx.pluginInfo)
 			.runtime.catalog.scopes.list()
-			.toSorted((a, b) => compareText(a.key, b.key))
-		return this.catalogPage('scopes', [], input.cursor, scopes, (item) => item)
+			.toSorted((a, b) => compareText(a.scopeId, b.scopeId))
+		return this.catalogPage('scopes', [locale], input.cursor, scopes, (item) =>
+			publicScope(item, locale),
+		)
 	}
 
 	async listRoles(input: Paged = {}): Promise<PermissionPolicyPage<PermissionRole>> {
@@ -278,6 +354,93 @@ export class Permissions extends BasePlugin {
 				(role) => role,
 			),
 		}
+	}
+
+	listPolicySubjects(
+		input: PermissionPolicySubjectQuery = {},
+	): Promise<PermissionPolicyPage<PermissionPolicySubject>> {
+		fields(input, ' query roleId cursor ')
+		const search =
+			input.query === undefined || input.query === '' ? undefined : textKey(input.query, 'query')
+		const filterRoleId = input.roleId === undefined ? undefined : roleId(input.roleId)
+		const query = this.query('policy-subjects', search, filterRoleId)
+		const start = cursor(input.cursor, query, (value) => textKey(value, 'cursor subjectKey'))
+		const runtime = generation(this.ctx.pluginInfo).runtime
+		return runtime.stable(async (stamp) => {
+			const { revision, subjectKeys } = await runtime.read(stamp, () =>
+				runtime.store.listPolicySubjectKeys({
+					...(search !== undefined ? { query: search } : {}),
+					...(filterRoleId !== undefined ? { roleId: filterRoleId } : {}),
+					...(start?.after !== undefined ? { after: start.after } : {}),
+					limit: fetchPageSize,
+				}),
+			)
+			let items: readonly PermissionPolicySubject[] = []
+			if (subjectKeys.length > 0) {
+				const summaries = await runtime.read(stamp, () =>
+					runtime.store.readPolicySubjectSummaries(subjectKeys),
+				)
+				items = summaries.items
+			}
+			return {
+				policyRevision: revision,
+				...page(
+					query,
+					start?.revision,
+					revision,
+					items,
+					(item) => item.subjectKey,
+					(item) => item,
+				),
+			}
+		})
+	}
+
+	getWorkspaceOverview(
+		input: { readonly locale?: string } = {},
+	): Promise<PermissionWorkspaceOverview> {
+		fields(input, ' locale ')
+		const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
+		const runtime = generation(this.ctx.pluginInfo).runtime
+		return runtime.stable(async (stamp) => {
+			const { grantCounts, memberCounts } = await runtime.read(stamp, () =>
+				runtime.store.readRoleCounts(),
+			)
+			const sortedRoles = [...stamp.snapshot.roles.values()].sort((a, b) => a.roleId - b.roleId)
+			const roles: PermissionRoleOverview[] = []
+			for (const role of sortedRoles) {
+				roles.push({
+					roleId: role.roleId,
+					name: role.name,
+					rank: role.rank,
+					description: role.description,
+					isBase: role.isBase,
+					parentIds: role.parentIds,
+					grantCount: grantCounts.get(role.roleId) ?? 0,
+					memberCount: memberCounts.get(role.roleId) ?? 0,
+				})
+			}
+			const scopes = runtime.catalog.scopes
+				.list()
+				.toSorted((a, b) => compareText(a.scopeId, b.scopeId))
+				.map((item) => publicScope(item, locale))
+			return {
+				status: {
+					enforce: runtime.enforce,
+					policyRevision: stamp.policyRevision,
+					catalogRevision: stamp.catalogRevision,
+				},
+				roles,
+				scopes,
+			}
+		})
+	}
+
+	getOwnerPolicy(input: { readonly owner: PermissionOwner }): Promise<PermissionOwnerPolicy> {
+		fields(input, ' owner ')
+		const owner = permissionOwner(input.owner)
+		const runtime = generation(this.ctx.pluginInfo).runtime
+		return ownerPolicy(runtime, owner)
 	}
 
 	listGrants(input: PermissionGrantQuery = {}): Promise<PermissionPolicyPage<PermissionGrant>> {
@@ -326,12 +489,12 @@ export class Permissions extends BasePlugin {
 	}
 
 	listByScope(
-		input: PermissionScopeResource & Paged,
+		input: PermissionScopeFilter & Paged,
 	): Promise<PermissionPolicyPage<PermissionScopeEntry>> {
-		fields(input, ' key value cursor ')
+		fields(input, ' scope scopeId definition key value cursor ')
 		const { cursor: token, ...filter } = input
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const resource = runtime.catalog.scopes.resource(filter)
+		const resource = resolveScopeFilter(runtime.catalog.scopes, filter as PermissionScopeFilter)
 		const query = this.query('by-scope', resource)
 		const start = cursor(token, query, (value) => {
 			const [kind, id] = tuple(value, 2)
@@ -373,7 +536,7 @@ export class Permissions extends BasePlugin {
 
 	async applyChanges(
 		input: PermissionVersionedEdit & { readonly changes: readonly PolicyChange[] },
-	): Promise<PermissionEditResult> {
+	): Promise<PermissionEditResult<PermissionApplyReceipt>> {
 		fields(input, ' changes expectedRevision ')
 		const expected = expectedPolicyRevision(input.expectedRevision)
 		if (!Array.isArray(input.changes)) throw new TypeError('changes must be an array')
@@ -388,23 +551,33 @@ export class Permissions extends BasePlugin {
 			throw error
 		}
 		return runtime.mutate(expected, async (snapshot) => {
-			validateChanges(changes, runtime.catalog, snapshot, runtime.clock())
-			const result = await runtime.store.applyChanges(changes, snapshot.revision)
-			return { receipt: { policyRevision: result.revision }, affected: result.affected }
+			const resolved = resolveChanges(changes, runtime.catalog, snapshot, runtime.clock())
+			const result = await runtime.store.applyChanges(resolved.batch, snapshot.revision)
+			const receipt: PermissionApplyReceipt = resolved.createdRoles
+				? { policyRevision: result.revision, createdRoles: resolved.createdRoles }
+				: { policyRevision: result.revision }
+			return {
+				receipt,
+				nextRoleId: resolved.nextRoleId,
+				roles: resolved.nextRoles,
+				affected: result.affected,
+				deletedRoles: resolved.deletedRoles,
+				changedParentRoles: resolved.changedParentRoles,
+			}
 		})
 	}
 
 	setGrant(input: PermissionVersionedEdit & PermissionGrantInput): Promise<PermissionEditResult> {
 		fields(
 			input,
-			' owner definition pattern selector effect expiresAt expectedRevision allowInactive ',
+			' owner target definition pattern selector effect expiresAt expectedRevision allowInactive ',
 		)
 		const { expectedRevision, ...grant } = input
 		return this.applyChanges({ expectedRevision, changes: [{ kind: 'set-grant', ...grant }] })
 	}
 
 	revokeGrant(input: PermissionVersionedEdit & GrantTarget): Promise<PermissionEditResult> {
-		fields(input, ' grantId owner definition pattern selector expectedRevision ')
+		fields(input, ' grantId owner target definition pattern selector expectedRevision ')
 		const { expectedRevision, ...target } = input
 		const change: PolicyChange =
 			'grantId' in target
@@ -468,59 +641,82 @@ export class Permissions extends BasePlugin {
 		})
 	}
 
-	createRole(
+	async createRole(
 		input: PermissionRoleCreate,
 	): Promise<PermissionEditResult<PermissionEditReceipt & RoleTarget>> {
-		fields(input, ' name rank expectedRevision ')
+		fields(input, ' name rank description parentIds expectedRevision ')
 		const name = textKey(input.name, 'name')
-		const { rank = null } = input
-		const runtime = generation(this.ctx.pluginInfo).runtime
-		return runtime.mutate(expectedPolicyRevision(input.expectedRevision), async (snapshot) => {
-			const data = { name, rank: checkedRank(rank) }
-			const created = await runtime.store.createRole(data, snapshot.revision)
-			const role = { ...data, roleId: created.roleId }
-			const roles = new Map(snapshot.roles).set(role.roleId, publicRole(role))
-			return { roles, receipt: { policyRevision: created.revision, roleId: created.roleId } }
+		const expectedRevision = expectedPolicyRevision(input.expectedRevision)
+		let parents: readonly { readonly kind: 'role'; readonly roleId: number }[] | undefined
+		if (input.parentIds !== undefined) {
+			if (!Array.isArray(input.parentIds)) throw new TypeError('parentIds must be an array')
+			parents = input.parentIds.map((id) => ({ kind: 'role', roleId: roleId(id) }))
+		}
+		const result = await this.applyChanges({
+			expectedRevision,
+			changes: [
+				{
+					kind: 'create-role',
+					ref: 'created',
+					name,
+					...(input.rank !== undefined ? { rank: input.rank } : {}),
+					...(input.description !== undefined ? { description: input.description } : {}),
+					...(parents !== undefined ? { parents } : {}),
+				},
+			],
+		})
+		if (result.isErr()) return Result.err(unwrapSingleChangeErr(result.error))
+		return Result.ok({
+			policyRevision: result.value.policyRevision,
+			roleId: result.value.createdRoles!.created!,
 		})
 	}
 
-	updateRole(input: PermissionRoleEdit): Promise<PermissionEditResult> {
-		fields(input, ' roleId name rank expectedRevision ')
+	async updateRole(input: PermissionRoleEdit): Promise<PermissionEditResult> {
+		fields(input, ' roleId name rank description expectedRevision ')
 		const id = roleId(input.roleId)
 		const name = input.name === undefined ? undefined : textKey(input.name, 'name')
-		const { rank } = input
-		const runtime = generation(this.ctx.pluginInfo).runtime
-		return runtime.mutate(expectedPolicyRevision(input.expectedRevision), async (snapshot) => {
-			const previous = requireRole(snapshot, id, 'roleId')
-			const updated = {
-				roleId: id,
-				name: name ?? previous.name,
-				rank: rank === undefined ? previous.rank : checkedRank(rank),
-			}
-			if (previous.isBase && updated.rank !== null)
-				throw new InvalidPolicy('rank', 'Base role rank must be null')
-			if (updated.name === previous.name && updated.rank === previous.rank)
-				return { receipt: { policyRevision: snapshot.revision } }
-			const revision = await runtime.store.updateRole(updated, snapshot.revision)
-			return {
-				roles: new Map(snapshot.roles).set(id, publicRole(updated)),
-				receipt: { policyRevision: revision },
-			}
+		const expectedRevision = expectedPolicyRevision(input.expectedRevision)
+		const result = await this.applyChanges({
+			expectedRevision,
+			changes: [
+				{
+					kind: 'update-role',
+					roleId: id,
+					...(name !== undefined ? { name } : {}),
+					...(input.rank !== undefined ? { rank: input.rank } : {}),
+					...(input.description !== undefined ? { description: input.description } : {}),
+				},
+			],
 		})
+		return unwrapSingleChangeError(result)
 	}
 
-	deleteRole(input: PermissionVersionedEdit & RoleTarget): Promise<PermissionEditResult> {
+	async deleteRole(input: PermissionVersionedEdit & RoleTarget): Promise<PermissionEditResult> {
 		fields(input, ' roleId expectedRevision ')
 		const id = roleId(input.roleId)
-		const runtime = generation(this.ctx.pluginInfo).runtime
-		return runtime.mutate(expectedPolicyRevision(input.expectedRevision), async (snapshot) => {
-			if (id === BASE_ROLE_ID) throw new InvalidPolicy('roleId', 'Base role cannot be deleted')
-			if (!snapshot.roles.has(id)) return { receipt: { policyRevision: snapshot.revision } }
-			const revision = await runtime.store.deleteRole(id, snapshot.revision)
-			const roles = new Map(snapshot.roles)
-			roles.delete(id)
-			return { roles, deletedRole: id, receipt: { policyRevision: revision } }
+		const expectedRevision = expectedPolicyRevision(input.expectedRevision)
+		const result = await this.applyChanges({
+			expectedRevision,
+			changes: [{ kind: 'delete-role', roleId: id }],
 		})
+		return unwrapSingleChangeError(result)
+	}
+
+	async setRoleParents(input: PermissionRoleParentsEdit): Promise<PermissionEditResult> {
+		fields(input, ' roleId parentIds expectedRevision ')
+		const id = roleId(input.roleId)
+		const expectedRevision = expectedPolicyRevision(input.expectedRevision)
+		if (!Array.isArray(input.parentIds)) throw new TypeError('parentIds must be an array')
+		const parents = input.parentIds.map((parentId) => ({
+			kind: 'role' as const,
+			roleId: roleId(parentId),
+		}))
+		const result = await this.applyChanges({
+			expectedRevision,
+			changes: [{ kind: 'set-role-parents', role: { kind: 'role', roleId: id }, parents }],
+		})
+		return unwrapSingleChangeError(result)
 	}
 
 	clearSubjectPolicy(
@@ -536,12 +732,12 @@ export class Permissions extends BasePlugin {
 	}
 
 	clearScopePolicy(
-		input: PermissionVersionedEdit & PermissionScopeResource,
+		input: PermissionVersionedEdit & PermissionScopeFilter,
 	): Promise<PermissionEditResult> {
-		fields(input, ' key value expectedRevision ')
+		fields(input, ' scope scopeId definition key value expectedRevision ')
 		const { expectedRevision, ...filter } = input
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const resource = runtime.catalog.scopes.resource(filter)
+		const resource = resolveScopeFilter(runtime.catalog.scopes, filter as PermissionScopeFilter)
 		return runtime.mutate(expectedPolicyRevision(expectedRevision), async (snapshot) => {
 			const result = await runtime.store.clearScopePolicy(resource, snapshot.revision)
 			return { receipt: { policyRevision: result.revision }, affected: result.affected }
@@ -571,6 +767,7 @@ export class Permissions extends BasePlugin {
 		token: string | undefined,
 		rows: readonly T[],
 		project: (item: T) => Out,
+		pageSize: number = PAGE_SIZE,
 	): PermissionCatalogPage<Out> {
 		const query = this.query(kind, ...args)
 		const start = cursor(token, query, (value) => integer(value, 'cursor offset', 0))
@@ -582,9 +779,10 @@ export class Permissions extends BasePlugin {
 				query,
 				start?.revision,
 				catalogRevision,
-				rows.slice(offset, offset + fetchPageSize),
+				rows.slice(offset, offset + pageSize + 1),
 				(_item, index) => offset + index + 1,
 				project,
+				pageSize,
 			),
 		}
 	}
@@ -617,11 +815,4 @@ export class Permissions extends BasePlugin {
 			}
 		})
 	}
-}
-
-function checkedRank(value: number | null): number | null {
-	if (value === null) return null
-	if (!Number.isSafeInteger(value) || value < 0)
-		throw new InvalidPolicy('rank', 'Rank must be null or a nonnegative safe integer')
-	return value === 0 ? 0 : value
 }

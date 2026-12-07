@@ -204,6 +204,7 @@ export function compileOwner(
 	memberships: readonly MembershipFact[],
 	catalog: PermissionCatalog,
 	now: number,
+	roleAncestors?: ReadonlyMap<number, readonly number[]>,
 ): OwnerIndex {
 	const grouped = new Map<string, Map<number, GrantFact[]>>()
 	const grantBuckets: Bucket<CompactMask>[] = []
@@ -237,12 +238,26 @@ export function compileOwner(
 	}
 	for (const row of memberships) {
 		referencedRoleIds.add(row.roleId)
+		const ancestors = roleAncestors?.get(row.roleId)
+		if (ancestors) {
+			for (let index = 0; index < ancestors.length; index++)
+				referencedRoleIds.add(ancestors[index]!)
+		}
 		const expiresAt = expiry(row.expiresAt)
 		if (expiresAt <= now) continue
 		const selector = compileSelector(catalog.scopes, storedSelector(row.selectorJson))
-		if (selector)
+		if (selector) {
 			memberBuckets.push({ selector, expiresAt, value: { roleId: row.roleId, expiresAt } })
-		else hasUnregisteredScopes = true
+			if (ancestors) {
+				for (let index = 0; index < ancestors.length; index++) {
+					memberBuckets.push({
+						selector,
+						expiresAt,
+						value: { roleId: ancestors[index]!, expiresAt },
+					})
+				}
+			}
+		} else hasUnregisteredScopes = true
 	}
 
 	const index = buildIndex(grantBuckets, mergeMasks)

@@ -3,6 +3,7 @@ import { elysia } from '@pluxel/services/elysia'
 import {
 	createContext,
 	definePerm,
+	formatScopeId,
 	Perm,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
@@ -19,33 +20,18 @@ import { workbenchAccess } from '../src/workbench-target.ts'
 const reader = { provider: 'auth', subject: 'reader' } as const
 const writer = { provider: 'auth', subject: 'writer' } as const
 const whitelist = { readers: [reader], writers: [writer] }
-const guild = definePerm.scope('discord.guild', BigInt)
-const channel = definePerm.scope('discord.channel', Number)
 const bigId = 91023456789012345678901234n
 
 let translated = 0
-const actions = definePerm.actions({
-	export: {
-		action: 'report.export',
-		description: (locale) => {
-			translated++
-			if (locale === 'bad') throw new Error('invalid translation')
-			if (locale === 'malformed') return '\ud800'
-			return locale === 'zh-TW' ? '匯出報表' : 'Export reports'
-		},
-		defaultEffect: 'deny',
-	},
-	read: { action: 'report.read', description: 'Read\0summary', defaultEffect: 'allow' },
-})
-const project = definePerm.scope('scope', String)
 
 @Plugin()
 class WorkbenchReports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly targetGuild = this.perm.registerScope(guild)
-	private readonly targetChannel = this.perm.registerScope(channel)
-	readonly project = this.perm.registerScope(project)
-	private readonly actions = this.perm.registerActions(actions)
+	private readonly registered = this.perm.register(workbenchReportPerms)
+	private readonly targetGuild = this.registered.scopes.guild
+	private readonly targetChannel = this.registered.scopes.channel
+	readonly project = this.registered.scopes.project
+	private readonly actions = this.registered.actions
 
 	event(subjectKey: string) {
 		return createContext(subjectKey, {
@@ -60,6 +46,149 @@ class WorkbenchReports extends BasePlugin {
 		return this.perm.can(this.actions.export, context)
 	}
 }
+
+const workbenchReportPerms = definePerm.plugin(WorkbenchReports, {
+	scopes: {
+		guild: { key: 'discord.guild', type: BigInt },
+		channel: { key: 'discord.channel', type: Number },
+		project: { key: 'scope', type: String },
+	},
+	actions: {
+		export: {
+			action: 'report.export',
+			description: (locale?: string) => {
+				translated++
+				if (locale === 'bad') throw new Error('invalid translation')
+				if (locale === 'malformed') return '\ud800'
+				return locale === 'zh-TW' ? '匯出報表' : 'Export reports'
+			},
+			defaultEffect: 'deny',
+		},
+		read: { action: 'report.read', description: 'Read\0summary', defaultEffect: 'allow' },
+	},
+})
+const guild = workbenchReportPerms.scopes.guild
+
+@Plugin()
+class AlphaRoomPlugin extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(alphaRoomPerms)
+}
+
+const alphaRoomPerms = definePerm.plugin(AlphaRoomPlugin, {
+	scopes: { room: { key: 'room', type: String, label: 'Alpha Room' } },
+	actions: {
+		enter: {
+			action: 'room.enter',
+			description: 'Enter alpha room',
+			defaultEffect: 'deny',
+			scopes: ['room'],
+		},
+	},
+})
+
+@Plugin()
+class BetaRoomPlugin extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(betaRoomPerms)
+}
+
+const betaRoomPerms = definePerm.plugin(BetaRoomPlugin, {
+	scopes: { room: { key: 'room', type: String, label: 'Beta Room' } },
+	actions: {
+		enter: {
+			action: 'room.enter',
+			description: 'Enter beta room',
+			defaultEffect: 'deny',
+			scopes: ['room'],
+		},
+	},
+})
+
+@Plugin()
+class WorkbenchCandidateSource extends BasePlugin {
+	constructor(private readonly permissions: Permissions) {
+		super()
+	}
+
+	protected override init() {
+		this.permissions.registerCandidates((query, { principal, signal }) => {
+			signal.throwIfAborted()
+			if (query.kind === 'scope') {
+				if (query.scopeId === guild.scopeId) {
+					return {
+						items: [
+							{
+								kind: 'scope',
+								definition: WorkbenchReports.address(),
+								key: query.key,
+								value: String(bigId),
+								label: 'Guild A',
+							},
+						],
+					}
+				}
+				if (query.scopeId === alphaRoomPerms.scopes.room.scopeId) {
+					return {
+						items: [
+							{
+								kind: 'scope',
+								definition: AlphaRoomPlugin.address(),
+								key: 'room',
+								value: 'a-1',
+								label: 'Alpha #1',
+							},
+						],
+					}
+				}
+				if (query.scopeId === betaRoomPerms.scopes.room.scopeId) {
+					return {
+						items: [
+							{
+								kind: 'scope',
+								definition: BetaRoomPlugin.address(),
+								key: 'room',
+								value: 'b-1',
+								label: 'Beta #1',
+							},
+						],
+					}
+				}
+				return { items: [] }
+			}
+			return {
+				items:
+					query.query === 'Alice'
+						? [{ kind: 'subject', subjectKey: 'member:A', label: `Alice · ${principal.subject}` }]
+						: [],
+				hint: query.action?.action === 'report.export' ? 'Choose the exporting subject' : undefined,
+			}
+		})
+	}
+}
+
+@Plugin()
+class BulkCatalogPlugin extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+	private readonly registered = this.perm.registerActions(bulkActions)
+	get count() {
+		return Object.keys(this.registered).length
+	}
+}
+
+const bulkActions = definePerm.actions(
+	BulkCatalogPlugin,
+	Object.fromEntries(
+		Array.from({ length: 65 }, (_, i) => [
+			`a${i}`,
+			{
+				action: `bulk.act${String(i).padStart(2, '0')}`,
+				description: `Bulk action ${i}`,
+				defaultEffect: 'deny' as const,
+			},
+		]),
+	),
+)
 
 function openPermissions(host: TestHost<true>, principal: WorkbenchPrincipal = writer) {
 	return host.workbench.open({
@@ -81,6 +210,89 @@ it('selects read and write access by exact authenticated principal', () => {
 	expect(workbenchAccess(reader, whitelist)).toBe('read')
 	expect(workbenchAccess({ ...reader, provider: 'another' }, whitelist)).toBe('none')
 	expect(workbenchAccess(writer, {})).toBe('none')
+})
+
+it('searches authenticated candidates and applies their canonical subject and resource through the same editor', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		workbench: true,
+		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const permissions = await host.start(Permissions.nodeAddress(), {
+		initialConfig: { enforce: true, workbench: whitelist },
+	})
+	await host.start(WorkbenchReports.nodeAddress())
+	await host.start(WorkbenchCandidateSource.nodeAddress())
+	using reading = await openPermissions(host, reader)
+	using editing = await openPermissions(host)
+	await expect(openPermissions(host, { provider: 'auth', subject: 'other' })).rejects.toThrow(
+		/permission|access|denied|forbidden|session|unauthorized|workbench/i,
+	)
+	expect(await reading.api.accessDto()).toEqual({ writable: false, candidates: true })
+	const address = { definition: WorkbenchReports.nodeAddress().definition, action: 'report.export' }
+	const search = { kind: 'subject', query: ' Alice ', limit: 10, action: address } as const
+	await expect(reading.api.searchCandidatesDto({ ...search, limit: 41 })).rejects.toThrow(/limit/)
+	const found = await reading.api.searchCandidatesDto(search)
+	expect(found).toMatchObject({
+		items: [{ label: 'Alice · reader' }],
+		hint: 'Choose the exporting subject',
+	})
+	const scope = await editing.api.searchCandidatesDto({
+		kind: 'scope',
+		scopeId: guild.scopeId,
+		query: '',
+		limit: 10,
+	})
+	const [subject] = found.items
+	const [guildCandidate] = scope.items
+	if (subject?.kind !== 'subject' || guildCandidate?.kind !== 'scope')
+		throw new Error('Expected candidates')
+	expect(guildCandidate.value).toBe(String(bigId))
+	const edit = {
+		expectedRevision: permissions.status().policyRevision,
+		changes: [
+			{
+				kind: 'set-grant',
+				owner: { kind: 'subject', subjectKey: subject.subjectKey },
+				definition: address.definition,
+				pattern: address.action,
+				effect: 'allow',
+				selector: [
+					{
+						definition: guildCandidate.definition,
+						key: guildCandidate.key,
+						values: [guildCandidate.value],
+					},
+				],
+			},
+		],
+	} as const
+	await expect(reading.api.applyChangesDto(edit)).resolves.toMatchObject({
+		ok: false,
+		error: { code: 'FORBIDDEN' },
+	})
+	saved(await editing.api.applyChangesDto(edit))
+	const request = { ...address, subjectKey: subject.subjectKey }
+	await expect(
+		reading.api.explainDto({
+			...request,
+			scopes: [
+				{
+					definition: guildCandidate.definition,
+					key: guildCandidate.key,
+					value: guildCandidate.value,
+				},
+			],
+		}),
+	).resolves.toMatchObject({ allowed: true })
+	await expect(
+		reading.api.explainDto({
+			...request,
+			scopes: [{ definition: guildCandidate.definition, key: guildCandidate.key, value: '88' }],
+		}),
+	).resolves.toMatchObject({ allowed: false })
+	await host.stop(WorkbenchCandidateSource.nodeAddress())
+	await expect(reading.api.searchCandidatesDto(search)).resolves.toEqual({ items: [] })
 })
 
 it('round-trips multidimensional typed selectors, edits by stable IDs, and renders the decision facts through real RPC', async () => {
@@ -106,11 +318,27 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		ok: false,
 		error: { code: 'FORBIDDEN' },
 	})
+	const definition = WorkbenchReports.address()
 	const availableScopes = await read.listScopesDto({})
 	expect(availableScopes.items).toEqual([
-		{ key: 'discord.channel', codec: 'integerId' },
-		{ key: 'discord.guild', codec: 'bigintId' },
-		{ key: 'scope', codec: 'stringId' },
+		{
+			scopeId: formatScopeId(definition, 'discord.channel'),
+			definition,
+			key: 'discord.channel',
+			codec: 'integerId',
+		},
+		{
+			scopeId: formatScopeId(definition, 'discord.guild'),
+			definition,
+			key: 'discord.guild',
+			codec: 'bigintId',
+		},
+		{
+			scopeId: formatScopeId(definition, 'scope'),
+			definition,
+			key: 'scope',
+			codec: 'stringId',
+		},
 	])
 	expect(await read.listRolesDto({})).toMatchObject({
 		policyRevision: 0,
@@ -118,24 +346,27 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	})
 	const role = saved(await api.createRoleDto({ name: 'Editor', rank: 12, expectedRevision: 0 }))
 	const owner = { kind: 'role', roleId: role.roleId } as const
-	const definition = WorkbenchReports.address()
 	const selector = [
-		{ key: 'discord.guild', values: [String(bigId)] },
-		{ key: 'discord.channel', values: ['5'] },
+		{ definition, key: 'discord.guild', values: [String(bigId)] },
+		{ definition, key: 'discord.channel', values: ['5'] },
 	]
-	const scopes = selector.map(({ key, values }) => ({ key, value: values[0]! }))
+	const scopes = selector.map(({ definition: def, key, values }) => ({
+		definition: def,
+		key,
+		value: values[0]!,
+	}))
 	const input = { definition, subjectKey: 'member:A', action: 'report.export', scopes }
 	const badInput = { ...input, scopeKey: 'old' }
 	await expect(read.explainDto(badInput)).rejects.toThrow(/Unexpected.*scopeKey/)
 	await expect(
-		read.explainDto({ ...input, scopes: [{ key: 'discord.guild', value: '01' }] }),
+		read.explainDto({ ...input, scopes: [{ definition, key: 'discord.guild', value: '01' }] }),
 	).rejects.toThrow(/canonical decimal/)
 	await expect(
 		read.explainDto({
 			...input,
 			scopes: [
-				{ key: 'discord.guild', value: '1' },
-				{ key: 'discord.guild', value: '2' },
+				{ definition, key: 'discord.guild', value: '1' },
+				{ definition, key: 'discord.guild', value: '2' },
 			],
 		}),
 	).rejects.toThrow(/Duplicate|Conflicting/i)
@@ -211,7 +442,9 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	await expect(read.listActionsDto({ locale: 'malformed' })).rejects.toThrow(
 		/report\.export.*"malformed"/,
 	)
-	expect(await read.listByScopeDto({ key: 'discord.guild', value: String(bigId) })).toMatchObject({
+	expect(
+		await read.listByScopeDto({ definition, key: 'discord.guild', value: String(bigId) }),
+	).toMatchObject({
 		items: [{ kind: 'membership', membership: { membershipId, selector: [selector[0]!] } }],
 	})
 	expect(await read.listGrantsDto({ owner })).toMatchObject({ items: [{ grantId }] })
@@ -250,6 +483,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	)
 	saved(
 		await api.clearScopePolicyDto({
+			definition,
 			key: 'discord.guild',
 			value: String(bigId),
 			expectedRevision: policyRevision,
@@ -311,7 +545,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 				{ ...grant, expiresAt: firstExpiry },
 				{
 					...grant,
-					selector: [{ key: 'discord.channel', values: ['5'] }],
+					selector: [{ definition, key: 'discord.channel', values: ['5'] }],
 					expiresAt: until,
 				},
 			],
@@ -346,4 +580,296 @@ it('shows actual preview access separately from a temporary policy denial over W
 	})
 	const effective = await permissions.effectivePermissions({ context })
 	expect(effective.map((entry) => entry.action)).toEqual(['report.read'])
+})
+
+it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExplainDto, and atomic multi-op applyChangesDto', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		workbench: true,
+		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	await host.start(Permissions.nodeAddress(), {
+		initialConfig: { workbench: whitelist, superSubjects: ['member:root'] },
+	})
+	await host.start(WorkbenchReports.nodeAddress())
+	using reading = await openPermissions(host, reader)
+	using editing = await openPermissions(host)
+	const definition = WorkbenchReports.address()
+
+	// Read-only principal cannot mutate role parents or apply changes.
+	await expect(
+		reading.api.setRoleParentsDto({ roleId: 2, parentIds: [], expectedRevision: 0 }),
+	).resolves.toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+	await expect(
+		reading.api.applyChangesDto({ expectedRevision: 0, changes: [] }),
+	).resolves.toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+
+	// Atomic multi-op batch over Workbench RPC.
+	const created = saved(
+		await editing.api.applyChangesDto({
+			expectedRevision: 0,
+			changes: [
+				{
+					kind: 'create-role',
+					ref: 'helper',
+					name: 'Helper',
+					rank: 10,
+					description: 'Support team',
+				},
+				{
+					kind: 'create-role',
+					ref: 'mod',
+					name: 'Moderator',
+					rank: 30,
+					parents: [{ kind: 'new-role', ref: 'helper' }],
+				},
+				{
+					kind: 'set-grant',
+					owner: { kind: 'new-role', ref: 'helper' },
+					definition,
+					pattern: 'report.export',
+					effect: 'allow',
+				},
+				{
+					kind: 'assign-role',
+					subjectKey: 'member:alice',
+					roleRef: 'mod',
+				},
+				{
+					kind: 'set-grant',
+					owner: { kind: 'subject', subjectKey: 'member:alice' },
+					definition,
+					pattern: 'report.read',
+					effect: 'deny',
+				},
+			],
+		}),
+	)
+	const helperId = created.createdRoles!.helper!
+	const modId = created.createdRoles!.mod!
+
+	const overview = await reading.api.workspaceOverviewDto({ locale: 'en-US' })
+	expect(overview.status).toMatchObject({ enforce: true, policyRevision: 1 })
+	expect(overview.roles.find((r) => r.roleId === helperId)).toMatchObject({
+		name: 'Helper',
+		description: 'Support team',
+		grantCount: 1,
+		memberCount: 0,
+		parentIds: [],
+	})
+	expect(overview.roles.find((r) => r.roleId === modId)).toMatchObject({
+		name: 'Moderator',
+		grantCount: 0,
+		memberCount: 1,
+		parentIds: [helperId],
+	})
+
+	const modPolicy = await reading.api.ownerPolicyDto({ owner: { kind: 'role', roleId: modId } })
+	expect(modPolicy.role?.roleId).toBe(modId)
+	expect(modPolicy.directGrants).toHaveLength(0)
+	expect(modPolicy.inheritedGrants).toHaveLength(1)
+	expect(modPolicy.inheritedGrants[0]).toMatchObject({
+		fromRoleId: helperId,
+		viaRoleId: helperId,
+		grant: { pattern: 'report.export', effect: 'allow' },
+	})
+	expect(modPolicy.memberships).toHaveLength(1)
+
+	const alicePolicy = await reading.api.ownerPolicyDto({
+		owner: { kind: 'subject', subjectKey: 'member:alice' },
+	})
+	expect(alicePolicy.isSuperSubject).toBe(false)
+	expect(alicePolicy.directGrants).toHaveLength(1)
+	expect(alicePolicy.inheritedGrants).toHaveLength(1)
+	expect(alicePolicy.inheritedGrants[0]).toMatchObject({
+		fromRoleId: helperId,
+		viaRoleId: modId,
+	})
+
+	const rootPolicy = await reading.api.ownerPolicyDto({
+		owner: { kind: 'subject', subjectKey: 'member:root' },
+	})
+	expect(rootPolicy.isSuperSubject).toBe(true)
+
+	const subjects = await reading.api.listPolicySubjectsDto({ query: 'alice' })
+	expect(subjects.items).toEqual([{ subjectKey: 'member:alice', grantCount: 1, roleIds: [modId] }])
+
+	const batch = await reading.api.batchExplainDto({
+		subjectKey: 'member:alice',
+		actions: [
+			{ definition, action: 'report.export' },
+			{ definition, action: 'report.read' },
+		],
+	})
+	expect(batch.policyRevision).toBe(1)
+	expect(batch.results).toHaveLength(2)
+	expect(batch.results[0]).toMatchObject({
+		allowed: true,
+		source: { kind: 'grant', inheritedFromRoleId: modId },
+	})
+	expect(batch.results[1]).toMatchObject({
+		allowed: false,
+		decision: { allowed: false, reason: 'explicit-deny' },
+	})
+
+	// Unlink parent via setRoleParentsDto and verify immediate effect in batchExplainDto.
+	saved(
+		await editing.api.setRoleParentsDto({
+			roleId: modId,
+			parentIds: [],
+			expectedRevision: 1,
+		}),
+	)
+	const afterUnlink = await reading.api.batchExplainDto({
+		subjectKey: 'member:alice',
+		actions: [{ definition, action: 'report.export' }],
+	})
+	expect(afterUnlink.policyRevision).toBe(2)
+	expect(afterUnlink.results[0]!.allowed).toBe(false)
+})
+
+it('supports optional limit (1..500) on listActions with cursor safety and default 50', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		workbench: true,
+		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const permissions = await host.start(Permissions.nodeAddress(), {
+		initialConfig: { enforce: true, workbench: whitelist },
+	})
+	await host.start(BulkCatalogPlugin.nodeAddress())
+
+	// Default limit remains 50
+	const defaultPage1 = await permissions.listActions()
+	expect(defaultPage1.items).toHaveLength(50)
+	expect(defaultPage1.nextCursor).not.toBeNull()
+	const defaultPage2 = await permissions.listActions({ cursor: defaultPage1.nextCursor! })
+	expect(defaultPage2.items).toHaveLength(15)
+	expect(defaultPage2.nextCursor).toBeNull()
+
+	// Custom large limit loads all 65 in a single page
+	const largePage = await permissions.listActions({ limit: 500 })
+	expect(largePage.items).toHaveLength(65)
+	expect(largePage.nextCursor).toBeNull()
+
+	// Small custom limit paginates cleanly and rejects cursor reused with a different limit
+	const smallPage1 = await permissions.listActions({ limit: 20 })
+	expect(smallPage1.items).toHaveLength(20)
+	expect(smallPage1.nextCursor).not.toBeNull()
+	await expect(
+		permissions.listActions({ limit: 30, cursor: smallPage1.nextCursor! }),
+	).rejects.toThrow(/cursor/i)
+	const smallPage2 = await permissions.listActions({ limit: 20, cursor: smallPage1.nextCursor! })
+	expect(smallPage2.items).toHaveLength(20)
+
+	// Invalid limit values rejected
+	await expect(permissions.listActions({ limit: 0 })).rejects.toThrow(TypeError)
+	await expect(permissions.listActions({ limit: 501 })).rejects.toThrow(TypeError)
+	await expect(permissions.listActions({ limit: 1.5 })).rejects.toThrow(TypeError)
+})
+
+it('separates candidates and scope RPC operations for two plugins sharing the same local scope key', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		workbench: true,
+		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	await host.start(Permissions.nodeAddress(), {
+		initialConfig: { enforce: true, workbench: whitelist },
+	})
+	await host.start([
+		AlphaRoomPlugin.nodeAddress(),
+		BetaRoomPlugin.nodeAddress(),
+		WorkbenchCandidateSource.nodeAddress(),
+	])
+	using editing = await openPermissions(host)
+	const api = editing.api
+
+	// Search by scopeId and by definition + key produce separate candidates for Alpha vs Beta.
+	const alphaScopeId = formatScopeId(AlphaRoomPlugin.address(), 'room')
+	const betaScopeId = formatScopeId(BetaRoomPlugin.address(), 'room')
+	const alphaById = await api.searchCandidatesDto({
+		kind: 'scope',
+		scopeId: alphaScopeId,
+		query: '',
+		limit: 10,
+	})
+	expect(alphaById.items).toEqual([
+		{
+			kind: 'scope',
+			definition: AlphaRoomPlugin.address(),
+			key: 'room',
+			value: 'a-1',
+			label: 'Alpha #1',
+		},
+	])
+	const betaByDefKey = await api.searchCandidatesDto({
+		kind: 'scope',
+		definition: BetaRoomPlugin.address(),
+		key: 'room',
+		query: '',
+		limit: 10,
+	})
+	expect(betaByDefKey.items).toEqual([
+		{
+			kind: 'scope',
+			definition: BetaRoomPlugin.address(),
+			key: 'room',
+			value: 'b-1',
+			label: 'Beta #1',
+		},
+	])
+
+	// Apply grants for both plugins via RPC DTOs and verify listByScopeDto / clearScopePolicyDto isolation.
+	saved(
+		await api.applyChangesDto({
+			expectedRevision: 0,
+			changes: [
+				{
+					kind: 'set-grant',
+					owner: { kind: 'subject', subjectKey: 'user:1' },
+					definition: AlphaRoomPlugin.address(),
+					pattern: 'room.enter',
+					effect: 'allow',
+					selector: [{ definition: AlphaRoomPlugin.address(), key: 'room', values: ['a-1'] }],
+				},
+				{
+					kind: 'set-grant',
+					owner: { kind: 'subject', subjectKey: 'user:1' },
+					definition: BetaRoomPlugin.address(),
+					pattern: 'room.enter',
+					effect: 'allow',
+					selector: [{ definition: BetaRoomPlugin.address(), key: 'room', values: ['a-1'] }],
+				},
+			],
+		}),
+	)
+	const alphaScopeRows = await api.listByScopeDto({ scopeId: alphaScopeId, value: 'a-1' })
+	const betaScopeRows = await api.listByScopeDto({
+		definition: BetaRoomPlugin.address(),
+		key: 'room',
+		value: 'a-1',
+	})
+	expect(alphaScopeRows.items).toHaveLength(1)
+	expect(betaScopeRows.items).toHaveLength(1)
+	expect(alphaScopeRows.items[0]).toMatchObject({
+		kind: 'grant',
+		grant: { definition: AlphaRoomPlugin.address() },
+	})
+	expect(betaScopeRows.items[0]).toMatchObject({
+		kind: 'grant',
+		grant: { definition: BetaRoomPlugin.address() },
+	})
+
+	saved(
+		await api.clearScopePolicyDto({
+			scopeId: alphaScopeId,
+			value: 'a-1',
+			expectedRevision: 1,
+		}),
+	)
+	const alphaAfterClear = await api.listByScopeDto({ scopeId: alphaScopeId, value: 'a-1' })
+	const betaAfterClear = await api.listByScopeDto({ scopeId: betaScopeId, value: 'a-1' })
+	expect(alphaAfterClear.items).toEqual([])
+	expect(betaAfterClear.items).toHaveLength(1)
 })

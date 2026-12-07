@@ -1,7 +1,7 @@
 {
 	"version": "6",
 	"dialect": "sqlite",
-	"id": "b306a807-d86a-4692-88d7-40ad3ad101ee",
+	"id": "6d62f388-64e2-436a-9403-4057c4ffb5d3",
 	"prevId": "00000000-0000-0000-0000-000000000000",
 	"tables": {
 		"permission_grants": {
@@ -153,7 +153,7 @@
 				},
 				"permission_grant_scope_valid": {
 					"name": "permission_grant_scope_valid",
-					"value": "\n\t\t\tcase when json_array_length(\"permission_grants\".\"selector_json\") = 1 and json_array_length(\"permission_grants\".\"selector_json\", '$[0].values') = 1\n\t\t\t\tthen \"permission_grants\".\"primary_scope_key\" is not null and \"permission_grants\".\"primary_scope_val\" is not null\n\t\t\t\t\tand typeof(\"permission_grants\".\"primary_scope_key\") = 'text' and \"permission_grants\".\"primary_scope_key\" <> '' and instr(\"permission_grants\".\"primary_scope_key\", char(0)) = 0 and typeof(\"permission_grants\".\"primary_scope_val\") = 'text' and \"permission_grants\".\"primary_scope_val\" <> '' and instr(\"permission_grants\".\"primary_scope_val\", char(0)) = 0\n\t\t\t\t\tand \"permission_grants\".\"primary_scope_key\" = json_extract(\"permission_grants\".\"selector_json\", '$[0].key')\n\t\t\t\t\tand \"permission_grants\".\"primary_scope_val\" = json_extract(\"permission_grants\".\"selector_json\", '$[0].values[0]')\n\t\t\t\telse \"permission_grants\".\"primary_scope_key\" is null and \"permission_grants\".\"primary_scope_val\" is null\n\t\t\tend\n\t\t"
+					"value": "\n\t\t\tcase when json_array_length(\"permission_grants\".\"selector_json\") = 1 and json_array_length(\"permission_grants\".\"selector_json\", '$[0].values') = 1\n\t\t\t\tthen \"permission_grants\".\"primary_scope_key\" is not null and \"permission_grants\".\"primary_scope_val\" is not null\n\t\t\t\t\tand typeof(\"permission_grants\".\"primary_scope_key\") = 'text' and \"permission_grants\".\"primary_scope_key\" <> '' and instr(\"permission_grants\".\"primary_scope_key\", char(0)) = 0 and typeof(\"permission_grants\".\"primary_scope_val\") = 'text' and \"permission_grants\".\"primary_scope_val\" <> '' and instr(\"permission_grants\".\"primary_scope_val\", char(0)) = 0\n\t\t\t\t\tand \"permission_grants\".\"primary_scope_key\" = case\n\t\t\t\t\t\twhen json_extract(\"permission_grants\".\"selector_json\", '$[0].definition') is not null\n\t\t\t\t\t\tthen json_extract(\"permission_grants\".\"selector_json\", '$[0].definition') || '#' || json_extract(\"permission_grants\".\"selector_json\", '$[0].key')\n\t\t\t\t\t\telse json_extract(\"permission_grants\".\"selector_json\", '$[0].key')\n\t\t\t\t\tend\n\t\t\t\t\tand \"permission_grants\".\"primary_scope_val\" = json_extract(\"permission_grants\".\"selector_json\", '$[0].values[0]')\n\t\t\t\telse \"permission_grants\".\"primary_scope_key\" is null and \"permission_grants\".\"primary_scope_val\" is null\n\t\t\tend\n\t\t"
 				},
 				"permission_grant_expiry_valid": {
 					"name": "permission_grant_expiry_valid",
@@ -286,11 +286,78 @@
 				},
 				"permission_membership_scope_valid": {
 					"name": "permission_membership_scope_valid",
-					"value": "\n\t\t\tcase when json_array_length(\"permission_memberships\".\"selector_json\") = 1 and json_array_length(\"permission_memberships\".\"selector_json\", '$[0].values') = 1\n\t\t\t\tthen \"permission_memberships\".\"primary_scope_key\" is not null and \"permission_memberships\".\"primary_scope_val\" is not null\n\t\t\t\t\tand typeof(\"permission_memberships\".\"primary_scope_key\") = 'text' and \"permission_memberships\".\"primary_scope_key\" <> '' and instr(\"permission_memberships\".\"primary_scope_key\", char(0)) = 0 and typeof(\"permission_memberships\".\"primary_scope_val\") = 'text' and \"permission_memberships\".\"primary_scope_val\" <> '' and instr(\"permission_memberships\".\"primary_scope_val\", char(0)) = 0\n\t\t\t\t\tand \"permission_memberships\".\"primary_scope_key\" = json_extract(\"permission_memberships\".\"selector_json\", '$[0].key')\n\t\t\t\t\tand \"permission_memberships\".\"primary_scope_val\" = json_extract(\"permission_memberships\".\"selector_json\", '$[0].values[0]')\n\t\t\t\telse \"permission_memberships\".\"primary_scope_key\" is null and \"permission_memberships\".\"primary_scope_val\" is null\n\t\t\tend\n\t\t"
+					"value": "\n\t\t\tcase when json_array_length(\"permission_memberships\".\"selector_json\") = 1 and json_array_length(\"permission_memberships\".\"selector_json\", '$[0].values') = 1\n\t\t\t\tthen \"permission_memberships\".\"primary_scope_key\" is not null and \"permission_memberships\".\"primary_scope_val\" is not null\n\t\t\t\t\tand typeof(\"permission_memberships\".\"primary_scope_key\") = 'text' and \"permission_memberships\".\"primary_scope_key\" <> '' and instr(\"permission_memberships\".\"primary_scope_key\", char(0)) = 0 and typeof(\"permission_memberships\".\"primary_scope_val\") = 'text' and \"permission_memberships\".\"primary_scope_val\" <> '' and instr(\"permission_memberships\".\"primary_scope_val\", char(0)) = 0\n\t\t\t\t\tand \"permission_memberships\".\"primary_scope_key\" = case\n\t\t\t\t\t\twhen json_extract(\"permission_memberships\".\"selector_json\", '$[0].definition') is not null\n\t\t\t\t\t\tthen json_extract(\"permission_memberships\".\"selector_json\", '$[0].definition') || '#' || json_extract(\"permission_memberships\".\"selector_json\", '$[0].key')\n\t\t\t\t\t\telse json_extract(\"permission_memberships\".\"selector_json\", '$[0].key')\n\t\t\t\t\tend\n\t\t\t\t\tand \"permission_memberships\".\"primary_scope_val\" = json_extract(\"permission_memberships\".\"selector_json\", '$[0].values[0]')\n\t\t\t\telse \"permission_memberships\".\"primary_scope_key\" is null and \"permission_memberships\".\"primary_scope_val\" is null\n\t\t\tend\n\t\t"
 				},
 				"permission_membership_expiry_valid": {
 					"name": "permission_membership_expiry_valid",
 					"value": "\"permission_memberships\".\"expires_at\" is null or (typeof(\"permission_memberships\".\"expires_at\") = 'integer' and \"permission_memberships\".\"expires_at\" between 0 and 9007199254740991)"
+				}
+			}
+		},
+		"permission_role_parents": {
+			"name": "permission_role_parents",
+			"columns": {
+				"child_role_id": {
+					"name": "child_role_id",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"parent_role_id": {
+					"name": "parent_role_id",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				}
+			},
+			"indexes": {
+				"idx_role_parents_by_parent": {
+					"name": "idx_role_parents_by_parent",
+					"columns": ["parent_role_id", "child_role_id"],
+					"isUnique": false
+				}
+			},
+			"foreignKeys": {
+				"permission_role_parents_child_role_id_permission_roles_role_id_fk": {
+					"name": "permission_role_parents_child_role_id_permission_roles_role_id_fk",
+					"tableFrom": "permission_role_parents",
+					"tableTo": "permission_roles",
+					"columnsFrom": ["child_role_id"],
+					"columnsTo": ["role_id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				},
+				"permission_role_parents_parent_role_id_permission_roles_role_id_fk": {
+					"name": "permission_role_parents_parent_role_id_permission_roles_role_id_fk",
+					"tableFrom": "permission_role_parents",
+					"tableTo": "permission_roles",
+					"columnsFrom": ["parent_role_id"],
+					"columnsTo": ["role_id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {
+				"permission_role_parents_child_role_id_parent_role_id_pk": {
+					"columns": ["child_role_id", "parent_role_id"],
+					"name": "permission_role_parents_child_role_id_parent_role_id_pk"
+				}
+			},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"permission_role_parent_child_valid": {
+					"name": "permission_role_parent_child_valid",
+					"value": "\"permission_role_parents\".\"child_role_id\" > 1 and typeof(\"permission_role_parents\".\"child_role_id\") = 'integer' and \"permission_role_parents\".\"child_role_id\" between 2 and 9007199254740991"
+				},
+				"permission_role_parent_parent_valid": {
+					"name": "permission_role_parent_parent_valid",
+					"value": "\"permission_role_parents\".\"parent_role_id\" > 1 and typeof(\"permission_role_parents\".\"parent_role_id\") = 'integer' and \"permission_role_parents\".\"parent_role_id\" between 2 and 9007199254740991"
+				},
+				"permission_role_parent_distinct": {
+					"name": "permission_role_parent_distinct",
+					"value": "\"permission_role_parents\".\"child_role_id\" <> \"permission_role_parents\".\"parent_role_id\""
 				}
 			}
 		},
@@ -302,7 +369,7 @@
 					"type": "integer",
 					"primaryKey": true,
 					"notNull": true,
-					"autoincrement": true
+					"autoincrement": false
 				},
 				"name": {
 					"name": "name",
@@ -314,6 +381,13 @@
 				"rank": {
 					"name": "rank",
 					"type": "integer",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"description": {
+					"name": "description",
+					"type": "text",
 					"primaryKey": false,
 					"notNull": false,
 					"autoincrement": false
@@ -335,6 +409,10 @@
 				"permission_role_rank_valid": {
 					"name": "permission_role_rank_valid",
 					"value": "\"permission_roles\".\"rank\" is null or (\"permission_roles\".\"role_id\" > 1 and typeof(\"permission_roles\".\"rank\") = 'integer' and \"permission_roles\".\"rank\" between 0 and 9007199254740991)"
+				},
+				"permission_role_description_valid": {
+					"name": "permission_role_description_valid",
+					"value": "\"permission_roles\".\"description\" is null or (typeof(\"permission_roles\".\"description\") = 'text' and \"permission_roles\".\"description\" <> '' and instr(\"permission_roles\".\"description\", char(0)) = 0)"
 				}
 			}
 		},
@@ -361,6 +439,13 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false
+				},
+				"next_role_id": {
+					"name": "next_role_id",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
 				}
 			},
 			"indexes": {},
@@ -379,6 +464,10 @@
 				"policy_writer_epoch_valid": {
 					"name": "policy_writer_epoch_valid",
 					"value": "typeof(\"policy_state\".\"writer_epoch\") = 'integer' and \"policy_state\".\"writer_epoch\" between 0 and 9007199254740991"
+				},
+				"policy_next_role_id_valid": {
+					"name": "policy_next_role_id_valid",
+					"value": "typeof(\"policy_state\".\"next_role_id\") = 'integer' and \"policy_state\".\"next_role_id\" between 2 and 9007199254740991"
 				}
 			}
 		}

@@ -4,6 +4,7 @@ import {
 	allOf,
 	createContext,
 	definePerm,
+	formatScopeId,
 	Perm,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
@@ -25,13 +26,9 @@ vi.mock('../src/workbench-target.ts', () => {
 	throw new Error('A headless Permissions node loaded the Workbench RPC target')
 })
 
-const guildDefinition = definePerm.scope('discord.guild', BigInt)
-const projectDefinition = definePerm.scope('scope', String)
+const guildDefinition = definePerm.rootScope('discord.guild', BigInt)
+const projectDefinition = definePerm.rootScope('scope', String)
 const describeRead = vi.fn(() => 'Read summary')
-const reportActions = definePerm.actions({
-	export: { action: 'report.export', description: 'Export details', defaultEffect: 'deny' },
-	read: { action: 'report.read', description: describeRead, defaultEffect: 'allow' },
-})
 const guildId = 99123456789123456789123n
 const subjectKey = 'member:A'
 const subject = { kind: 'subject', subjectKey } as const
@@ -53,22 +50,42 @@ class Reports extends BasePlugin {
 	}
 }
 
+const reportActions = definePerm.actions(Reports, {
+	export: { action: 'report.export', description: 'Export details', defaultEffect: 'deny' },
+	read: { action: 'report.read', description: describeRead, defaultEffect: 'allow' },
+})
+
 @Plugin()
 class AnotherReports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly handle = this.perm.registerActions(reportActions).export
+	private readonly handle = this.perm.registerActions(anotherReportActions).export
 
 	can(key: string) {
 		return this.perm.can(this.handle, createContext(key))
 	}
 }
 
+const anotherReportActions = definePerm.actions(AnotherReports, {
+	export: { action: 'report.export', description: 'Export details', defaultEffect: 'deny' },
+	read: { action: 'report.read', description: describeRead, defaultEffect: 'allow' },
+})
+
 @Plugin()
 class DiscordScopes extends BasePlugin {
-	readonly guild = this.ctx.service(Perm).registerScope(guildDefinition)
+	readonly guild = this.ctx.service(Perm).registerScope(discordPluginGuild)
+}
+
+const discordPluginGuild = definePerm.scope(DiscordScopes, 'discord.guild', BigInt)
+
+@Plugin()
+class ManyActions extends BasePlugin {
+	protected override init() {
+		this.ctx.service(Perm).registerActions(manyActions)
+	}
 }
 
 const manyActions = definePerm.actions(
+	ManyActions,
 	Object.fromEntries(
 		Array.from({ length: 55 }, (_, index) => [
 			`action${index}`,
@@ -80,12 +97,6 @@ const manyActions = definePerm.actions(
 		]),
 	),
 )
-@Plugin()
-class ManyActions extends BasePlugin {
-	protected override init() {
-		this.ctx.service(Perm).registerActions(manyActions)
-	}
-}
 
 const definition = () => Reports.address()
 const request = { subjectKey }
@@ -146,8 +157,8 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	expect(await reports.can(createContext('island:admin'))).toBe(false)
 	expect(await isolated.can(createContext('island:admin'))).toBe(true)
 	expect(await other.can(subjectKey)).toBe(false)
-	await expect(async () => sibling.can(event, reports.exportAction)).rejects.toThrow(TypeError)
-	await expect(async () => isolated.can(event, reports.exportAction)).rejects.toThrow(TypeError)
+	expect(await sibling.can(event, reports.exportAction)).toBe(true)
+	expect(await isolated.can(event, reports.exportAction)).toBe(false)
 	await expect(async () => reports.can(event, Object.freeze({}) as Perm.Handle)).rejects.toThrow(
 		TypeError,
 	)
@@ -157,7 +168,7 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	await expect(async () => permissions.access(otherContext)).rejects.toThrow(TypeError)
 	const view = await reports.access(event)
 	const byAddress = await permissions.access(event)
-	expect(() => view.can(sibling.exportAction)).toThrow(TypeError)
+	expect(view.can(sibling.exportAction)).toBe(true)
 	expect(view.can(reports.exportAction)).toBe(true)
 	expect(byAddress.can(address)).toBe(true)
 	expect(byAddress.can({ ...address, definition: AnotherReports.address() })).toBe(false)
@@ -174,7 +185,7 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	expect(await permissions.can(address, event)).toBe(false)
 	expect(await permissions.listActions({ definition: definition() })).toMatchObject({ items: [] })
 	const fresh = await host.start(consumer)
-	await expect(async () => fresh.can(event, oldHandle)).rejects.toThrow(TypeError)
+	expect(await fresh.can(event, oldHandle)).toBe(true)
 	expect(await fresh.can(event)).toBe(true)
 	const returned = await permissions.access(event)
 	expect(returned.can(address)).toBe(true)
@@ -275,9 +286,9 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 	const node = Permissions.nodeAddress()
 	{
 		await using host = await hostFor(dir.path)
-		await host.start([node, Reports.nodeAddress()])
+		await host.start([node, Reports.nodeAddress(), DiscordScopes.nodeAddress()])
 		const permissions = host.require(node)
-		const guild = host.rootPerm.registerScope(guildDefinition)
+		const guild = discordPluginGuild
 		const role = saved(
 			await permissions.createRole({ name: 'Moderator', rank: 42, expectedRevision: 0 }),
 		)
@@ -333,25 +344,21 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		expect(await reports.can(event, reports.viewAction)).toBe(true)
 		const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 		const offlineScopeRows = await permissions.listByScope({
-			key: 'discord.guild',
-			value: String(guildId),
+			scope: discordPluginGuild.of(guildId),
 		})
 		expect(offlineScopeRows.items.map((entry) => entry.kind)).toEqual(['grant', 'membership'])
-		await host.start(DiscordScopes.nodeAddress())
-		const guild = host.rootPerm.registerScope(guildDefinition)
-		const context = event.with(guild, guildId)
+		const discord = await host.start(DiscordScopes.nodeAddress())
+		const context = event.with(discord.guild, guildId)
 		expect(await reports.can(context)).toBe(false)
 		expect(await reports.can(context, reports.viewAction)).toBe(false)
 		const rereads = read.mock.calls.flatMap(([owners]) => owners)
 		expect(rereads).toContainEqual({ ownerKind: 'subject', ownerId: subjectKey })
 		expect(rereads).not.toContainEqual({ ownerKind: 'role', ownerId: String(BASE_ROLE_ID) })
 		await host.stop(DiscordScopes.nodeAddress())
-		expect(host.rootPerm.registerScope(guildDefinition)).toBe(guild)
 		expect(await reports.can(context)).toBe(false)
 		saved(
 			await permissions.clearScopePolicy({
-				key: 'discord.guild',
-				value: String(guildId),
+				scope: discordPluginGuild.of(guildId),
 				expectedRevision: 2,
 			}),
 		)
@@ -1101,7 +1108,7 @@ it('retries crossed catalog loads three times and preserves unrelated storage fa
 		...args
 	) {
 		const result = await original.apply(this, args)
-		host.rootPerm.registerScope(definePerm.scope(`test.${i++}`, String))
+		host.rootPerm.registerScope(definePerm.rootScope(`test.${i++}`, String))
 		return result
 	})
 	await expect(reports.can(event)).rejects.toMatchObject({ code: 'POLICY_BUSY' })
@@ -1156,4 +1163,483 @@ it('replaces a selector’s memberships with permanent bindings and leaves other
 		}),
 	)
 	expect(same.policyRevision).toBe(4)
+})
+
+let labeledScopeCalls = 0
+
+@Plugin()
+class LabeledMod extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+	private readonly registered = this.perm.register(labeledModPerms)
+	canKick(user: string, targetGuildId: bigint) {
+		return this.perm.can(
+			this.registered.actions.kick,
+			createContext(user, { scopes: [[this.registered.scopes.guild, targetGuildId]] }),
+		)
+	}
+}
+
+const labeledModPerms = definePerm.plugin(LabeledMod, {
+	scopes: {
+		guild: {
+			key: 'labeled.guild',
+			type: BigInt,
+			label: (locale?: string) => {
+				labeledScopeCalls++
+				return locale === 'zh-CN' ? '服务器' : 'Guild'
+			},
+			description: 'Discord server identifier',
+		},
+	},
+	actions: {
+		kick: {
+			action: 'mod.kick',
+			defaultEffect: 'deny',
+			description: 'Kick a member',
+			scopes: ['guild'],
+		},
+	},
+})
+
+it('evicts only subjects affected by role inheritance changes, tracks inheritedFromRoleId in explain, and keeps cold metadata off the hot path', async () => {
+	labeledScopeCalls = 0
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions, mod] = await host.start([Permissions.nodeAddress(), LabeledMod.nodeAddress()])
+	const modDef = LabeledMod.address()
+
+	const setup = saved(
+		await permissions.applyChanges({
+			expectedRevision: 0,
+			changes: [
+				{ kind: 'create-role', ref: 'parent', name: 'Parent', rank: 10 },
+				{ kind: 'create-role', ref: 'child', name: 'Child', rank: 20 },
+				{ kind: 'create-role', ref: 'other', name: 'Other', rank: 5 },
+				{
+					kind: 'set-grant',
+					owner: { kind: 'new-role', ref: 'parent' },
+					definition: modDef,
+					pattern: 'mod.kick',
+					effect: 'allow',
+				},
+				{ kind: 'assign-role', subjectKey: 'user:child', roleRef: 'child' },
+				{ kind: 'assign-role', subjectKey: 'user:other', roleRef: 'other' },
+			],
+		}),
+	)
+	const { parent, child } = setup.createdRoles!
+
+	// Warm both subjects and verify cold scope label is NOT evaluated on hot path.
+	expect(await mod.canKick('user:child', 1n)).toBe(false)
+	expect(await mod.canKick('user:other', 1n)).toBe(false)
+	expect(labeledScopeCalls).toBe(0)
+
+	// Wire child -> parent. Only user:child should be evicted; user:other stays hot!
+	const readSpy = vi.spyOn(PolicyStore.prototype, 'readOwners')
+	saved(
+		await permissions.setRoleParents({
+			roleId: child!,
+			parentIds: [parent!],
+			expectedRevision: setup.policyRevision,
+		}),
+	)
+	expect(await mod.canKick('user:other', 1n)).toBe(false)
+	expect(readSpy).not.toHaveBeenCalled()
+
+	expect(await mod.canKick('user:child', 1n)).toBe(true)
+	expect(readSpy).toHaveBeenCalled()
+	expect(labeledScopeCalls).toBe(0)
+
+	// Explain shows inheritedFromRoleId pointing to child while grant owner is parent.
+	const trace = await permissions.explain({
+		action: labeledModPerms.actions.kick,
+		subjectKey: 'user:child',
+		scopes: [labeledModPerms.scopes.guild.of(1n)],
+	})
+	expect(trace.allowed).toBe(true)
+	expect(trace.source).toMatchObject({
+		kind: 'grant',
+		tier: 'role',
+		rank: 10,
+		inheritedFromRoleId: child,
+		grant: { owner: { kind: 'role', roleId: parent } },
+		membership: { roleId: child },
+	})
+
+	// Cold inspection resolves localized scope label/description and exposes canonical action scopeIds.
+	const expectedScopeId = formatScopeId(modDef, 'labeled.guild')
+	expect(labeledModPerms.scopes.guild.scopeId).toBe(expectedScopeId)
+	const actionsPage = await permissions.listActions({ definition: modDef })
+	expect(actionsPage.items).toEqual([
+		expect.objectContaining({
+			action: 'mod.kick',
+			scopes: [expectedScopeId],
+		}),
+	])
+	const scopesZh = await permissions.listScopes({ locale: 'zh-CN' })
+	expect(scopesZh.items).toContainEqual({
+		scopeId: expectedScopeId,
+		definition: modDef,
+		key: 'labeled.guild',
+		codec: 'bigintId',
+		label: '服务器',
+		description: 'Discord server identifier',
+	})
+	const overviewEn = await permissions.getWorkspaceOverview({ locale: 'en-US' })
+	expect(overviewEn.scopes).toContainEqual({
+		scopeId: expectedScopeId,
+		definition: modDef,
+		key: 'labeled.guild',
+		codec: 'bigintId',
+		label: 'Guild',
+		description: 'Discord server identifier',
+	})
+	expect(labeledScopeCalls).toBe(2)
+})
+
+@Plugin()
+class ChatPlugin extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(chatPerms)
+
+	canSend(user: string, channelId: bigint) {
+		return this.perm.can(
+			chatPerms.actions.send,
+			createContext(user, { scopes: [chatPerms.scopes.channel.of(channelId)] }),
+		)
+	}
+
+	canModMute(user: string, channelId: bigint) {
+		return this.perm.can(
+			chatPerms.actions.mute,
+			createContext(user, { scopes: [chatPerms.scopes.channel.of(channelId)] }),
+		)
+	}
+}
+
+const chatPerms = definePerm.plugin(ChatPlugin, {
+	scopes: {
+		channel: { key: 'channel', type: BigInt, label: 'Chat Channel' },
+	},
+	actions: {
+		send: {
+			action: 'chat.send',
+			defaultEffect: 'deny',
+			description: 'Send chat message',
+			scopes: ['channel'],
+		},
+		mute: {
+			action: 'mod.mute',
+			defaultEffect: 'deny',
+			description: 'Mute in chat',
+			scopes: ['channel'],
+		},
+	},
+})
+
+@Plugin()
+class VoicePlugin extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(voicePerms)
+
+	canJoin(user: string, channelId: bigint) {
+		return this.perm.can(
+			voicePerms.actions.join,
+			createContext(user, { scopes: [voicePerms.scopes.channel.of(channelId)] }),
+		)
+	}
+}
+
+const voicePerms = definePerm.plugin(VoicePlugin, {
+	scopes: {
+		channel: { key: 'channel', type: BigInt, label: 'Voice Channel' },
+	},
+	actions: {
+		join: {
+			action: 'voice.join',
+			defaultEffect: 'deny',
+			description: 'Join voice channel',
+			scopes: ['channel'],
+		},
+	},
+})
+
+@Plugin()
+class BridgeConsumer extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+
+	checkChatAndVoice(user: string, channelId: bigint) {
+		const ctx = createContext(user, {
+			scopes: [chatPerms.scopes.channel.of(channelId), voicePerms.scopes.channel.of(channelId)],
+		})
+		return Promise.all([
+			this.perm.can(chatPerms.actions.send, ctx),
+			this.perm.can(voicePerms.actions.join, ctx),
+		])
+	}
+
+	async checkBatchAccess(user: string, channelId: bigint) {
+		const view = await this.perm.access(
+			createContext(user, {
+				scopes: [chatPerms.scopes.channel.of(channelId)],
+			}),
+		)
+		return view.checkMany([chatPerms.actions.send, chatPerms.actions.mute, voicePerms.actions.join])
+	}
+}
+
+it('isolates identical local scope keys across plugins in grants, listByScope, clearScopePolicy, and cross-plugin checks', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions, chat, voice, bridge] = await host.start([
+		Permissions.nodeAddress(),
+		ChatPlugin.nodeAddress(),
+		VoicePlugin.nodeAddress(),
+		BridgeConsumer.nodeAddress(),
+	])
+
+	// Two plugins share the same local key "channel", with distinct canonical scopeIds.
+	expect(chatPerms.scopes.channel.scopeId).not.toBe(voicePerms.scopes.channel.scopeId)
+	const listedScopes = await permissions.listScopes()
+	expect(listedScopes.items.filter((s) => s.key === 'channel')).toHaveLength(2)
+
+	const alice = { kind: 'subject', subjectKey: 'user:alice' } as const
+	// Grant chat.send on chat#channel=1001 and voice.join on voice#channel=1001 using static ActionDef/ScopeDef directly.
+	saved(
+		await permissions.setGrant({
+			expectedRevision: 0,
+			owner: alice,
+			target: chatPerms.actions.send,
+			selector: chatPerms.scopes.channel.eq(1001n),
+			effect: 'allow',
+		}),
+	)
+	saved(
+		await permissions.setGrant({
+			expectedRevision: 1,
+			owner: alice,
+			target: voicePerms.actions.join,
+			selector: voicePerms.scopes.channel.eq(1001n),
+			effect: 'deny',
+		}),
+	)
+
+	// Zero collision between chat#channel=1001 and voice#channel=1001!
+	expect(await chat.canSend('user:alice', 1001n)).toBe(true)
+	expect(await voice.canJoin('user:alice', 1001n)).toBe(false)
+	expect(await bridge.checkChatAndVoice('user:alice', 1001n)).toEqual([true, false])
+	expect(await bridge.checkBatchAccess('user:alice', 1001n)).toEqual([true, false, false])
+
+	// listByScope isolates by plugin owner using ScopeEntry, scopeId, and { definition, key, value }.
+	const byChatEntry = await permissions.listByScope({ scope: chatPerms.scopes.channel.of(1001n) })
+	const byChatScopeId = await permissions.listByScope({
+		scopeId: chatPerms.scopes.channel.scopeId,
+		value: '1001',
+	})
+	const byChatDefKey = await permissions.listByScope({
+		definition: ChatPlugin.address(),
+		key: 'channel',
+		value: '1001',
+	})
+	expect(byChatEntry.items).toHaveLength(1)
+	expect(byChatEntry.items[0]).toMatchObject({
+		kind: 'grant',
+		grant: {
+			definition: ChatPlugin.address(),
+			pattern: 'chat.send',
+			selector: [{ definition: ChatPlugin.address(), key: 'channel', values: ['1001'] }],
+		},
+	})
+	expect(byChatScopeId.items).toEqual(byChatEntry.items)
+	expect(byChatDefKey.items).toEqual(byChatEntry.items)
+
+	const byVoiceEntry = await permissions.listByScope({ scope: voicePerms.scopes.channel.of(1001n) })
+	expect(byVoiceEntry.items).toHaveLength(1)
+	expect(byVoiceEntry.items[0]).toMatchObject({
+		kind: 'grant',
+		grant: {
+			definition: VoicePlugin.address(),
+			pattern: 'voice.join',
+			selector: [{ definition: VoicePlugin.address(), key: 'channel', values: ['1001'] }],
+		},
+	})
+
+	// clearScopePolicy on voice#channel=1001 does NOT touch chat#channel=1001!
+	saved(
+		await permissions.clearScopePolicy({
+			scope: voicePerms.scopes.channel.of(1001n),
+			expectedRevision: 2,
+		}),
+	)
+	const voiceAfterClear = await permissions.listByScope({
+		scope: voicePerms.scopes.channel.of(1001n),
+	})
+	expect(voiceAfterClear.items).toEqual([])
+	const chatAfterClear = await permissions.listByScope({
+		scope: chatPerms.scopes.channel.of(1001n),
+	})
+	expect(chatAfterClear.items).toHaveLength(1)
+	expect(await chat.canSend('user:alice', 1001n)).toBe(true)
+})
+
+it('supports static ActionDef, ActionPatternDef, ScopeDef selectors/entries directly and rejects mixed target inputs', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions, chat] = await host.start([
+		Permissions.nodeAddress(),
+		ChatPlugin.nodeAddress(),
+	])
+
+	const bob = { kind: 'subject', subjectKey: 'user:bob' } as const
+	// applyChanges with ActionPatternDef (.pattern('mod.*'), .all) and ScopeDef.oneOf
+	saved(
+		await permissions.applyChanges({
+			expectedRevision: 0,
+			changes: [
+				{
+					kind: 'set-grant',
+					owner: bob,
+					target: chatPerms.pattern('mod.*'),
+					selector: chatPerms.scopes.channel.oneOf([10n, 20n]),
+					effect: 'allow',
+				},
+				{
+					kind: 'set-grant',
+					owner: bob,
+					target: chatPerms.all,
+					selector: chatPerms.scopes.channel.eq(99n),
+					effect: 'allow',
+				},
+			],
+		}),
+	)
+
+	expect(await chat.canModMute('user:bob', 10n)).toBe(true)
+	expect(await chat.canModMute('user:bob', 20n)).toBe(true)
+	expect(await chat.canSend('user:bob', 10n)).toBe(false)
+	expect(await chat.canSend('user:bob', 99n)).toBe(true)
+	expect(await chat.canModMute('user:bob', 99n)).toBe(true)
+
+	// explain, batchExplain, effectivePermissions, subjectRoleSummary, can, access all accept ScopeEntry + ActionDef
+	const explained = await permissions.explain({
+		action: chatPerms.actions.mute,
+		subjectKey: 'user:bob',
+		scopes: [chatPerms.scopes.channel.of(10n)],
+	})
+	expect(explained.allowed).toBe(true)
+	expect(explained.source).toMatchObject({ kind: 'grant', grant: { pattern: 'mod.*' } })
+
+	const batched = await permissions.batchExplain({
+		subjectKey: 'user:bob',
+		scopes: [chatPerms.scopes.channel.of(10n)],
+		actions: [{ action: chatPerms.actions.send }, chatPerms.actions.mute],
+	})
+	expect(batched.results.map((r) => r.allowed)).toEqual([false, true])
+
+	const effective = await permissions.effectivePermissions({
+		subjectKey: 'user:bob',
+		scopes: [chatPerms.scopes.channel.of(10n)],
+	})
+	expect(effective.map((a) => a.action)).toEqual(['mod.mute'])
+
+	expect(
+		await permissions.can(chatPerms.actions.mute, {
+			subjectKey: 'user:bob',
+			scopes: [chatPerms.scopes.channel.of(20n)],
+		}),
+	).toBe(true)
+
+	// Revoke by key using ActionPatternDef target
+	saved(
+		await permissions.revokeGrant({
+			expectedRevision: 1,
+			owner: bob,
+			target: chatPerms.all,
+			selector: chatPerms.scopes.channel.eq(99n),
+		}),
+	)
+	expect(await chat.canSend('user:bob', 99n)).toBe(false)
+
+	// Reject mixed or missing grant targets
+	const mixedGrant = await permissions.setGrant({
+		expectedRevision: 2,
+		owner: bob,
+		target: chatPerms.actions.send,
+		definition: ChatPlugin.address(),
+		pattern: 'chat.send',
+		effect: 'allow',
+	} as unknown as Parameters<Permissions['setGrant']>[0])
+	expect(mixedGrant.isErr() && mixedGrant.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'changes[0].target',
+	})
+
+	const emptyGrant = await permissions.setGrant({
+		expectedRevision: 2,
+		owner: bob,
+		effect: 'allow',
+	} as unknown as Parameters<Permissions['setGrant']>[0])
+	expect(emptyGrant.isErr() && emptyGrant.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'changes[0].target',
+	})
+
+	// Reject mixed explain / listByScope inputs
+	expect(() =>
+		permissions.explain({
+			definition: ChatPlugin.address(),
+			action: chatPerms.actions.send,
+			subjectKey: 'user:bob',
+		} as unknown as Parameters<Permissions['explain']>[0]),
+	).toThrow(TypeError)
+
+	expect(() =>
+		permissions.listByScope({
+			scope: chatPerms.scopes.channel.of(10n),
+			scopeId: chatPerms.scopes.channel.scopeId,
+			value: '10',
+		} as unknown as Parameters<Permissions['listByScope']>[0]),
+	).toThrow(TypeError)
+})
+
+it('filters oversized owners by canonical plugin-owned scopeId in SQL without colliding on identical local keys', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions, chat, voice] = await host.start([
+		Permissions.nodeAddress(),
+		ChatPlugin.nodeAddress(),
+		VoicePlugin.nodeAddress(),
+	])
+	const guild = host.rootPerm.registerScope(guildDefinition)
+	const heavy = { kind: 'subject', subjectKey: 'user:heavy' } as const
+	saved(
+		await permissions.applyChanges({
+			expectedRevision: 0,
+			changes: [
+				...Array.from({ length: 2001 }, (_, i) => ({
+					kind: 'set-grant' as const,
+					owner: heavy,
+					target: chatPerms.actions.send,
+					effect: 'allow' as const,
+					selector: chatPerms.scopes.channel.eq(BigInt(i + 1)),
+				})),
+				{
+					kind: 'set-grant',
+					owner: heavy,
+					target: chatPerms.actions.send,
+					effect: 'deny',
+					selector: allOf(chatPerms.scopes.channel.oneOf([1n, 2n]), guild.eq(guildId)),
+				},
+			],
+		}),
+	)
+
+	// Single-term exact match on chat#channel=1 succeeds; voice#channel=1 does NOT collide.
+	expect(await chat.canSend('user:heavy', 1n)).toBe(true)
+	expect(await voice.canJoin('user:heavy', 1n)).toBe(false)
+	// Multi-term SQL json_each filter matches chat#channel=1 + root guild=guildId and denies.
+	const narrowed = createContext('user:heavy', {
+		scopes: [chatPerms.scopes.channel.of(1n), guild.of(guildId)],
+	})
+	expect(await permissions.can(chatPerms.actions.send, narrowed)).toBe(false)
 })

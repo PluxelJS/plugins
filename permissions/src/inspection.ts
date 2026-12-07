@@ -5,14 +5,19 @@ import { expiry, specificity } from './compiler.ts'
 import {
 	BASE_ROLE_ID,
 	type PermissionAction,
+	type PermissionBatchExplainResult,
 	type PermissionDecision,
 	type PermissionEffect,
 	type PermissionExplanation,
 	type PermissionGrant,
+	type PermissionInheritedGrant,
 	type PermissionMembership,
+	type PermissionOwner,
+	type PermissionOwnerPolicy,
 	type PermissionRuleSource,
-	type PermissionTier,
+	type PermissionScope,
 	type PermissionSubjectRoleSummary,
+	type PermissionTier,
 	type PermissionTraceStep,
 } from './contracts.ts'
 import type { AccessView } from './evaluator.ts'
@@ -20,6 +25,7 @@ import { isWellFormedText } from './input.ts'
 import {
 	chunks,
 	roleOwner,
+	storedOwner,
 	subjectOwner,
 	type StoredGrant,
 	type StoredMembership,
@@ -28,9 +34,10 @@ import type { PermissionRuntime, PolicySnapshot, RequestKeys } from './runtime.t
 import { compileSelector, matchesScope, storedSelector } from './scope.ts'
 
 const TRACE_LIMIT = 32
+const OWNER_POLICY_LIMIT = 500
 
 export function publicAction(
-	{ definition, definitionKey, action, defaultEffect, description }: ActionSlot,
+	{ definition, definitionKey, action, defaultEffect, description, scopes }: ActionSlot,
 	locale: string | undefined,
 ): PermissionAction {
 	try {
@@ -42,6 +49,7 @@ export function publicAction(
 			action,
 			defaultEffect,
 			description: text,
+			...(scopes !== undefined ? { scopes: [...scopes] } : {}),
 		}
 	} catch (cause) {
 		throw new TypeError(
@@ -49,6 +57,51 @@ export function publicAction(
 			{ cause },
 		)
 	}
+}
+
+function resolveScopeText(
+	value: string | ((locale?: string) => string),
+	key: string,
+	kind: 'label' | 'description',
+	locale: string | undefined,
+): string {
+	try {
+		const text = typeof value === 'string' ? value : value(locale)
+		if (!isWellFormedText(text))
+			throw new TypeError(`Expected a non-empty, well-formed scope ${kind}`)
+		return text
+	} catch (cause) {
+		throw new TypeError(
+			`Could not resolve ${kind} for permission scope ${key} for locale ${JSON.stringify(locale ?? 'default')}`,
+			{ cause },
+		)
+	}
+}
+
+export function publicScope(
+	scope: ReturnType<PermissionEngine.Scopes['list']>[number],
+	locale: string | undefined,
+): PermissionScope {
+	const result: {
+		scopeId: string
+		definition?: PermissionScope['definition']
+		key: string
+		codec: PermissionScope['codec']
+		label?: string
+		description?: string
+	} = {
+		scopeId: scope.scopeId,
+		...(scope.definition !== undefined ? { definition: structuredClone(scope.definition) } : {}),
+		key: scope.key,
+		codec: scope.codec,
+	}
+	if (scope.label !== undefined) {
+		result.label = resolveScopeText(scope.label, scope.scopeId, 'label', locale)
+	}
+	if (scope.description !== undefined) {
+		result.description = resolveScopeText(scope.description, scope.scopeId, 'description', locale)
+	}
+	return result
 }
 
 export function publicGrant(row: StoredGrant): PermissionGrant {
@@ -125,6 +178,12 @@ interface Source {
 	readonly tier: PermissionTier
 	readonly rank: number | null
 	readonly membership?: StoredMembership
+	readonly inheritedFromRoleId?: number
+}
+
+interface ActivatedRole {
+	readonly membership: StoredMembership
+	readonly inheritedFromRoleId?: number
 }
 
 type ScopeStatus = 'matched' | 'scope-mismatch' | 'unregistered-scope' | 'expired'
@@ -148,6 +207,9 @@ function sourceDto(source: Source): PermissionRuleSource {
 		grant: publicGrant(source.row),
 		rank: source.rank,
 		...(source.membership ? { membership: publicMembership(source.membership) } : {}),
+		...(source.inheritedFromRoleId !== undefined
+			? { inheritedFromRoleId: source.inheritedFromRoleId }
+			: {}),
 	}
 }
 
@@ -170,26 +232,174 @@ function tierWinner(sources: readonly Source[]): Source | undefined {
 	return winner
 }
 
+function shouldReplaceActivated(previous: ActivatedRole | undefined, next: ActivatedRole): boolean {
+	if (!previous) return true
+	const nextExpiry = expiry(next.membership.expiresAt)
+	const prevExpiry = expiry(previous.membership.expiresAt)
+	if (nextExpiry !== prevExpiry) return nextExpiry > prevExpiry
+	const nextDirect = next.inheritedFromRoleId === undefined
+	const prevDirect = previous.inheritedFromRoleId === undefined
+	if (nextDirect !== prevDirect) return nextDirect
+	return next.membership.membershipId < previous.membership.membershipId
+}
+
 function collectActive(
 	memberships: readonly StoredMembership[],
 	snapshot: PolicySnapshot,
 	scopes: PermissionEngine.Scopes,
 	request: RequestKeys,
 	now: number,
-): Map<number, StoredMembership> {
-	const active = new Map<number, StoredMembership>()
+): Map<number, ActivatedRole> {
+	const active = new Map<number, ActivatedRole>()
 	for (const row of memberships) {
 		if (!snapshot.roles.has(row.roleId) || status(row, scopes, request, now) !== 'matched') continue
-		const previous = active.get(row.roleId)
-		if (
-			!previous ||
-			expiry(row.expiresAt) > expiry(previous.expiresAt) ||
-			(row.expiresAt === previous.expiresAt && row.membershipId < previous.membershipId)
-		) {
-			active.set(row.roleId, row)
+		const direct: ActivatedRole = { membership: row }
+		if (shouldReplaceActivated(active.get(row.roleId), direct)) {
+			active.set(row.roleId, direct)
+		}
+		const ancestors = snapshot.roleAncestors.get(row.roleId)
+		if (ancestors) {
+			for (const ancestorId of ancestors) {
+				if (!snapshot.roles.has(ancestorId)) continue
+				const inherited: ActivatedRole = { membership: row, inheritedFromRoleId: row.roleId }
+				if (shouldReplaceActivated(active.get(ancestorId), inherited)) {
+					active.set(ancestorId, inherited)
+				}
+			}
 		}
 	}
 	return active
+}
+
+function explainTarget(
+	runtime: PermissionRuntime,
+	snapshot: PolicySnapshot,
+	policyRevision: number,
+	catalogRevision: number,
+	definitionKey: string,
+	name: string,
+	subjectGrants: readonly StoredGrant[],
+	subjectMemberships: readonly StoredMembership[],
+	roleGrants: ReadonlyMap<number, readonly StoredGrant[]>,
+	active: ReadonlyMap<number, ActivatedRole>,
+	request: RequestKeys,
+	now: number,
+): PermissionExplanation {
+	const { catalog } = runtime
+	const scopes = catalog.scopes
+	const action = catalog.action(definitionKey, name)
+	const patterns = new Set(patternsOf(name))
+	const matchesAction = (row: StoredGrant) =>
+		row.definitionKey === definitionKey && patterns.has(row.pattern)
+	const superSubject = runtime.isSuperSubject(request.subjectKey)
+	let expiresAt = Infinity
+	let maxRank: number | null = null
+	const pipeline: PermissionTraceStep[] = []
+	const evidence: PermissionTraceStep[] = []
+	const noise: PermissionTraceStep[] = []
+	let stepCount = 0
+	const add = (step: PermissionTraceStep) => {
+		stepCount++
+		if (pipeline.length < TRACE_LIMIT) pipeline.push(step)
+	}
+	const detail = (match: ScopeStatus | 'shadowed', make: () => PermissionTraceStep) => {
+		stepCount++
+		const bucket = match === 'expired' || match === 'scope-mismatch' ? noise : evidence
+		if (bucket.length < TRACE_LIMIT) bucket.push(make())
+	}
+	function visitOwner(
+		grants: readonly StoredGrant[],
+		tier: PermissionTier,
+		rank: number | null,
+		activated?: ActivatedRole,
+	) {
+		const buckets = new Map<string, Source>()
+		for (const row of grants) {
+			if (!matchesAction(row)) continue
+			const source: Source = {
+				row,
+				tier,
+				rank,
+				...(activated ? { membership: activated.membership } : {}),
+				...(activated?.inheritedFromRoleId !== undefined
+					? { inheritedFromRoleId: activated.inheritedFromRoleId }
+					: {}),
+			}
+			const match = status(row, scopes, request, now)
+			if (match !== 'matched') {
+				detail(match, () => ({ ...sourceDto(source), status: match }))
+				continue
+			}
+			const key = JSON.stringify([row.selectorJson, row.expiresAt])
+			const previous = buckets.get(key)
+			if (!previous || specificity(row.pattern) > specificity(previous.row.pattern)) {
+				if (previous) detail('shadowed', () => ({ ...sourceDto(previous), status: 'shadowed' }))
+				buckets.set(key, source)
+			} else detail('shadowed', () => ({ ...sourceDto(source), status: 'shadowed' }))
+		}
+		const result = [...buckets.values()]
+		for (const source of result) {
+			expiresAt = Math.min(expiresAt, until(source))
+			detail('matched', () => ({ ...sourceDto(source), status: 'matched' }))
+		}
+		return result
+	}
+
+	add({ kind: 'catalog', active: action !== undefined })
+	add({ kind: 'super-subject', matched: superSubject })
+	for (const row of subjectMemberships) {
+		const match = status(row, scopes, request, now)
+		detail(match, () => ({
+			kind: 'membership',
+			status: match,
+			membership: publicMembership(row),
+		}))
+	}
+	let winning: Source | undefined
+	function visitTier(sources: readonly Source[], tier: PermissionTier, rank: number | null) {
+		const winner = tierWinner(sources)
+		add({ kind: 'tier', tier, rank, effect: winner?.row.effect ?? 'unset' })
+		winning ??= winner
+	}
+	visitTier(visitOwner(subjectGrants, 'subject', null), 'subject', null)
+	const levels = new Map<number, Source[]>()
+	for (const [id, activated] of active) {
+		const rank = snapshot.roles.get(id)!.rank
+		if (rank !== null) maxRank = Math.max(maxRank ?? 0, rank)
+		expiresAt = Math.min(expiresAt, expiry(activated.membership.expiresAt))
+		const level = rank ?? 0
+		let sources = levels.get(level)
+		if (!sources) levels.set(level, (sources = []))
+		for (const source of visitOwner(roleGrants.get(id) ?? [], 'role', rank, activated))
+			sources.push(source)
+	}
+	if (levels.size === 0) visitTier([], 'role', null)
+	for (const level of [...levels.keys()].sort((a, b) => b - a))
+		visitTier(levels.get(level)!, 'role', level)
+	visitTier(visitOwner(roleGrants.get(BASE_ROLE_ID) ?? [], 'base', null), 'base', null)
+	const defaultEffect = action?.defaultEffect ?? 'deny'
+	add({ kind: 'default', effect: defaultEffect })
+	const source = !action
+		? ({ kind: 'undeclared' } as const)
+		: superSubject
+			? ({ kind: 'super-subject' } as const)
+			: winning
+				? sourceDto(winning)
+				: ({ kind: 'default' } as const)
+	const steps = traceSteps(pipeline, evidence, noise, source)
+	const decision = explanationDecision(action, superSubject, winning, defaultEffect)
+	return {
+		policyRevision,
+		catalogRevision,
+		allowed: action !== undefined && (!runtime.enforce || decision.allowed),
+		enforced: runtime.enforce,
+		decision,
+		steps,
+		source,
+		truncated: stepCount > steps.length,
+		maxRank,
+		expiresAt: expiresAt === Infinity ? null : expiresAt,
+	}
 }
 
 export function explain(
@@ -198,17 +408,38 @@ export function explain(
 	name: string,
 	request: RequestKeys,
 ): Promise<PermissionExplanation> {
+	return batchExplain(runtime, [{ definitionKey, name }], request).then(
+		({ results }) => results[0]!,
+	)
+}
+
+export function batchExplain(
+	runtime: PermissionRuntime,
+	targets: readonly { readonly definitionKey: string; readonly name: string }[],
+	request: RequestKeys,
+): Promise<PermissionBatchExplainResult> {
 	return runtime.stable(async (stamp) => {
 		const { catalog, store } = runtime
 		const { snapshot, policyRevision, catalogRevision } = stamp
-		const action = catalog.action(definitionKey, name)
-		const actionFilter = { definitionKey, patterns: patternsOf(name) }
+		if (targets.length === 0) {
+			return { policyRevision, catalogRevision, results: [] }
+		}
+		const patternsByDef = new Map<string, Set<string>>()
+		for (const target of targets) {
+			let set = patternsByDef.get(target.definitionKey)
+			if (!set) patternsByDef.set(target.definitionKey, (set = new Set()))
+			for (const pattern of patternsOf(target.name)) set.add(pattern)
+		}
+		const actionFilters = [...patternsByDef].map(([definitionKey, patterns]) => ({
+			definitionKey,
+			patterns: [...patterns],
+		}))
 		const { rows } = await runtime.read(
 			stamp,
 			() =>
 				store.readOwners([subjectOwner(request.subjectKey)], {
 					now: runtime.clock(),
-					action: actionFilter,
+					actions: actionFilters,
 					raw: true,
 				}),
 			request.signal,
@@ -231,7 +462,7 @@ export function explain(
 					() =>
 						store.readOwners(part.map(roleOwner), {
 							now: runtime.clock(),
-							action: actionFilter,
+							actions: actionFilters,
 							raw: true,
 						}),
 					request.signal,
@@ -241,107 +472,145 @@ export function explain(
 		)
 		const now = runtime.clock()
 		const active = collectActive(subject.memberships, snapshot, scopes, request, now)
-		const superSubject = runtime.isSuperSubject(request.subjectKey)
-		let expiresAt = Infinity
-		let maxRank: number | null = null
-		const pipeline: PermissionTraceStep[] = []
-		const evidence: PermissionTraceStep[] = []
-		const noise: PermissionTraceStep[] = []
-		let stepCount = 0
-		const add = (step: PermissionTraceStep) => {
-			stepCount++
-			if (pipeline.length < TRACE_LIMIT) pipeline.push(step)
-		}
-		const detail = (match: ScopeStatus | 'shadowed', make: () => PermissionTraceStep) => {
-			stepCount++
-			const bucket = match === 'expired' || match === 'scope-mismatch' ? noise : evidence
-			if (bucket.length < TRACE_LIMIT) bucket.push(make())
-		}
-		function visitOwner(
-			grants: readonly StoredGrant[],
-			tier: PermissionTier,
-			rank: number | null,
-			membership?: StoredMembership,
-		) {
-			const buckets = new Map<string, Source>()
-			for (const row of grants) {
-				const source = { row, tier, rank, ...(membership ? { membership } : {}) }
-				const match = status(row, scopes, request, now)
-				if (match !== 'matched') {
-					detail(match, () => ({ ...sourceDto(source), status: match }))
-					continue
+		const results = targets.map(({ definitionKey, name }) =>
+			explainTarget(
+				runtime,
+				snapshot,
+				policyRevision,
+				catalogRevision,
+				definitionKey,
+				name,
+				subject.grants,
+				subject.memberships,
+				roleGrants,
+				active,
+				request,
+				now,
+			),
+		)
+		return { policyRevision, catalogRevision, results }
+	}, request.signal)
+}
+
+export function ownerPolicy(
+	runtime: PermissionRuntime,
+	owner: PermissionOwner,
+): Promise<PermissionOwnerPolicy> {
+	return runtime.stable(async (stamp) => {
+		const { snapshot, policyRevision } = stamp
+		if (owner.kind === 'role') {
+			const role = snapshot.roles.get(owner.roleId)
+			if (!role) {
+				return {
+					policyRevision,
+					owner,
+					directGrants: [],
+					inheritedGrants: [],
+					memberships: [],
+					childRoleIds: [],
+					truncated: false,
 				}
-				const key = JSON.stringify([row.selectorJson, row.expiresAt])
-				const previous = buckets.get(key)
-				if (!previous || specificity(row.pattern) > specificity(previous.row.pattern)) {
-					if (previous) detail('shadowed', () => ({ ...sourceDto(previous), status: 'shadowed' }))
-					buckets.set(key, source)
-				} else detail('shadowed', () => ({ ...sourceDto(source), status: 'shadowed' }))
 			}
-			const result = [...buckets.values()]
-			for (const source of result) {
-				expiresAt = Math.min(expiresAt, until(source))
-				detail('matched', () => ({ ...sourceDto(source), status: 'matched' }))
+			const own = await runtime.read(stamp, () =>
+				runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),
+			)
+			let truncated =
+				own.directGrants.length > OWNER_POLICY_LIMIT || own.memberships.length > OWNER_POLICY_LIMIT
+			const directGrants = own.directGrants.slice(0, OWNER_POLICY_LIMIT).map(publicGrant)
+			const memberships = own.memberships.slice(0, OWNER_POLICY_LIMIT).map(publicMembership)
+			const childRoleIds = [...snapshot.roles.values()]
+				.filter((candidate) => candidate.parentIds.includes(role.roleId))
+				.map((candidate) => candidate.roleId)
+				.sort((a, b) => a - b)
+
+			const viaByAncestor = new Map<number, number>()
+			for (const parentId of role.parentIds) {
+				if (!snapshot.roles.has(parentId)) continue
+				if (!viaByAncestor.has(parentId)) viaByAncestor.set(parentId, parentId)
+				for (const ancestorId of snapshot.roleAncestors.get(parentId) ?? []) {
+					if (snapshot.roles.has(ancestorId) && !viaByAncestor.has(ancestorId)) {
+						viaByAncestor.set(ancestorId, parentId)
+					}
+				}
 			}
-			return result
+
+			let inheritedGrants: PermissionInheritedGrant[] = []
+			if (viaByAncestor.size > 0) {
+				const inherited = await runtime.read(stamp, () =>
+					runtime.store.readRolesGrants([...viaByAncestor.keys()], OWNER_POLICY_LIMIT + 1),
+				)
+				if (inherited.grants.length > OWNER_POLICY_LIMIT) truncated = true
+				inheritedGrants = inherited.grants.slice(0, OWNER_POLICY_LIMIT).map((row) => {
+					const fromRoleId = Number(row.ownerId)
+					return {
+						grant: publicGrant(row),
+						fromRoleId,
+						viaRoleId: viaByAncestor.get(fromRoleId) ?? fromRoleId,
+					}
+				})
+			}
+
+			return {
+				policyRevision,
+				owner,
+				role,
+				directGrants,
+				inheritedGrants,
+				memberships,
+				childRoleIds,
+				truncated,
+			}
 		}
 
-		add({ kind: 'catalog', active: action !== undefined })
-		add({ kind: 'super-subject', matched: superSubject })
-		for (const row of subject.memberships) {
-			const match = status(row, scopes, request, now)
-			detail(match, () => ({
-				kind: 'membership',
-				status: match,
-				membership: publicMembership(row),
-			}))
+		// Subject owner
+		const own = await runtime.read(stamp, () =>
+			runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),
+		)
+		let truncated =
+			own.directGrants.length > OWNER_POLICY_LIMIT || own.memberships.length > OWNER_POLICY_LIMIT
+		const directGrants = own.directGrants.slice(0, OWNER_POLICY_LIMIT).map(publicGrant)
+		const memberships = own.memberships.slice(0, OWNER_POLICY_LIMIT).map(publicMembership)
+		const directRoleIds = [...new Set(memberships.map((m) => m.roleId))]
+			.filter((id) => snapshot.roles.has(id))
+			.sort((a, b) => a - b)
+
+		const viaByRole = new Map<number, number>()
+		for (const id of directRoleIds) viaByRole.set(id, id)
+		for (const id of directRoleIds) {
+			for (const ancestorId of snapshot.roleAncestors.get(id) ?? []) {
+				if (snapshot.roles.has(ancestorId) && !viaByRole.has(ancestorId)) {
+					viaByRole.set(ancestorId, id)
+				}
+			}
 		}
-		let winning: Source | undefined
-		function visitTier(sources: readonly Source[], tier: PermissionTier, rank: number | null) {
-			const winner = tierWinner(sources)
-			add({ kind: 'tier', tier, rank, effect: winner?.row.effect ?? 'unset' })
-			winning ??= winner
-		}
-		visitTier(visitOwner(subject.grants, 'subject', null), 'subject', null)
-		const levels = new Map<number, Source[]>()
-		for (const [id, membership] of active) {
-			const rank = snapshot.roles.get(id)!.rank
-			if (rank !== null) maxRank = Math.max(maxRank ?? 0, rank)
-			expiresAt = Math.min(expiresAt, expiry(membership.expiresAt))
-			const level = rank ?? 0
-			let sources = levels.get(level)
-			if (!sources) levels.set(level, (sources = []))
-			for (const source of visitOwner(roleGrants.get(id) ?? [], 'role', rank, membership))
-				sources.push(source)
-		}
-		if (levels.size === 0) visitTier([], 'role', null)
-		for (const level of [...levels.keys()].sort((a, b) => b - a))
-			visitTier(levels.get(level)!, 'role', level)
-		visitTier(visitOwner(roleGrants.get(BASE_ROLE_ID) ?? [], 'base', null), 'base', null)
-		const defaultEffect = action?.defaultEffect ?? 'deny'
-		add({ kind: 'default', effect: defaultEffect })
-		const source = !action
-			? ({ kind: 'undeclared' } as const)
-			: superSubject
-				? ({ kind: 'super-subject' } as const)
-				: winning
-					? sourceDto(winning)
-					: ({ kind: 'default' } as const)
-		const steps = traceSteps(pipeline, evidence, noise, source)
-		const decision = explanationDecision(action, superSubject, winning, defaultEffect)
+		viaByRole.set(BASE_ROLE_ID, BASE_ROLE_ID)
+
+		const inherited = await runtime.read(stamp, () =>
+			runtime.store.readRolesGrants([...viaByRole.keys()], OWNER_POLICY_LIMIT + 1),
+		)
+		if (inherited.grants.length > OWNER_POLICY_LIMIT) truncated = true
+		const inheritedGrants: PermissionInheritedGrant[] = inherited.grants
+			.slice(0, OWNER_POLICY_LIMIT)
+			.map((row) => {
+				const fromRoleId = Number(row.ownerId)
+				return {
+					grant: publicGrant(row),
+					fromRoleId,
+					viaRoleId: viaByRole.get(fromRoleId) ?? fromRoleId,
+				}
+			})
+
 		return {
 			policyRevision,
-			catalogRevision,
-			allowed: action !== undefined && (!runtime.enforce || decision.allowed),
-			enforced: runtime.enforce,
-			decision,
-			steps,
-			source,
-			truncated: stepCount > steps.length,
-			maxRank,
-			expiresAt: expiresAt === Infinity ? null : expiresAt,
+			owner,
+			isSuperSubject: runtime.isSuperSubject(owner.subjectKey),
+			directGrants,
+			inheritedGrants,
+			memberships,
+			childRoleIds: [],
+			truncated,
 		}
-	}, request.signal)
+	})
 }
 
 function traceSteps(

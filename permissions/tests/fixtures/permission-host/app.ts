@@ -5,10 +5,18 @@ import { createHost, defineHostApplication, type PluginHost } from '@pluxel/host
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { Permissions } from '@pluxel/plugin-permissions'
 import { commands, Commands } from '@pluxel/services/commands'
-import { bindCommandCaller, createContext, Perm, permissions } from '@pluxel/services/permissions'
+import {
+	bindCommandCaller,
+	createContext,
+	definePerm,
+	Perm,
+	permissions,
+} from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
-import { channel, Entrypoints, Reports, ReportStore } from './business.ts'
+import { Entrypoints, Reports, ReportStore } from './business.ts'
+
+const foreignScope = definePerm.rootScope('foreign.channel', BigInt)
 
 export default defineHostApplication(({ env }) => ({
 	plugins: [
@@ -35,7 +43,15 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	await using control = createNodeScriptOwner({ ctx: host.ctx })
 	async function manage(operation: 'grant' | 'revoke') {
 		await control.executor.submit(
-			{ runId: operation, code, input: { operation, definition: Reports.address() } },
+			{
+				runId: operation,
+				code,
+				input: {
+					operation,
+					definition: Reports.address(),
+					entrypointsDefinition: Entrypoints.address(),
+				},
+			},
 			'test-operator',
 		)
 		const run = await control.executor.settled(operation, 'test-operator')
@@ -108,7 +124,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 		services: [permissions({ mode: 'allow-all' })],
 		document: false,
 	})
-	const foreignChannel = other.ctx.service(Perm).registerScope(channel)
+	const foreignChannel = other.ctx.service(Perm).registerScope(foreignScope)
 	await assert.rejects(
 		reports.exportDetails('A', createContext('discord:42').with(foreignChannel, 7n)),
 		TypeError,

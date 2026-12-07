@@ -11,14 +11,6 @@ import { expect, test } from 'vitest'
 import { benchmarkOptions, reportBenchmark } from './measure'
 
 const actionCount = 8192
-const actions = definePerm.actions(
-	Object.fromEntries(
-		Array.from({ length: actionCount }, (_, i) => [
-			`action${i}`,
-			{ action: `resource.${i}`, description: 'Read resource', defaultEffect: 'allow' as const },
-		]),
-	),
-)
 const event = createContext('reader')
 
 @Plugin()
@@ -47,6 +39,16 @@ class Resources extends BasePlugin {
 		this.ctx.service(Perm).registerActions(actions)
 	}
 }
+
+const actions = definePerm.actions(
+	Resources,
+	Object.fromEntries(
+		Array.from({ length: actionCount }, (_, i) => [
+			`action${i}`,
+			{ action: `resource.${i}`, description: 'Read resource', defaultEffect: 'allow' as const },
+		]),
+	),
+)
 
 let starts = 0
 let stops = 0

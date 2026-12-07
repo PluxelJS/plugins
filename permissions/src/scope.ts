@@ -1,5 +1,10 @@
-import type { PermissionEngine } from '@pluxel/services/permissions'
-import type { SerializedScopeSelector } from './contracts.ts'
+import {
+	formatPluginDefinitionReference,
+	parsePluginDefinitionReference,
+	type PluginDefinitionAddress,
+} from '@pluxel/core'
+import { formatScopeId, type PermissionEngine } from '@pluxel/services/permissions'
+import type { SerializedScopeSelector, SerializedScopeTerm } from './contracts.ts'
 import { fields, textKey } from './input.ts'
 
 export type ScopeValue = string | number | bigint
@@ -11,15 +16,35 @@ export interface ScopeTerm {
 	readonly set?: ReadonlySet<ScopeValue>
 }
 
+interface StoredSelectorTerm {
+	readonly definition?: string
+	readonly key: string
+	readonly values: readonly string[]
+}
+
 const MAX_VALUES = 128
+
+export function encodeStoredSelector(input: SerializedScopeSelector): string {
+	return JSON.stringify(
+		input.map((term) =>
+			term.definition !== undefined
+				? {
+						definition: formatPluginDefinitionReference(term.definition),
+						key: term.key,
+						values: term.values,
+					}
+				: { key: term.key, values: term.values },
+		),
+	)
+}
 
 export function compileSelector(
 	scopes: PermissionEngine.Scopes,
 	input: SerializedScopeSelector,
 ): readonly ScopeTerm[] | undefined {
 	const terms: ScopeTerm[] = []
-	for (const { key, values } of input) {
-		const scope = scopes.scope(key)
+	for (const { definition, key, values } of input) {
+		const scope = scopes.scope(formatScopeId(definition, key))
 		if (!scope) return undefined
 		const decoded = values.map(scope.codec.decodeText)
 		terms.push({
@@ -43,13 +68,21 @@ export function matchesScope(terms: readonly ScopeTerm[], context: ContextValues
 export function storedSelector(json: string): SerializedScopeSelector {
 	const input: unknown = JSON.parse(json)
 	if (!Array.isArray(input)) throw new TypeError('Stored selector must be an array')
+	const terms: SerializedScopeTerm[] = []
 	let previous: string | undefined
-	for (const term of input as SerializedScopeSelector) {
-		fields(term, ' key values ', 'stored scope term')
+	for (const term of input as StoredSelectorTerm[]) {
+		fields(term, ' definition key values ', 'stored scope term')
 		const key = textKey(term.key, 'scope key')
-		if (previous !== undefined && previous >= key)
+		let definition: PluginDefinitionAddress | undefined
+		if (term.definition !== undefined) {
+			if (typeof term.definition !== 'string')
+				throw new TypeError('Stored scope definition must be a string')
+			definition = parsePluginDefinitionReference(term.definition)
+		}
+		const scopeId = formatScopeId(definition, key)
+		if (previous !== undefined && previous >= scopeId)
 			throw new TypeError('Stored scope keys must be sorted and unique')
-		previous = key
+		previous = scopeId
 		if (!Array.isArray(term.values) || term.values.length === 0 || term.values.length > MAX_VALUES)
 			throw new TypeError('Stored scope term has an invalid value count')
 		let last: string | undefined
@@ -59,6 +92,11 @@ export function storedSelector(json: string): SerializedScopeSelector {
 				throw new TypeError('Stored scope values must be sorted and unique')
 			last = value
 		}
+		terms.push(
+			definition !== undefined
+				? { definition, key, values: term.values }
+				: { key, values: term.values },
+		)
 	}
-	return input as SerializedScopeSelector
+	return terms
 }

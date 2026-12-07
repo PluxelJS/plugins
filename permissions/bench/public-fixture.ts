@@ -7,23 +7,13 @@ import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { BASE_ROLE_ID, Permissions } from '@pluxel/plugin-permissions'
 
-const actions = definePerm.actions(
-	Object.fromEntries(
-		Array.from({ length: 16 }, (_, i) => [
-			`report.${i}`,
-			{ action: `report.${i}`, description: 'Read report', defaultEffect: 'deny' as const },
-		]),
-	),
-)
-const guild = definePerm.scope('reports.guild', BigInt)
-const project = definePerm.scope('reports.project', String)
-
 @Plugin()
 class Reports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	readonly actions = Object.values(this.perm.registerActions(actions))
-	readonly guild = this.perm.registerScope(guild)
-	readonly project = this.perm.registerScope(project)
+	private readonly registered = this.perm.register(reportPerms)
+	readonly actions = Object.values(this.registered.actions)
+	readonly guild = this.registered.scopes.guild
+	readonly project = this.registered.scopes.project
 
 	can(event: Perm.Context) {
 		return this.perm.can(this.actions[0]!, event)
@@ -33,6 +23,19 @@ class Reports extends BasePlugin {
 		return this.perm.access(event)
 	}
 }
+
+const reportPerms = definePerm.plugin(Reports, {
+	scopes: {
+		guild: { key: 'reports.guild', type: BigInt },
+		project: { key: 'reports.project', type: String },
+	},
+	actions: Object.fromEntries(
+		Array.from({ length: 16 }, (_, i) => [
+			`report.${i}`,
+			{ action: `report.${i}`, description: 'Read report', defaultEffect: 'deny' as const },
+		]),
+	),
+})
 
 export async function createPublicFixture() {
 	assert.match(import.meta.resolve('@pluxel/services/permissions'), /\/dist\//)

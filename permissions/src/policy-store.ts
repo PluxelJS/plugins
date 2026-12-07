@@ -1,30 +1,41 @@
+import { formatScopeId } from '@pluxel/services/permissions'
 import type { PluginDatabaseHandle } from '@pluxel/services/sqlite'
 import { and, asc, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { ActionSlot } from './catalog.ts'
 import { MAX_OWNER_ROWS } from './compiler.ts'
-import { BASE_ROLE_ID, type PermissionOwner, type PermissionScopeResource } from './contracts.ts'
+import {
+	BASE_ROLE_ID,
+	type PermissionEffect,
+	type PermissionOwner,
+	type PermissionPolicySubject,
+	type PermissionScopeResource,
+} from './contracts.ts'
 import {
 	permissionGrants,
 	permissionMemberships,
+	permissionRoleParents,
 	permissionRoles,
 	policyState,
 	type PermissionsDatabase,
 } from './database.ts'
-import { InvalidPolicy } from './input.ts'
+import { compareText, InvalidPolicy } from './input.ts'
 
 type Handle = PluginDatabaseHandle<typeof PermissionsDatabase>
 type Database = Parameters<Parameters<Handle['run']>[0]>[0]
 type Statement = BatchItem<'sqlite'>
 type WriterState = { readonly revision: number; readonly writerEpoch: number }
+type FullState = WriterState & { readonly nextRoleId: number }
 
 const G = permissionGrants
 const M = permissionMemberships
 const R = permissionRoles
+const RP = permissionRoleParents
 // Leave headroom for fences, filters, and SQLite's implicit LIMIT binding on D1.
 const BINDINGS_PER_CHUNK = 90
 
 export type StoredRole = typeof R.$inferSelect
+export type StoredRoleParent = typeof RP.$inferSelect
 export type StoredGrant = typeof G.$inferSelect
 export type StoredMembership = typeof M.$inferSelect
 export type StoredScope = Pick<
@@ -38,12 +49,52 @@ type GrantKey = Pick<
 type MembershipKey = Pick<StoredMembership, 'subjectKey' | 'roleId' | 'selectorHash'>
 
 export type StoredChange =
-	| { readonly kind: 'set-grant'; readonly row: Omit<StoredGrant, 'grantId'> }
-	| { readonly kind: 'revoke-grant'; readonly grantId: number }
-	| { readonly kind: 'revoke-grant-by-key'; readonly row: GrantKey }
-	| { readonly kind: 'assign-role'; readonly row: Omit<StoredMembership, 'membershipId'> }
-	| { readonly kind: 'revoke-membership'; readonly membershipId: number }
-	| { readonly kind: 'revoke-membership-by-key'; readonly row: MembershipKey }
+	| {
+			readonly kind: 'set-grant'
+			readonly index?: number
+			readonly row: Omit<StoredGrant, 'grantId'>
+	  }
+	| {
+			readonly kind: 'update-grant'
+			readonly index?: number
+			readonly grantId: number
+			readonly pattern?: string
+			readonly scope?: StoredScope
+			readonly effect?: PermissionEffect
+			readonly expiresAt?: number | null
+			readonly allowInactive?: boolean
+	  }
+	| { readonly kind: 'revoke-grant'; readonly index?: number; readonly grantId: number }
+	| { readonly kind: 'revoke-grant-by-key'; readonly index?: number; readonly row: GrantKey }
+	| {
+			readonly kind: 'assign-role'
+			readonly index?: number
+			readonly row: Omit<StoredMembership, 'membershipId'>
+	  }
+	| {
+			readonly kind: 'update-membership'
+			readonly index?: number
+			readonly membershipId: number
+			readonly scope?: StoredScope
+			readonly expiresAt?: number | null
+	  }
+	| { readonly kind: 'revoke-membership'; readonly index?: number; readonly membershipId: number }
+	| {
+			readonly kind: 'revoke-membership-by-key'
+			readonly index?: number
+			readonly row: MembershipKey
+	  }
+
+export interface StoredBatch {
+	readonly roleInserts: readonly StoredRole[]
+	readonly roleUpdates: readonly StoredRole[]
+	readonly roleDeletes: readonly number[]
+	readonly parentDeletes: readonly number[]
+	readonly parentInserts: readonly StoredRoleParent[]
+	readonly changes: readonly StoredChange[]
+	readonly allocatedRoles: number
+	readonly validatePattern?: (definitionKey: string, pattern: string, field: string) => void
+}
 
 export type StoredOwner = Pick<StoredGrant, 'ownerKind' | 'ownerId'>
 export interface OwnerFacts {
@@ -55,6 +106,7 @@ interface ReadOptions {
 	readonly now: number
 	readonly context?: readonly PermissionScopeResource[]
 	readonly action?: Pick<ActionSlot, 'definitionKey' | 'patterns'>
+	readonly actions?: readonly Pick<ActionSlot, 'definitionKey' | 'patterns'>[]
 	readonly raw?: boolean
 }
 interface GrantQuery {
@@ -118,22 +170,28 @@ export class PolicyStore {
 	constructor(private readonly handle: Handle) {}
 
 	/** Startup and recovery both fence any delayed writes from the previous writer. */
-	async activate(): Promise<{ revision: number; roles: StoredRole[] }> {
+	async activate(): Promise<{
+		revision: number
+		nextRoleId: number
+		roles: StoredRole[]
+		roleParents: StoredRoleParent[]
+	}> {
 		this.#writerEpoch = undefined
 		return this.handle.run(async (db) => {
-			const [state, roles] = await db.batch([
+			const [state, roles, roleParents] = await db.batch([
 				db
 					.update(policyState)
 					.set({ writerEpoch: sql`${policyState.writerEpoch} + 1` })
 					.where(eq(policyState.id, 1))
-					.returning(stateFields()),
+					.returning(fullStateFields()),
 				db.select().from(R).orderBy(asc(R.roleId)),
+				db.select().from(RP).orderBy(asc(RP.childRoleId), asc(RP.parentRoleId)),
 			])
-			const active = readState(state)
+			const active = readFullState(state)
 			if (!roles.some(({ roleId }) => roleId === BASE_ROLE_ID))
 				throw new Error('Permissions database is missing its base role')
 			this.#writerEpoch = active.writerEpoch
-			return { revision: active.revision, roles }
+			return { revision: active.revision, nextRoleId: active.nextRoleId, roles, roleParents }
 		})
 	}
 
@@ -202,53 +260,234 @@ export class PolicyStore {
 		})
 	}
 
-	async createRole(role: Omit<StoredRole, 'roleId'>, revision: number) {
-		const expected = this.pin(revision)
+	readRoleCounts(): Promise<{
+		revision: number
+		grantCounts: ReadonlyMap<number, number>
+		memberCounts: ReadonlyMap<number, number>
+	}> {
 		return this.handle.run(async (db) => {
-			const insert = db
-				.insert(R)
-				.select(sql`
-				select null, ${role.name}, ${role.rank} where ${writeFence(expected)}
-			`)
-				.returning({ roleId: R.roleId })
-			const committed = await commit(db, expected, [insert])
-			const rows = committed.results[0] as { roleId: number }[]
-			const roleId = rows?.[0]?.roleId
-			if (!Number.isSafeInteger(roleId) || roleId <= BASE_ROLE_ID)
-				throw new StorageCommitUnknown(new Error('SQLite did not confirm the created role ID'))
-			return { revision: committed.revision, roleId }
+			const [state, grantRows, memberRows] = await db.batch([
+				selectState(db),
+				db
+					.select({ ownerId: G.ownerId, count: sql<number>`count(*)` })
+					.from(G)
+					.where(eq(G.ownerKind, 'role'))
+					.groupBy(G.ownerId),
+				db
+					.select({ roleId: M.roleId, count: sql<number>`count(distinct ${M.subjectKey})` })
+					.from(M)
+					.groupBy(M.roleId),
+			])
+			const grantCounts = new Map<number, number>()
+			for (const row of grantRows) grantCounts.set(Number(row.ownerId), Number(row.count))
+			const memberCounts = new Map<number, number>()
+			for (const row of memberRows) memberCounts.set(row.roleId, Number(row.count))
+			return { revision: this.readRevision(state), grantCounts, memberCounts }
 		})
 	}
 
-	updateRole(role: StoredRole, revision: number): Promise<number> {
-		const expected = this.pin(revision)
+	listPolicySubjectKeys(input: {
+		readonly query?: string
+		readonly roleId?: number
+		readonly after?: string
+		readonly limit: number
+	}): Promise<{ readonly revision: number; readonly subjectKeys: readonly string[] }> {
+		const { query, roleId, after, limit } = input
+		const queryLower = query?.toLowerCase()
 		return this.handle.run(async (db) => {
-			const update = db
-				.update(R)
-				.set({ name: role.name, rank: role.rank })
-				.where(and(eq(R.roleId, role.roleId), writeFence(expected)))
-			const committed = await commit(db, expected, [update])
-			return committed.revision
+			if (roleId === BASE_ROLE_ID) {
+				const [state] = await db.batch([selectState(db)])
+				return { revision: this.readRevision(state), subjectKeys: [] }
+			}
+			if (roleId !== undefined) {
+				const [state, rows] = await db.batch([
+					selectState(db),
+					db
+						.selectDistinct({ subjectKey: M.subjectKey })
+						.from(M)
+						.where(
+							and(
+								eq(M.roleId, roleId),
+								after !== undefined ? gt(M.subjectKey, after) : undefined,
+								queryLower !== undefined
+									? sql`instr(lower(${M.subjectKey}), ${queryLower}) > 0`
+									: undefined,
+							),
+						)
+						.orderBy(asc(M.subjectKey))
+						.limit(limit),
+				])
+				return {
+					revision: this.readRevision(state),
+					subjectKeys: rows.map((row) => row.subjectKey),
+				}
+			}
+			const [state, grantSubjects, memberSubjects] = await db.batch([
+				selectState(db),
+				db
+					.selectDistinct({ subjectKey: G.ownerId })
+					.from(G)
+					.where(
+						and(
+							eq(G.ownerKind, 'subject'),
+							after !== undefined ? gt(G.ownerId, after) : undefined,
+							queryLower !== undefined
+								? sql`instr(lower(${G.ownerId}), ${queryLower}) > 0`
+								: undefined,
+						),
+					)
+					.orderBy(asc(G.ownerId))
+					.limit(limit),
+				db
+					.selectDistinct({ subjectKey: M.subjectKey })
+					.from(M)
+					.where(
+						and(
+							after !== undefined ? gt(M.subjectKey, after) : undefined,
+							queryLower !== undefined
+								? sql`instr(lower(${M.subjectKey}), ${queryLower}) > 0`
+								: undefined,
+						),
+					)
+					.orderBy(asc(M.subjectKey))
+					.limit(limit),
+			])
+			const merged = new Set<string>()
+			for (const row of grantSubjects) merged.add(row.subjectKey)
+			for (const row of memberSubjects) merged.add(row.subjectKey)
+			const subjectKeys = [...merged].sort(compareText).slice(0, limit)
+			return { revision: this.readRevision(state), subjectKeys }
 		})
 	}
 
-	deleteRole(roleId: number, revision: number): Promise<number> {
-		if (roleId === BASE_ROLE_ID) throw new InvalidPolicy('roleId', 'Base role cannot be deleted')
-		const expected = this.pin(revision)
+	readPolicySubjectSummaries(
+		subjectKeys: readonly string[],
+	): Promise<{ readonly revision: number; readonly items: readonly PermissionPolicySubject[] }> {
 		return this.handle.run(async (db) => {
-			const fence = writeFence(expected)
-			const grants = db.delete(G).where(and(isOwner(roleOwner(roleId)), fence))
-			const role = db.delete(R).where(and(eq(R.roleId, roleId), fence))
-			const committed = await commit(db, expected, [grants, role])
-			return committed.revision
+			if (subjectKeys.length === 0) {
+				const [state] = await db.batch([selectState(db)])
+				return { revision: this.readRevision(state), items: [] }
+			}
+			const keyChunks = chunks(subjectKeys, BINDINGS_PER_CHUNK)
+			const grantQueries = keyChunks.map((part) =>
+				db
+					.select({ subjectKey: G.ownerId, count: sql<number>`count(*)` })
+					.from(G)
+					.where(and(eq(G.ownerKind, 'subject'), inArray(G.ownerId, part)))
+					.groupBy(G.ownerId),
+			)
+			const memberQueries = keyChunks.map((part) =>
+				db
+					.selectDistinct({ subjectKey: M.subjectKey, roleId: M.roleId })
+					.from(M)
+					.where(inArray(M.subjectKey, part))
+					.orderBy(asc(M.subjectKey), asc(M.roleId)),
+			)
+			const result = await db.batch([selectState(db), ...grantQueries, ...memberQueries])
+			const revision = this.readRevision(result[0] as WriterState[])
+			const grantCounts = new Map<string, number>()
+			const grantRows = result.slice(1, 1 + grantQueries.length).flat() as {
+				subjectKey: string
+				count: number
+			}[]
+			for (const row of grantRows) grantCounts.set(row.subjectKey, Number(row.count))
+			const rolesBySubject = new Map<string, number[]>()
+			const memberRows = result.slice(1 + grantQueries.length).flat() as {
+				subjectKey: string
+				roleId: number
+			}[]
+			for (const row of memberRows) {
+				let list = rolesBySubject.get(row.subjectKey)
+				if (!list) rolesBySubject.set(row.subjectKey, (list = []))
+				list.push(row.roleId)
+			}
+			return {
+				revision,
+				items: subjectKeys.map((subjectKey) => ({
+					subjectKey,
+					grantCount: grantCounts.get(subjectKey) ?? 0,
+					roleIds: rolesBySubject.get(subjectKey) ?? [],
+				})),
+			}
 		})
 	}
 
-	applyChanges(changes: readonly StoredChange[], revision: number): Promise<StoredEdit> {
+	readOwnerPolicyRows(
+		owner: StoredOwner,
+		limit: number,
+	): Promise<{
+		readonly revision: number
+		readonly directGrants: readonly StoredGrant[]
+		readonly memberships: readonly StoredMembership[]
+	}> {
+		return this.handle.run(async (db) => {
+			const [state, directGrants, memberships] = await db.batch([
+				selectState(db),
+				db.select().from(G).where(isOwner(owner)).orderBy(asc(G.grantId)).limit(limit),
+				owner.ownerKind === 'role'
+					? db
+							.select()
+							.from(M)
+							.where(eq(M.roleId, Number(owner.ownerId)))
+							.orderBy(asc(M.membershipId))
+							.limit(limit)
+					: db
+							.select()
+							.from(M)
+							.where(eq(M.subjectKey, owner.ownerId))
+							.orderBy(asc(M.membershipId))
+							.limit(limit),
+			])
+			return { revision: this.readRevision(state), directGrants, memberships }
+		})
+	}
+
+	readRolesGrants(
+		roleIds: readonly number[],
+		limit: number,
+	): Promise<{ readonly revision: number; readonly grants: readonly StoredGrant[] }> {
+		return this.handle.run(async (db) => {
+			if (roleIds.length === 0) {
+				const [state] = await db.batch([selectState(db)])
+				return { revision: this.readRevision(state), grants: [] }
+			}
+			const idStrings = roleIds.map(String)
+			const queries = chunks(idStrings, BINDINGS_PER_CHUNK).map((part) =>
+				db
+					.select()
+					.from(G)
+					.where(and(eq(G.ownerKind, 'role'), inArray(G.ownerId, part)))
+					.orderBy(asc(G.grantId))
+					.limit(limit),
+			)
+			const result = await db.batch([selectState(db), ...queries])
+			const revision = this.readRevision(result[0] as WriterState[])
+			const grants = (result.slice(1).flat() as StoredGrant[])
+				.sort((a, b) => a.grantId - b.grantId)
+				.slice(0, limit)
+			return { revision, grants }
+		})
+	}
+
+	applyChanges(
+		input: StoredBatch | readonly StoredChange[],
+		revision: number,
+	): Promise<StoredEdit> {
+		const batch: StoredBatch = Array.isArray(input)
+			? {
+					roleInserts: [],
+					roleUpdates: [],
+					roleDeletes: [],
+					parentDeletes: [],
+					parentInserts: [],
+					changes: input,
+					allocatedRoles: 0,
+				}
+			: (input as StoredBatch)
 		const expected = this.pin(revision)
 		return this.handle.run(async (db) => {
-			const { grants, memberships } = await readChanges(db, expected, changes)
-			return apply(db, expected, changes, grants, memberships)
+			const { grants, memberships } = await readChanges(db, expected, batch.changes)
+			return applyUnified(db, expected, batch, grants, memberships)
 		})
 	}
 
@@ -281,7 +520,21 @@ export class PolicyStore {
 					row: { subjectKey, roleId, ...scope, expiresAt: null },
 				})
 			}
-			return apply(db, expected, changes, [], memberships)
+			return applyUnified(
+				db,
+				expected,
+				{
+					roleInserts: [],
+					roleUpdates: [],
+					roleDeletes: [],
+					parentDeletes: [],
+					parentInserts: [],
+					changes,
+					allocatedRoles: 0,
+				},
+				[],
+				memberships,
+			)
 		})
 	}
 
@@ -316,7 +569,7 @@ export class PolicyStore {
 			if (subjects.length > 0) writes.push(db.delete(M).where(and(memberships, fence)))
 			const affected = new Set(grantOwners.map(ownerKey))
 			for (const { subjectKey } of subjects) affected.add(subjectKey)
-			const committed = await commit(db, expected, writes)
+			const committed = await commit(db, expected, writes, 0)
 			return { revision: committed.revision, affected }
 		})
 	}
@@ -340,7 +593,10 @@ function isOwner(owner: StoredOwner) {
 }
 
 function inScope(table: typeof G | typeof M, resource: PermissionScopeResource) {
-	return and(eq(table.primaryScopeKey, resource.key), eq(table.primaryScopeVal, resource.value))
+	return and(
+		eq(table.primaryScopeKey, formatScopeId(resource.definition, resource.key)),
+		eq(table.primaryScopeVal, resource.value),
+	)
 }
 
 function grantPage(db: Database, input: GrantQuery) {
@@ -388,10 +644,15 @@ function contextFilters(
 ): SQL[] {
 	if (context.length === 0)
 		return [and(isNull(table.primaryScopeKey), eq(table.selectorJson, '[]'))!]
-	const facts = JSON.stringify(context)
+	const facts = JSON.stringify(
+		context.map((item) => ({
+			scopeId: formatScopeId(item.definition, item.key),
+			value: item.value,
+		})),
+	)
 	return [
 		sql`(${table.primaryScopeKey}, ${table.primaryScopeVal}) in (
-			select json_extract(fact.value, '$.key'), json_extract(fact.value, '$.value')
+			select json_extract(fact.value, '$.scopeId'), json_extract(fact.value, '$.value')
 			from json_each(${facts}) as fact
 		)`,
 		and(
@@ -402,7 +663,11 @@ function contextFilters(
 				select 1 from json_each(${facts}) as fact
 				join json_each(json_extract(term.value, '$.values')) as allowed
 					on allowed.value = json_extract(fact.value, '$.value')
-				where json_extract(fact.value, '$.key') = json_extract(term.value, '$.key')
+				where json_extract(fact.value, '$.scopeId') = case
+					when json_extract(term.value, '$.definition') is not null
+					then json_extract(term.value, '$.definition') || '#' || json_extract(term.value, '$.key')
+					else json_extract(term.value, '$.key')
+				end
 			)
 		)`,
 		)!,
@@ -414,25 +679,37 @@ function live(expiresAt: typeof G.expiresAt | typeof M.expiresAt, now: number): 
 }
 
 function grantReads(db: Database, owner: StoredOwner, options: ReadOptions): Statement[] {
-	const { now, context, action, raw } = options
-	const patterns = action ? chunks(action.patterns, BINDINGS_PER_CHUNK) : [undefined]
+	const { now, context, action, actions, raw } = options
+	const actionGroups = actions ?? (action ? [action] : undefined)
 	const filters = context ? contextFilters(G, context) : [undefined]
 	const queries: Statement[] = []
-	for (const names of patterns) {
+	if (!actionGroups) {
 		for (const filter of filters) {
 			const query = db
 				.select()
 				.from(G)
-				.where(
-					and(
-						isOwner(owner),
-						filter,
-						raw ? undefined : live(G.expiresAt, now),
-						action && eq(G.definitionKey, action.definitionKey),
-						names && inArray(G.pattern, names),
-					),
-				)
+				.where(and(isOwner(owner), filter, raw ? undefined : live(G.expiresAt, now)))
 			queries.push(context || raw ? query : query.limit(MAX_OWNER_ROWS + 1))
+		}
+		return queries
+	}
+	for (const group of actionGroups) {
+		for (const names of chunks(group.patterns, BINDINGS_PER_CHUNK)) {
+			for (const filter of filters) {
+				const query = db
+					.select()
+					.from(G)
+					.where(
+						and(
+							isOwner(owner),
+							filter,
+							raw ? undefined : live(G.expiresAt, now),
+							eq(G.definitionKey, group.definitionKey),
+							inArray(G.pattern, names),
+						),
+					)
+				queries.push(context || raw ? query : query.limit(MAX_OWNER_ROWS + 1))
+			}
 		}
 	}
 	return queries
@@ -477,6 +754,8 @@ function bindRows(rows: readonly (readonly (string | number | null)[])[]): SQL {
 }
 
 async function readChanges(db: Database, expected: WriterState, changes: readonly StoredChange[]) {
+	if (changes.length === 0)
+		return { grants: [] as StoredGrant[], memberships: [] as StoredMembership[] }
 	const grantIds: number[] = []
 	const memberIds: number[] = []
 	const grantKeys: string[][] = []
@@ -484,9 +763,11 @@ async function readChanges(db: Database, expected: WriterState, changes: readonl
 	for (const change of changes) {
 		switch (change.kind) {
 			case 'revoke-grant':
+			case 'update-grant':
 				grantIds.push(change.grantId)
 				break
 			case 'revoke-membership':
+			case 'update-membership':
 				memberIds.push(change.membershipId)
 				break
 			case 'set-grant':
@@ -507,7 +788,7 @@ async function readChanges(db: Database, expected: WriterState, changes: readonl
 		...chunks(grantIds, BINDINGS_PER_CHUNK).map((ids) =>
 			db.select().from(G).where(inArray(G.grantId, ids)),
 		),
-		...chunks(grantKeys, BINDINGS_PER_CHUNK / 5).map((keys) =>
+		...chunks(grantKeys, Math.floor(BINDINGS_PER_CHUNK / 5)).map((keys) =>
 			db.select().from(G)
 				.where(sql`(${G.ownerKind}, ${G.ownerId}, ${G.definitionKey}, ${G.pattern}, ${G.selectorHash})
 				in (values ${bindRows(keys)})`),
@@ -517,7 +798,7 @@ async function readChanges(db: Database, expected: WriterState, changes: readonl
 		...chunks(memberIds, BINDINGS_PER_CHUNK).map((ids) =>
 			db.select().from(M).where(inArray(M.membershipId, ids)),
 		),
-		...chunks(memberKeys, BINDINGS_PER_CHUNK / 3).map((keys) =>
+		...chunks(memberKeys, Math.floor(BINDINGS_PER_CHUNK / 3)).map((keys) =>
 			db
 				.select()
 				.from(M)
@@ -535,10 +816,10 @@ async function readChanges(db: Database, expected: WriterState, changes: readonl
 	}
 }
 
-async function apply(
+async function applyUnified(
 	db: Database,
 	expected: WriterState,
-	changes: readonly StoredChange[],
+	batch: StoredBatch,
 	grants: readonly StoredGrant[],
 	memberships: readonly StoredMembership[],
 ): Promise<StoredEdit> {
@@ -546,10 +827,104 @@ async function apply(
 	const grantsByKey = new Map(grants.map((row) => [grantKey(row), row]))
 	const membersById = new Map(memberships.map((row) => [row.membershipId, row]))
 	const membersByKey = new Map(memberships.map((row) => [membershipKey(row), row]))
+	const deletedRoleSet = new Set(batch.roleDeletes)
+
+	// Pre-check target key uniqueness when update-grant or update-membership changes logical keys.
+	const targetGrantKeys: string[][] = []
+	const targetMemberKeys: [string, number, string][] = []
+	for (const [fallbackIndex, change] of batch.changes.entries()) {
+		const idx = change.index ?? fallbackIndex
+		if (change.kind === 'update-grant') {
+			const old = grantsById.get(change.grantId)
+			if (!old)
+				throw new InvalidPolicy(`changes[${idx}].grantId`, 'Permission grant does not exist')
+			if (old.ownerKind === 'role' && deletedRoleSet.has(Number(old.ownerId))) {
+				throw new InvalidPolicy(
+					`changes[${idx}].grantId`,
+					'Grant owner role is deleted in this batch',
+				)
+			}
+			if (change.pattern !== undefined && !change.allowInactive) {
+				batch.validatePattern?.(old.definitionKey, change.pattern, `changes[${idx}].pattern`)
+			}
+			const nextPattern = change.pattern ?? old.pattern
+			const nextHash = change.scope ? change.scope.selectorHash : old.selectorHash
+			if (nextPattern !== old.pattern || nextHash !== old.selectorHash) {
+				const candidateKey = grantKey({
+					ownerKind: old.ownerKind,
+					ownerId: old.ownerId,
+					definitionKey: old.definitionKey,
+					pattern: nextPattern,
+					selectorHash: nextHash,
+				})
+				if (!grantsByKey.has(candidateKey)) {
+					targetGrantKeys.push([
+						old.ownerKind,
+						old.ownerId,
+						old.definitionKey,
+						nextPattern,
+						nextHash,
+					])
+				}
+			}
+		} else if (change.kind === 'update-membership') {
+			const old = membersById.get(change.membershipId)
+			if (!old)
+				throw new InvalidPolicy(
+					`changes[${idx}].membershipId`,
+					'Permission membership does not exist',
+				)
+			if (deletedRoleSet.has(old.roleId)) {
+				throw new InvalidPolicy(
+					`changes[${idx}].membershipId`,
+					'Membership role is deleted in this batch',
+				)
+			}
+			if (change.scope && change.scope.selectorHash !== old.selectorHash) {
+				const candidateKey = membershipKey({
+					subjectKey: old.subjectKey,
+					roleId: old.roleId,
+					selectorHash: change.scope.selectorHash,
+				})
+				if (!membersByKey.has(candidateKey)) {
+					targetMemberKeys.push([old.subjectKey, old.roleId, change.scope.selectorHash])
+				}
+			}
+		}
+	}
+
+	if (targetGrantKeys.length > 0 || targetMemberKeys.length > 0) {
+		const grantChecks = chunks(targetGrantKeys, Math.floor(BINDINGS_PER_CHUNK / 5)).map((keys) =>
+			db.select().from(G)
+				.where(sql`(${G.ownerKind}, ${G.ownerId}, ${G.definitionKey}, ${G.pattern}, ${G.selectorHash})
+				in (values ${bindRows(keys)})`),
+		)
+		const memberChecks = chunks(targetMemberKeys, Math.floor(BINDINGS_PER_CHUNK / 3)).map((keys) =>
+			db
+				.select()
+				.from(M)
+				.where(
+					sql`(${M.subjectKey}, ${M.roleId}, ${M.selectorHash}) in (values ${bindRows(keys)})`,
+				),
+		)
+		const checkResult = await db.batch([selectState(db), ...grantChecks, ...memberChecks])
+		requireWriter(checkResult[0] as WriterState[], expected)
+		for (const row of checkResult.slice(1, 1 + grantChecks.length).flat() as StoredGrant[]) {
+			grantsById.set(row.grantId, row)
+			grantsByKey.set(grantKey(row), row)
+		}
+		for (const row of checkResult.slice(1 + grantChecks.length).flat() as StoredMembership[]) {
+			membersById.set(row.membershipId, row)
+			membersByKey.set(membershipKey(row), row)
+		}
+	}
+
 	const affected = new Set<OwnerKey>()
 	const seen = new Set<string>()
 	const grantDeletes: number[] = []
 	const memberDeletes: number[] = []
+	const grantUpdates: StoredGrant[] = []
+	const memberUpdates: StoredMembership[] = []
 	const grantSets: Omit<StoredGrant, 'grantId'>[] = []
 	const memberSets: Omit<StoredMembership, 'membershipId'>[] = []
 
@@ -558,7 +933,9 @@ async function apply(
 			throw new InvalidPolicy(`changes[${index}]`, 'The same policy entry occurs more than once')
 		seen.add(key)
 	}
-	for (const [index, change] of changes.entries()) {
+
+	for (const [fallbackIndex, change] of batch.changes.entries()) {
+		const index = change.index ?? fallbackIndex
 		switch (change.kind) {
 			case 'revoke-grant':
 			case 'revoke-grant-by-key': {
@@ -573,6 +950,48 @@ async function apply(
 				)
 				if (old) {
 					grantDeletes.push(old.grantId)
+					affected.add(ownerKey(old))
+				}
+				break
+			}
+			case 'update-grant': {
+				const old = grantsById.get(change.grantId)!
+				const oldKey = grantKey(old)
+				claim(`grant:${oldKey}`, index)
+				const next: StoredGrant = {
+					grantId: old.grantId,
+					ownerKind: old.ownerKind,
+					ownerId: old.ownerId,
+					definitionKey: old.definitionKey,
+					pattern: change.pattern ?? old.pattern,
+					effect: change.effect ?? old.effect,
+					selectorJson: change.scope ? change.scope.selectorJson : old.selectorJson,
+					selectorHash: change.scope ? change.scope.selectorHash : old.selectorHash,
+					primaryScopeKey: change.scope ? change.scope.primaryScopeKey : old.primaryScopeKey,
+					primaryScopeVal: change.scope ? change.scope.primaryScopeVal : old.primaryScopeVal,
+					expiresAt: change.expiresAt === undefined ? old.expiresAt : change.expiresAt,
+				}
+				const newKey = grantKey(next)
+				if (newKey !== oldKey) {
+					claim(`grant:${newKey}`, index)
+					const existing = grantsByKey.get(newKey)
+					if (existing && existing.grantId !== old.grantId) {
+						if (existing.selectorJson !== next.selectorJson && next.pattern === existing.pattern) {
+							throw new Error('Permissions selector hash collision')
+						}
+						throw new InvalidPolicy(
+							`changes[${index}]`,
+							'A grant with the target pattern and selector already exists',
+						)
+					}
+				}
+				if (
+					next.pattern !== old.pattern ||
+					next.effect !== old.effect ||
+					next.selectorJson !== old.selectorJson ||
+					next.expiresAt !== old.expiresAt
+				) {
+					grantUpdates.push(next)
 					affected.add(ownerKey(old))
 				}
 				break
@@ -613,6 +1032,40 @@ async function apply(
 				}
 				break
 			}
+			case 'update-membership': {
+				const old = membersById.get(change.membershipId)!
+				const oldKey = membershipKey(old)
+				claim(`membership:${oldKey}`, index)
+				const next: StoredMembership = {
+					membershipId: old.membershipId,
+					subjectKey: old.subjectKey,
+					roleId: old.roleId,
+					selectorJson: change.scope ? change.scope.selectorJson : old.selectorJson,
+					selectorHash: change.scope ? change.scope.selectorHash : old.selectorHash,
+					primaryScopeKey: change.scope ? change.scope.primaryScopeKey : old.primaryScopeKey,
+					primaryScopeVal: change.scope ? change.scope.primaryScopeVal : old.primaryScopeVal,
+					expiresAt: change.expiresAt === undefined ? old.expiresAt : change.expiresAt,
+				}
+				const newKey = membershipKey(next)
+				if (newKey !== oldKey) {
+					claim(`membership:${newKey}`, index)
+					const existing = membersByKey.get(newKey)
+					if (existing && existing.membershipId !== old.membershipId) {
+						if (existing.selectorJson !== next.selectorJson) {
+							throw new Error('Permissions selector hash collision')
+						}
+						throw new InvalidPolicy(
+							`changes[${index}]`,
+							'A membership with the target selector already exists',
+						)
+					}
+				}
+				if (next.selectorJson !== old.selectorJson || next.expiresAt !== old.expiresAt) {
+					memberUpdates.push(next)
+					affected.add(old.subjectKey)
+				}
+				break
+			}
 			case 'assign-role': {
 				const { row } = change
 				const key = membershipKey(row)
@@ -628,21 +1081,92 @@ async function apply(
 			}
 		}
 	}
+
 	const fence = writeFence(expected)
 	const writes: Statement[] = [
+		// 1. Insert new roles first so subsequent FK references succeed.
+		...chunks(batch.roleInserts, Math.floor(BINDINGS_PER_CHUNK / 4)).map((rows) =>
+			insertRoles(db, rows, fence),
+		),
+		// 2. Update existing roles.
+		...batch.roleUpdates.map((role) =>
+			db
+				.update(R)
+				.set({ name: role.name, rank: role.rank, description: role.description })
+				.where(and(eq(R.roleId, role.roleId), fence)),
+		),
+		// 3. Replace role parent edges.
+		...chunks(batch.parentDeletes, BINDINGS_PER_CHUNK).map((ids) =>
+			db.delete(RP).where(and(inArray(RP.childRoleId, ids), fence)),
+		),
+		...chunks(batch.parentInserts, Math.floor(BINDINGS_PER_CHUNK / 2)).map((rows) =>
+			insertRoleParents(db, rows, fence),
+		),
+		// 4. Delete grants of deleted roles + explicit revocations.
+		...chunks(batch.roleDeletes.map(String), BINDINGS_PER_CHUNK).map((ownerIds) =>
+			db.delete(G).where(and(eq(G.ownerKind, 'role'), inArray(G.ownerId, ownerIds), fence)),
+		),
 		...chunks(grantDeletes, BINDINGS_PER_CHUNK).map((ids) =>
 			db.delete(G).where(and(inArray(G.grantId, ids), fence)),
 		),
 		...chunks(memberDeletes, BINDINGS_PER_CHUNK).map((ids) =>
 			db.delete(M).where(and(inArray(M.membershipId, ids), fence)),
 		),
-		...chunks(grantSets, BINDINGS_PER_CHUNK / 10).map((rows) => upsertGrants(db, rows, fence)),
+		// 5. Delete roles (cascades remaining memberships & role-parent edges).
+		...chunks(batch.roleDeletes, BINDINGS_PER_CHUNK).map((ids) =>
+			db.delete(R).where(and(inArray(R.roleId, ids), fence)),
+		),
+		// 6. In-place grant & membership updates.
+		...grantUpdates.map((row) =>
+			db
+				.update(G)
+				.set({
+					pattern: row.pattern,
+					effect: row.effect,
+					selectorJson: row.selectorJson,
+					selectorHash: row.selectorHash,
+					primaryScopeKey: row.primaryScopeKey,
+					primaryScopeVal: row.primaryScopeVal,
+					expiresAt: row.expiresAt,
+				})
+				.where(and(eq(G.grantId, row.grantId), fence)),
+		),
+		...memberUpdates.map((row) =>
+			db
+				.update(M)
+				.set({
+					selectorJson: row.selectorJson,
+					selectorHash: row.selectorHash,
+					primaryScopeKey: row.primaryScopeKey,
+					primaryScopeVal: row.primaryScopeVal,
+					expiresAt: row.expiresAt,
+				})
+				.where(and(eq(M.membershipId, row.membershipId), fence)),
+		),
+		// 7. Upsert grants & memberships.
+		...chunks(grantSets, Math.floor(BINDINGS_PER_CHUNK / 10)).map((rows) =>
+			upsertGrants(db, rows, fence),
+		),
 		...chunks(memberSets, Math.floor(BINDINGS_PER_CHUNK / 7)).map((rows) =>
 			upsertMemberships(db, rows, fence),
 		),
 	]
-	const committed = await commit(db, expected, writes)
+	const committed = await commit(db, expected, writes, batch.allocatedRoles)
 	return { revision: committed.revision, affected }
+}
+
+function insertRoles(db: Database, rows: readonly StoredRole[], fence: SQL) {
+	const values = bindRows(rows.map((row) => [row.roleId, row.name, row.rank, row.description]))
+	return db.insert(R)
+		.select(sql`with requested(role_id, name, rank, description) as (values ${values})
+		select requested.* from requested where ${fence}`)
+}
+
+function insertRoleParents(db: Database, rows: readonly StoredRoleParent[], fence: SQL) {
+	const values = bindRows(rows.map((row) => [row.childRoleId, row.parentRoleId]))
+	return db.insert(RP)
+		.select(sql`with requested(child_role_id, parent_role_id) as (values ${values})
+		select requested.* from requested where ${fence}`)
 }
 
 function upsertGrants(db: Database, rows: readonly Omit<StoredGrant, 'grantId'>[], fence: SQL) {
@@ -709,6 +1233,14 @@ function stateFields() {
 	return { revision: policyState.revision, writerEpoch: policyState.writerEpoch }
 }
 
+function fullStateFields() {
+	return {
+		revision: policyState.revision,
+		writerEpoch: policyState.writerEpoch,
+		nextRoleId: policyState.nextRoleId,
+	}
+}
+
 function selectState(db: Database) {
 	return db.select(stateFields()).from(policyState).where(eq(policyState.id, 1))
 }
@@ -721,6 +1253,21 @@ function readState(rows: readonly WriterState[]): WriterState {
 		state.revision < 0 ||
 		!Number.isSafeInteger(state.writerEpoch) ||
 		state.writerEpoch < 0
+	)
+		throw new Error('Permissions database does not contain a valid writer state')
+	return state
+}
+
+function readFullState(rows: readonly FullState[]): FullState {
+	const state = rows[0]
+	if (
+		!state ||
+		!Number.isSafeInteger(state.revision) ||
+		state.revision < 0 ||
+		!Number.isSafeInteger(state.writerEpoch) ||
+		state.writerEpoch < 0 ||
+		!Number.isSafeInteger(state.nextRoleId) ||
+		state.nextRoleId < 2
 	)
 		throw new Error('Permissions database does not contain a valid writer state')
 	return state
@@ -745,12 +1292,24 @@ function writeFence(expected: WriterState): SQL {
 	return sql`exists (select 1 from ${policyState} where ${writerMatches(expected)})`
 }
 
-async function commit(db: Database, expected: WriterState, writes: readonly Statement[]) {
+async function commit(
+	db: Database,
+	expected: WriterState,
+	writes: readonly Statement[],
+	allocatedRoles: number,
+) {
 	const [first, ...rest] = writes
 	if (!first) return { revision: expected.revision, results: [] as unknown[] }
 	const bump = db
 		.update(policyState)
-		.set({ revision: sql`${policyState.revision} + 1` })
+		.set(
+			allocatedRoles > 0
+				? {
+						revision: sql`${policyState.revision} + 1`,
+						nextRoleId: sql`${policyState.nextRoleId} + ${allocatedRoles}`,
+					}
+				: { revision: sql`${policyState.revision} + 1` },
+		)
 		.where(writerMatches(expected))
 		.returning({ revision: policyState.revision })
 	let results: readonly unknown[]

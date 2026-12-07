@@ -4,17 +4,7 @@ import { obj, Type } from '@pluxel/commands/typebox'
 import { Commands } from '@pluxel/services/commands'
 import { createContext, definePerm, Perm } from '@pluxel/services/permissions'
 
-export const channel = definePerm.scope('discord.channel', BigInt)
-const guild = definePerm.scope('discord.guild', BigInt)
 const subject = definePerm.subject('discord', BigInt)
-const projectScope = definePerm.scope('report.project', String)
-const actions = definePerm.actions({
-	export: {
-		action: 'report.export-details',
-		description: 'Export report details',
-		defaultEffect: 'deny',
-	},
-})
 
 @Plugin()
 export class ReportStore extends BasePlugin {
@@ -31,8 +21,9 @@ export class ReportStore extends BasePlugin {
 @Plugin()
 export class Reports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly project = this.perm.registerScope(projectScope)
-	private readonly actions = this.perm.registerActions(actions)
+	private readonly registered = this.perm.register(reportPerms)
+	private readonly project = this.registered.scopes.project
+	private readonly actions = this.registered.actions
 
 	constructor(private readonly store: ReportStore) {
 		super()
@@ -72,6 +63,20 @@ export class Reports extends BasePlugin {
 	}
 }
 
+export const reportPerms = definePerm.plugin(Reports, {
+	scopes: {
+		project: { key: 'report.project', type: String },
+	},
+	actions: {
+		export: {
+			action: 'report.export-details',
+			description: 'Export report details',
+			defaultEffect: 'deny',
+			scopes: ['project'],
+		},
+	},
+})
+
 const authenticatedTestSessions = new Map([
 	['session-user-42', 42n],
 	['session-user-99', 99n],
@@ -85,8 +90,9 @@ const jobSubject = 'discord:42'
 @Plugin()
 export class Entrypoints extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly channel = this.perm.registerScope(channel)
-	private readonly guild = this.perm.registerScope(guild)
+	private readonly registered = this.perm.registerScopes(entrypointScopes)
+	private readonly channel = this.registered.channel
+	private readonly guild = this.registered.guild
 
 	constructor(private readonly reports: Reports) {
 		super()
@@ -132,3 +138,8 @@ export class Entrypoints extends BasePlugin {
 		})
 	}
 }
+
+export const entrypointScopes = definePerm.scopes(Entrypoints, {
+	channel: { key: 'discord.channel', type: BigInt },
+	guild: { key: 'discord.guild', type: BigInt },
+})

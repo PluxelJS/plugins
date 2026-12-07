@@ -1,61 +1,1078 @@
 import { MantineProvider } from '@mantine/core'
+import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
+import { formatScopeId } from '@pluxel/services/permissions'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
-import type { PermissionScope } from '../src/contracts.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+	BASE_ROLE_ID,
+	type PermissionAction,
+	type PermissionGrant,
+	type PermissionMembership,
+	type PermissionOwnerPolicy,
+	type PermissionRoleOverview,
+	type PermissionScope,
+	type PermissionWorkspaceOverview,
+} from '../src/contracts.ts'
+
+const reportDef = parsePluginDefinitionReference('package:@acme/reports::Reports')
+const chatDef = parsePluginDefinitionReference('package:@acme/chat::Chat')
+const botDef = parsePluginDefinitionReference('package:@acme/bot::Bot')
+
+const guildScopeId = formatScopeId(chatDef, 'guild')
+const channelScopeId = formatScopeId(chatDef, 'channel')
 
 const scopes = [
-	{ key: 'discord.guild', codec: 'bigintId' },
-	{ key: 'discord.channel', codec: 'integerId' },
+	{
+		scopeId: guildScopeId,
+		definition: chatDef,
+		key: 'guild',
+		codec: 'bigintId',
+		label: '服务器',
+		description: 'Discord 服务器 ID',
+	},
+	{
+		scopeId: channelScopeId,
+		definition: chatDef,
+		key: 'channel',
+		codec: 'integerId',
+		label: '频道',
+	},
 ] as const satisfies readonly PermissionScope[]
+
+const actions: readonly PermissionAction[] = [
+	{
+		definition: reportDef,
+		action: 'report.export',
+		defaultEffect: 'deny',
+		description: '导出报表明细',
+		scopes: [guildScopeId],
+	},
+	{
+		definition: reportDef,
+		action: 'report.view',
+		defaultEffect: 'allow',
+		description: '查看报表总览',
+	},
+	{
+		definition: chatDef,
+		action: 'chat.send',
+		defaultEffect: 'allow',
+		description: '发送聊天消息',
+		scopes: [channelScopeId],
+	},
+]
+
+const baselineRoles: readonly PermissionRoleOverview[] = [
+	{
+		roleId: BASE_ROLE_ID,
+		name: '@everyone',
+		rank: null,
+		description: null,
+		parentIds: [],
+		isBase: true,
+		grantCount: 1,
+		memberCount: 0,
+	},
+	{
+		roleId: 2,
+		name: '管理员',
+		rank: 100,
+		description: '最高管理组',
+		parentIds: [3],
+		isBase: false,
+		grantCount: 2,
+		memberCount: 1,
+	},
+	{
+		roleId: 3,
+		name: '版主',
+		rank: 50,
+		description: '日常巡查',
+		parentIds: [],
+		isBase: false,
+		grantCount: 1,
+		memberCount: 2,
+	},
+	{
+		roleId: 4,
+		name: 'VIP',
+		rank: null,
+		description: '无职级功能组',
+		parentIds: [],
+		isBase: false,
+		grantCount: 0,
+		memberCount: 1,
+	},
+]
+
+const overview: PermissionWorkspaceOverview = {
+	status: { enforce: true, policyRevision: 12, catalogRevision: 4 },
+	roles: baselineRoles,
+	scopes,
+}
+
+const adminGrant: PermissionGrant = {
+	grantId: 101,
+	owner: { kind: 'role', roleId: 2 },
+	definition: reportDef,
+	pattern: 'report.export',
+	selector: [{ definition: chatDef, key: 'guild', values: ['91023456789012345678901234'] }],
+	effect: 'allow',
+	expiresAt: null,
+}
+
+const modGrant: PermissionGrant = {
+	grantId: 102,
+	owner: { kind: 'role', roleId: 3 },
+	definition: chatDef,
+	pattern: 'chat.send',
+	selector: [],
+	effect: 'allow',
+	expiresAt: null,
+}
+
+const adminPolicy: PermissionOwnerPolicy = {
+	policyRevision: 12,
+	owner: { kind: 'role', roleId: 2 },
+	role: baselineRoles[1],
+	directGrants: [adminGrant],
+	inheritedGrants: [{ grant: modGrant, fromRoleId: 3, viaRoleId: 3 }],
+	memberships: [
+		{
+			membershipId: 501,
+			subjectKey: 'discord:42',
+			roleId: 2,
+			selector: [],
+			expiresAt: null,
+		},
+	],
+	childRoleIds: [],
+	truncated: false,
+}
+
+const modPolicy: PermissionOwnerPolicy = {
+	policyRevision: 12,
+	owner: { kind: 'role', roleId: 3 },
+	role: baselineRoles[2],
+	directGrants: [modGrant],
+	inheritedGrants: [],
+	memberships: [],
+	childRoleIds: [2],
+	truncated: false,
+}
+
+let mockWritable = false
+let hasCandidates = false
 
 vi.mock('@pluxel/workbench/react', () => ({
 	createWorkbenchRenderer: () => ({
 		render: (View: unknown) => View,
-		useWorkbench: () => ({ host: { colorScheme: 'dark', locale: 'zh-TW', document: null } }),
-		query: () => ({ useQuery: () => ({ status: 'success', data: { writable: false } }) }),
-		queryFamily: () => ({ useQuery: () => ({ status: 'success', data: scopes }) }),
+		useWorkbench: () => ({
+			api: {},
+			host: {
+				colorScheme: 'dark',
+				locale: 'zh-CN',
+				document: null,
+				notify: () => {},
+				confirm: async () => false,
+			},
+		}),
+		query: () => ({
+			useQuery: () => ({
+				status: 'success',
+				isPending: false,
+				isFetching: false,
+				data: { writable: mockWritable, ...(hasCandidates ? { candidates: true } : {}) },
+			}),
+		}),
+		queryFamily: (factory: (ctx: unknown, arg: unknown) => { queryKey: readonly unknown[] }) => ({
+			useQuery: (arg: unknown) => {
+				const key = factory({ api: {} }, arg).queryKey
+				const tag = key[1]
+				if (tag === 'workspace-overview') {
+					return { status: 'success', isPending: false, isFetching: false, data: overview }
+				}
+				if (tag === 'all-actions') {
+					return {
+						status: 'success',
+						isPending: false,
+						isFetching: false,
+						data: { catalogRevision: 4, items: actions },
+					}
+				}
+				if (tag === 'owner-policy') {
+					return { status: 'success', isPending: false, isFetching: false, data: adminPolicy }
+				}
+				if (tag === 'multi-role-policies') {
+					return {
+						status: 'success',
+						isPending: false,
+						isFetching: false,
+						data: [adminPolicy, modPolicy],
+					}
+				}
+				if (tag === 'policy-subjects') {
+					return {
+						status: 'success',
+						isPending: false,
+						isFetching: false,
+						data: {
+							policyRevision: 12,
+							nextCursor: null,
+							items: [{ subjectKey: 'discord:42', grantCount: 1, roleIds: [2, 3] }],
+						},
+					}
+				}
+				return { status: 'success', isPending: false, isFetching: false, data: { items: [] } }
+			},
+		}),
 	}),
 }))
 
+import { EntityEditor } from '../src/ui/entity-editor.tsx'
+import { ExpiryBadgePicker } from '../src/ui/expiry-picker.tsx'
+import { ExplainDrawer } from '../src/ui/explain-drawer.tsx'
+import { GrantTable } from '../src/ui/grant-table.tsx'
 import PermissionsManager from '../src/ui/manager.tsx'
-import { ScopeInput, scopeResources } from '../src/ui/scope-input.tsx'
+import { MatrixView } from '../src/ui/matrix-view.tsx'
+import {
+	buildPluginCatalogBuckets,
+	buildQuickAddOptions,
+	QuickAddBar,
+} from '../src/ui/quick-add-bar.tsx'
+import {
+	ContextChipsEditor,
+	groupAvailableScopes,
+	ScopeInput,
+	scopeResources,
+} from '../src/ui/scope-input.tsx'
+import { EntitySidebar } from '../src/ui/sidebar.tsx'
+import {
+	applyDraftToOwnerPolicy,
+	applyDraftToRoles,
+	buildRoleNameMap,
+	compileStagedChanges,
+	countStagedChanges,
+	createEmptyDraft,
+	describeStagedChanges,
+	normalizeSelector,
+	reorderRankedRoles,
+	selectorsEqual,
+	stageAddGrant,
+	stageAddMembership,
+	stageCreateRole,
+	stageDeleteRole,
+	stageRevokeGrant,
+	stageRevokeMembership,
+	stageSetRoleParents,
+	stageUpdateGrant,
+	stageUpdateMembership,
+	stageUpdateRole,
+	undoDeleteRole,
+	wouldCreateCycle,
+} from '../src/ui/staging.ts'
+import { scopeDisplayLabel, scopeLabelMap } from '../src/ui/support.tsx'
 
-it('renders the real Mantine manager with a read-only permission tester', () => {
-	const markup = renderToStaticMarkup(<PermissionsManager />)
-	for (const text of [
-		'当前会话只读',
-		'主体键',
-		'声明插件',
-		'精确动作',
-		'测试权限',
-		'添加作用域',
-		'角色',
-		'范围管理',
-	])
-		expect(markup).toContain(text)
-	expect(markup).not.toContain('创建角色')
+describe('staging engine', () => {
+	it('compiles multi-op atomic batches with create-role, new-role parents, grants, and memberships in valid order', () => {
+		let draft = createEmptyDraft()
+		const createdA = stageCreateRole(draft, { name: '助手', rank: 20, description: '新手协助' })
+		draft = createdA.draft
+		const createdB = stageCreateRole(draft, {
+			name: '见习版主',
+			rank: 40,
+			parents: [
+				{ kind: 'role', roleId: 3 },
+				{ kind: 'new-role', ref: createdA.ref },
+			],
+		})
+		draft = createdB.draft
+		draft = stageAddGrant(draft, {
+			owner: { kind: 'new-role', ref: createdB.ref },
+			definition: reportDef,
+			pattern: 'report.view',
+			selector: [{ definition: chatDef, key: 'guild', values: ['7'] }],
+			effect: 'allow',
+		})
+		draft = stageAddMembership(draft, {
+			subjectKey: 'discord:99',
+			role: { kind: 'new-role', ref: createdB.ref },
+			selector: [{ definition: chatDef, key: 'channel', values: ['5'] }],
+			expiresAt: 1_900_000_000_000,
+		})
+		draft = stageSetRoleParents(
+			draft,
+			{ kind: 'role', roleId: 2 },
+			[
+				{ kind: 'role', roleId: 3 },
+				{ kind: 'new-role', ref: createdB.ref },
+			],
+			baselineRoles,
+		)
+
+		expect(countStagedChanges(draft)).toBe(5)
+		const changes = compileStagedChanges(draft, baselineRoles)
+		expect(changes.map((c) => c.kind)).toEqual([
+			'create-role',
+			'create-role',
+			'set-role-parents',
+			'set-grant',
+			'assign-role',
+		])
+		expect(changes[1]).toMatchObject({
+			kind: 'create-role',
+			ref: createdB.ref,
+			parents: [
+				{ kind: 'new-role', ref: createdA.ref },
+				{ kind: 'role', roleId: 3 },
+			],
+		})
+		expect(changes[3]).toMatchObject({
+			kind: 'set-grant',
+			owner: { kind: 'new-role', ref: createdB.ref },
+			pattern: 'report.view',
+			effect: 'allow',
+		})
+		expect(changes[4]).toMatchObject({
+			kind: 'assign-role',
+			subjectKey: 'discord:99',
+			roleRef: createdB.ref,
+		})
+	})
+
+	it('detects direct, transitive, self, and new-role inheritance cycles while allowing diamond DAGs', () => {
+		let draft = createEmptyDraft()
+		const created = stageCreateRole(draft, {
+			name: '底层组',
+			rank: 10,
+			parents: [{ kind: 'role', roleId: 2 }],
+		})
+		draft = created.draft
+		const projected = applyDraftToRoles(baselineRoles, draft)
+
+		// Self loop
+		expect(
+			wouldCreateCycle(projected, { kind: 'role', roleId: 2 }, { kind: 'role', roleId: 2 }),
+		).toBe(true)
+		// Direct cycle: 2 -> 3 already exists, so 3 -> 2 must be rejected
+		expect(
+			wouldCreateCycle(projected, { kind: 'role', roleId: 3 }, { kind: 'role', roleId: 2 }),
+		).toBe(true)
+		// Transitive cycle across new-role: new -> 2 -> 3, so 3 -> new must be rejected
+		expect(
+			wouldCreateCycle(
+				projected,
+				{ kind: 'role', roleId: 3 },
+				{ kind: 'new-role', ref: created.ref },
+			),
+		).toBe(true)
+		// Valid diamond edge: new -> 3 is fine (2 -> 3 and new -> 2 -> 3)
+		expect(
+			wouldCreateCycle(
+				projected,
+				{ kind: 'new-role', ref: created.ref },
+				{ kind: 'role', roleId: 3 },
+			),
+		).toBe(false)
+		// Valid independent role edge: VIP(4) -> 2
+		expect(
+			wouldCreateCycle(projected, { kind: 'role', roleId: 4 }, { kind: 'role', roleId: 2 }),
+		).toBe(false)
+	})
+
+	it('reorders ranked roles into clean descending multiples of 10 and stages only changed ranks', () => {
+		const rolesWithCleanRanks: readonly PermissionRoleOverview[] = [
+			baselineRoles[0]!,
+			{ ...baselineRoles[1]!, rank: 30 },
+			{ ...baselineRoles[2]!, rank: 20 },
+			{ ...baselineRoles[3]!, rank: 10 },
+		]
+		// Swap role 3 (20) and role 4 (10); role 2 stays at 30
+		const draft = reorderRankedRoles(createEmptyDraft(), rolesWithCleanRanks, [2, 4, 3])
+		const changes = compileStagedChanges(draft, rolesWithCleanRanks)
+		expect(changes).toEqual([
+			{ kind: 'update-role', roleId: 3, rank: 10 },
+			{ kind: 'update-role', roleId: 4, rank: 20 },
+		])
+	})
+
+	it('strips dependent staged edits when deleting a role and blocks deleting base role', () => {
+		let draft = createEmptyDraft()
+		draft = stageUpdateRole(draft, baselineRoles[2]!, { name: '高级版主' })
+		draft = stageAddGrant(draft, {
+			owner: { kind: 'role', roleId: 3 },
+			definition: reportDef,
+			pattern: 'report.view',
+			effect: 'allow',
+		})
+		draft = stageAddMembership(draft, {
+			subjectKey: 'discord:77',
+			role: { kind: 'role', roleId: 3 },
+		})
+
+		// Base role deletion is ignored
+		expect(stageDeleteRole(draft, BASE_ROLE_ID).deletedRoleIds).toEqual([])
+
+		// Deleting role 3 cleans up its staged edits & grants & memberships
+		draft = stageDeleteRole(draft, 3)
+		expect(draft.deletedRoleIds).toEqual([3])
+		expect(draft.updatedRoles[3]).toBeUndefined()
+		expect(draft.addedGrants).toHaveLength(0)
+		expect(draft.addedMemberships).toHaveLength(0)
+		expect(compileStagedChanges(draft, baselineRoles)).toEqual([{ kind: 'delete-role', roleId: 3 }])
+
+		draft = undoDeleteRole(draft, 3)
+		expect(countStagedChanges(draft)).toBe(0)
+	})
+
+	it('coalesces grant and membership edits and clears staged diff when reverted to baseline', () => {
+		let draft = createEmptyDraft()
+		// Update effect + selector on existing grant
+		draft = stageUpdateGrant(draft, adminGrant, { effect: 'deny' })
+		draft = stageUpdateGrant(draft, adminGrant, {
+			selector: [{ definition: chatDef, key: 'guild', values: ['123'] }],
+		})
+		expect(countStagedChanges(draft)).toBe(1)
+		expect(compileStagedChanges(draft, baselineRoles)).toEqual([
+			{
+				kind: 'update-grant',
+				grantId: adminGrant.grantId,
+				effect: 'deny',
+				selector: [{ definition: chatDef, key: 'guild', values: ['123'] }],
+			},
+		])
+
+		// Reverting back to baseline eliminates the staged update
+		draft = stageUpdateGrant(draft, adminGrant, {
+			effect: adminGrant.effect,
+			selector: adminGrant.selector,
+		})
+		expect(countStagedChanges(draft)).toBe(0)
+
+		// Revoking then re-adding same grant coalesces into update-grant (avoids duplicate-key error)
+		draft = stageRevokeGrant(draft, adminGrant)
+		draft = stageAddGrant(draft, {
+			owner: adminGrant.owner,
+			definition: adminGrant.definition,
+			pattern: adminGrant.pattern,
+			selector: adminGrant.selector,
+			effect: 'deny',
+		})
+		expect(compileStagedChanges(draft, baselineRoles)).toEqual([
+			{ kind: 'update-grant', grantId: adminGrant.grantId, effect: 'deny', expiresAt: null },
+		])
+
+		// Membership coalescing and undo
+		const membership: PermissionMembership = adminPolicy.memberships[0]!
+		draft = stageUpdateMembership(draft, membership, {
+			selector: [{ definition: chatDef, key: 'channel', values: ['7'] }],
+		})
+		draft = stageRevokeMembership(draft, membership)
+		expect(draft.updatedMemberships[membership.membershipId]).toBeUndefined()
+		expect(draft.revokedMemberships[membership.membershipId]).toBeDefined()
+
+		// Describing staged changes and undoing every item resets count to 0
+		const roleNames = buildRoleNameMap(baselineRoles, draft)
+		const diffs = describeStagedChanges(draft, roleNames)
+		expect(diffs.length).toBe(countStagedChanges(draft))
+		expect(diffs.some((d) => d.targetLabel === '管理员')).toBe(true)
+		for (const item of diffs) {
+			draft = item.undo(draft)
+		}
+		expect(countStagedChanges(draft)).toBe(0)
+	})
+
+	it('projects baseline policy and staged draft into live UI rows with status markers', () => {
+		let draft = createEmptyDraft()
+		draft = stageUpdateGrant(draft, adminGrant, { effect: 'deny' })
+		draft = stageAddGrant(draft, {
+			owner: { kind: 'role', roleId: 2 },
+			definition: chatDef,
+			pattern: 'chat.send',
+			effect: 'allow',
+		})
+		const projected = applyDraftToOwnerPolicy({ kind: 'role', roleId: 2 }, adminPolicy, draft)
+		expect(projected.directGrants).toHaveLength(2)
+		expect(projected.directGrants[0]?.status).toBe('modified')
+		expect(projected.directGrants[0]?.effect).toBe('deny')
+		expect(projected.directGrants[1]?.status).toBe('added')
+		expect(projected.inheritedGrants).toHaveLength(1)
+	})
+	it('keeps same local scope key on different owning plugins distinct in normalizeSelector and selectorsEqual', () => {
+		const normalized = normalizeSelector([
+			{ definition: chatDef, key: 'channel', values: ['1001'] },
+			{ definition: botDef, key: 'channel', values: ['qq-main'] },
+		])
+		expect(normalized).toHaveLength(2)
+		expect(normalized).toEqual([
+			{ definition: botDef, key: 'channel', values: ['qq-main'] },
+			{ definition: chatDef, key: 'channel', values: ['1001'] },
+		])
+		expect(
+			selectorsEqual(
+				[{ definition: chatDef, key: 'channel', values: ['1001'] }],
+				[{ definition: botDef, key: 'channel', values: ['1001'] }],
+			),
+		).toBe(false)
+	})
 })
 
-it('renders typed dimensions and passes bigint IDs to server validation without truncation', () => {
-	const value = [
-		{ key: 'discord.guild', values: ['91023456789012345678901234'] },
-		{ key: 'discord.channel', values: ['7'] },
-	]
-	const markup = renderToStaticMarkup(
-		<MantineProvider>
-			<ScopeInput value={value} scopes={scopes} onChange={() => {}} />
-		</MantineProvider>,
-	)
-	for (const text of [
-		'discord.guild',
-		'discord.channel',
-		'bigintId',
-		'integerId',
-		'91023456789012345678901234',
-	])
-		expect(markup).toContain(text)
-	expect(scopeResources(value)).toEqual([
-		{ key: 'discord.guild', value: '91023456789012345678901234' },
-		{ key: 'discord.channel', value: '7' },
-	])
+describe('Workbench Master-Detail UI SSR', () => {
+	it('renders the read-only Master-Detail Workbench UI with pinned @everyone above ranked roles, split sidebar tabs, revisions, and no write actions', () => {
+		mockWritable = false
+		hasCandidates = false
+		const markup = renderToStaticMarkup(<PermissionsManager />)
+		for (const text of [
+			'权限',
+			'v12',
+			'生效中',
+			'当前会话只读',
+			'编辑器',
+			'多组矩阵',
+			'模拟测试',
+			'范围与维护',
+			'角色 (4)',
+			'主体',
+			'@everyone',
+			'默认基线',
+			'职级角色 (2)',
+			'功能角色 (1)',
+			'管理员',
+			'版主',
+			'R100',
+			'R50',
+			'report.export',
+			'来自 版主',
+		]) {
+			expect(markup).toContain(text)
+		}
+		// @everyone must be pinned BEFORE 职级角色 at the top of the sidebar
+		expect(markup.indexOf('@everyone')).toBeLessThan(markup.indexOf('职级角色 (2)'))
+		expect(markup).not.toContain('加入列表')
+		expect(markup).not.toContain('删除角色')
+		expect(markup).not.toContain('保存变更')
+	})
+
+	it('renders writable controls including quick-add bar, bulk plugin tree picker, offline preset, pin context, and inheritance tools', () => {
+		mockWritable = true
+		hasCandidates = false
+		try {
+			const markup = renderToStaticMarkup(<PermissionsManager />)
+			for (const text of [
+				'加入列表',
+				'按插件批量选',
+				'离线预置',
+				'锁定情境',
+				'复制权限',
+				'删除角色',
+				'权限规则',
+				'成员绑定',
+				'按插件分组',
+				'覆写允许',
+				'覆写拒绝',
+			]) {
+				expect(markup).toContain(text)
+			}
+			expect(markup).not.toContain('当前会话只读')
+		} finally {
+			mockWritable = false
+		}
+	})
+
+	it('renders EntitySidebar subjects tab with role filter, recent entities, modified-only pill, and live candidate combobox', () => {
+		mockWritable = false
+		hasCandidates = true
+		try {
+			let draft = createEmptyDraft()
+			draft = stageUpdateRole(draft, baselineRoles[1]!, { name: '超管' })
+			const roles = applyDraftToRoles(baselineRoles, draft)
+			const roleNames = buildRoleNameMap(baselineRoles, draft)
+			const markup = renderToStaticMarkup(
+				<MantineProvider>
+					<EntitySidebar
+						roles={roles}
+						baselineRoles={baselineRoles}
+						roleNameMap={roleNames}
+						draft={draft}
+						pendingCount={1}
+						recentEntities={[
+							{ kind: 'role', roleId: 2 },
+							{ kind: 'subject', subjectKey: 'discord:42' },
+						]}
+						selection={{ kind: 'subject', subjectKey: 'discord:42' }}
+						writable={false}
+						refresh={0}
+						initialTab="subjects"
+						onSelect={() => {}}
+						onDraftChange={() => {}}
+						onSubjectLabel={() => {}}
+					/>
+				</MantineProvider>,
+			)
+			for (const text of [
+				'角色 (4)',
+				'主体',
+				'最近',
+				'仅看已改 (1)',
+				'按角色筛选',
+				'discord:42',
+				'aria-haspopup="listbox"',
+			]) {
+				expect(markup).toContain(text)
+			}
+		} finally {
+			hasCandidates = false
+		}
+	})
+
+	it('renders typed dimensions with labels and preserves bigint IDs without truncation', () => {
+		const value = [
+			{ definition: chatDef, key: 'guild', values: ['91023456789012345678901234'] },
+			{ definition: chatDef, key: 'channel', values: ['7'] },
+		]
+		const markup = renderToStaticMarkup(
+			<MantineProvider>
+				<ScopeInput
+					value={value}
+					scopes={scopes}
+					recommendedScopes={[guildScopeId]}
+					onChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		for (const text of [
+			'服务器 (guild)',
+			'频道 (channel)',
+			'bigintId',
+			'integerId',
+			'91023456789012345678901234',
+		]) {
+			expect(markup).toContain(text)
+		}
+		expect(scopeResources(value)).toEqual([
+			{ definition: chatDef, key: 'guild', value: '91023456789012345678901234' },
+			{ definition: chatDef, key: 'channel', value: '7' },
+		])
+	})
+
+	it('groups ScopeInput options by owning plugin (root first) when >6 scopes, disambiguates duplicate local keys, and shows recentContexts presets + lazy ContextChipsEditor', () => {
+		const rootRegionScopeId = formatScopeId(undefined, 'region')
+		const chatThreadScopeId = formatScopeId(chatDef, 'thread')
+		const botChannelScopeId = formatScopeId(botDef, 'channel')
+		const reportProjectScopeId = formatScopeId(reportDef, 'project')
+		const reportEnvScopeId = formatScopeId(reportDef, 'env')
+
+		const manyScopes: readonly PermissionScope[] = [
+			{
+				scopeId: guildScopeId,
+				definition: chatDef,
+				key: 'guild',
+				codec: 'bigintId',
+				label: '服务器',
+			},
+			{
+				scopeId: channelScopeId,
+				definition: chatDef,
+				key: 'channel',
+				codec: 'integerId',
+				label: '频道',
+			},
+			{
+				scopeId: chatThreadScopeId,
+				definition: chatDef,
+				key: 'thread',
+				codec: 'integerId',
+				label: '子区',
+			},
+			{
+				scopeId: botChannelScopeId,
+				definition: botDef,
+				key: 'channel',
+				codec: 'stringId',
+				label: '频道',
+			},
+			{
+				scopeId: reportProjectScopeId,
+				definition: reportDef,
+				key: 'project',
+				codec: 'stringId',
+				label: '项目',
+			},
+			{
+				scopeId: reportEnvScopeId,
+				definition: reportDef,
+				key: 'env',
+				codec: 'stringId',
+				label: '环境',
+			},
+			{ scopeId: rootRegionScopeId, key: 'region', codec: 'stringId', label: '区域' },
+		]
+
+		// Two plugins sharing identical key ('channel') AND label ('频道') disambiguate cleanly by plugin
+		const sMap = scopeLabelMap(manyScopes)
+		expect(scopeDisplayLabel(channelScopeId, sMap)).toBe('频道 (Chat)')
+		expect(scopeDisplayLabel(botChannelScopeId, sMap)).toBe('频道 (Bot)')
+		expect(scopeDisplayLabel(guildScopeId, sMap)).toBe('服务器')
+
+		const grouped = groupAvailableScopes(manyScopes, new Set([guildScopeId]))
+		expect(grouped.map((g) => g.group)).toEqual([
+			'★ 推荐作用域',
+			'全局根作用域',
+			'Bot',
+			'Chat',
+			'Reports',
+		])
+		expect(grouped[0]!.items.map((i) => i.value)).toEqual([guildScopeId])
+		expect(grouped.find((g) => g.group === 'Bot')!.items.map((i) => i.value)).toEqual([
+			botChannelScopeId,
+		])
+		expect(grouped.find((g) => g.group === 'Chat')!.items.map((i) => i.value)).toEqual([
+			channelScopeId,
+			chatThreadScopeId,
+		])
+
+		const recentContexts = [
+			{
+				label: '服务器=99 · 频道 (Chat)=7',
+				selector: [
+					{ definition: chatDef, key: 'guild', values: ['99'] },
+					{ definition: chatDef, key: 'channel', values: ['7'] },
+				],
+			},
+		]
+
+		// Closed ContextChipsEditor is lazy-mounted (no Popover dropdown), disambiguates same-key scopes, and caps visible chips
+		const closedMarkup = renderToStaticMarkup(
+			<MantineProvider>
+				<ContextChipsEditor
+					value={[
+						{ definition: chatDef, key: 'channel', values: ['1001'] },
+						{ definition: botDef, key: 'channel', values: ['qq-main'] },
+						{ definition: reportDef, key: 'project', values: ['alpha'] },
+					]}
+					scopes={manyScopes}
+					maxVisibleChips={2}
+					recentContexts={recentContexts}
+					onChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		expect(closedMarkup).toContain('频道 (Chat)=1001')
+		expect(closedMarkup).toContain('频道 (Bot)=qq-main')
+		expect(closedMarkup).toContain('+1 维度')
+		expect(closedMarkup).not.toContain('编辑情境作用域')
+
+		// Opened ContextChipsEditor renders recentContexts presets and grouped Select (>6 scopes)
+		const openedMarkup = renderToStaticMarkup(
+			<MantineProvider>
+				<ContextChipsEditor
+					value={[]}
+					scopes={manyScopes}
+					recommendedScopes={[guildScopeId]}
+					recentContexts={recentContexts}
+					defaultOpened
+					withinPortal={false}
+					onChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		for (const text of ['编辑情境作用域', '最近情境:', '服务器=99 · 频道 (Chat)=7', '添加作用域']) {
+			expect(openedMarkup).toContain(text)
+		}
+
+		// ExpiryBadgePicker is also lazy-mounted when closed
+		const closedExpiry = renderToStaticMarkup(
+			<MantineProvider>
+				<ExpiryBadgePicker expiresAt={null} writable onChange={() => {}} />
+			</MantineProvider>,
+		)
+		expect(closedExpiry).toContain('永久')
+		expect(closedExpiry).not.toContain('设置有效期')
+	})
+
+	it('renders high-scale GrantTable with client pagination (>50 rows), plugin grouping, smart inherited collapse, lazy popovers, and truncated fallback', () => {
+		const draft = createEmptyDraft()
+		const roles = applyDraftToRoles(baselineRoles, draft)
+		const roleNames = buildRoleNameMap(baselineRoles, draft)
+		const manyDirect = Array.from({ length: 65 }, (_, i) => ({
+			rowKey: `existing:${1000 + i}`,
+			grantId: 1000 + i,
+			localId: null,
+			owner: { kind: 'role' as const, roleId: 2 },
+			definition: i % 2 === 0 ? reportDef : chatDef,
+			pattern: `action.item_${String(i).padStart(2, '0')}`,
+			selector: i === 0 ? [{ definition: chatDef, key: 'guild', values: ['77'] }] : [],
+			effect: 'allow' as const,
+			expiresAt: null,
+			status: (i === 0 ? 'modified' : 'clean') as 'modified' | 'clean',
+		}))
+		const markup = renderToStaticMarkup(
+			<MantineProvider>
+				<GrantTable
+					owner={{ kind: 'role', roleId: 2 }}
+					directGrants={manyDirect}
+					inheritedGrants={[{ grant: modGrant, fromRoleId: 3, viaRoleId: 3 }]}
+					actions={actions}
+					scopes={scopes}
+					roles={roles}
+					roleNameMap={roleNames}
+					draft={draft}
+					writable
+					truncated
+					defaultGroupByPlugin
+					onDraftChange={() => {}}
+					onJumpToRole={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		for (const text of [
+			'服务端精确检索',
+			'按插件分组',
+			'仅看暂存',
+			'第 1 / 2 页 · 共 65 条',
+			'显示全部',
+			'Reports (25)',
+			'Chat (25)',
+			'action.item_00',
+			'action.item_49',
+			'显示继承权限 (1)',
+		]) {
+			expect(markup).toContain(text)
+		}
+		// Page 2 rows are not in DOM
+		expect(markup).not.toContain('action.item_50')
+		// Inherited rows default hidden when total > 40
+		expect(markup).not.toContain('来自 版主')
+		// Lazy popovers: no popover dropdown mounted for 50 closed rows
+		expect(markup).not.toContain('编辑情境作用域')
+		expect(markup).not.toContain('设置有效期')
+	})
+
+	it('generates inline wildcard options and renders 2-pane Catalog Tree Picker in QuickAddBar', () => {
+		const buckets = buildPluginCatalogBuckets(actions)
+		const { groups, entryMap } = buildQuickAddOptions(buckets)
+		const reportGroup = groups.find((g) => g.group === 'Reports')!
+		expect(reportGroup.items.map((i) => i.label)).toEqual([
+			'* — 通配全部 2 个动作',
+			'report.* — 通配 2 个动作',
+			'report.export — 导出报表明细',
+			'report.view — 查看报表总览',
+		])
+		expect(entryMap.get(`${formatPluginDefinitionReference(reportDef)}|report.*`)?.pattern).toBe(
+			'report.*',
+		)
+
+		const markup = renderToStaticMarkup(
+			<MantineProvider>
+				<QuickAddBar
+					owner={{ kind: 'role', roleId: 2 }}
+					actions={actions}
+					scopes={scopes}
+					draft={createEmptyDraft()}
+					defaultTreeOpen
+					withinPortal={false}
+					onDraftChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		for (const text of [
+			'按插件批量选',
+			'离线预置',
+			'按插件批量选择权限动作',
+			'全选此插件',
+			'全选 chat.*',
+			'通配 chat.*',
+			'确认加入已选 (0)',
+		]) {
+			expect(markup).toContain(text)
+		}
+	})
+
+	it('collapses >4 child roles in EntityEditor into a compact popover trigger', () => {
+		const manyChildRoles: readonly PermissionRoleOverview[] = [
+			...baselineRoles,
+			...Array.from({ length: 5 }, (_, i) => ({
+				roleId: 10 + i,
+				name: `子角色${i + 1}`,
+				rank: 60 + i,
+				description: null,
+				parentIds: [3],
+				isBase: false,
+				grantCount: 0,
+				memberCount: 0,
+			})),
+		]
+		const draft = createEmptyDraft()
+		const roles = applyDraftToRoles(manyChildRoles, draft)
+		const roleNames = buildRoleNameMap(manyChildRoles, draft)
+		const markup = renderToStaticMarkup(
+			<MantineProvider>
+				<EntityEditor
+					selection={{ kind: 'role', roleId: 3 }}
+					roles={roles}
+					baselineRoles={manyChildRoles}
+					roleNameMap={roleNames}
+					actions={actions}
+					scopes={scopes}
+					draft={draft}
+					writable
+					refresh={0}
+					policyRevision={12}
+					subjectLabels={{}}
+					onDraftChange={() => {}}
+					onSelect={() => {}}
+					onRefresh={() => {}}
+					onOpenExplain={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		// Role 3 has 6 child roles (role 2 + 5 synthetic children) -> collapsed into single badge
+		expect(markup).toContain('被 6 个角色继承 ▾')
+		expect(markup).not.toContain('子角色1')
+	})
+
+	it('renders MatrixView with collapsible plugin groups (auto-collapsed >4), presets, sticky styles, and configured/diff filters', () => {
+		const draft = createEmptyDraft()
+		const roles = applyDraftToRoles(baselineRoles, draft)
+		const roleNames = buildRoleNameMap(baselineRoles, draft)
+
+		// Default view with 2 plugins (<= 4): expanded with presets & filters
+		const markup = renderToStaticMarkup(
+			<MantineProvider>
+				<MatrixView
+					roles={roles}
+					roleNameMap={roleNames}
+					actions={actions}
+					scopes={scopes}
+					draft={draft}
+					writable
+					refresh={0}
+					onDraftChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		for (const text of [
+			'目标情境',
+			'职级前 6',
+			'功能组',
+			'含基础组',
+			'全部',
+			'已配置',
+			'仅看差异',
+			'全部折叠',
+			'position:sticky',
+			'管理员',
+			'版主',
+			'report.export',
+			'导出报表明细',
+			'chat.send',
+			'继承允许',
+		]) {
+			expect(markup).toContain(text)
+		}
+
+		// Configured filter hides unset actions (report.view is unset on both admin & mod; report.export is scoped so global target is unset; chat.send is global allow)
+		const configuredMarkup = renderToStaticMarkup(
+			<MantineProvider>
+				<MatrixView
+					roles={roles}
+					roleNameMap={roleNames}
+					actions={actions}
+					scopes={scopes}
+					draft={draft}
+					writable
+					refresh={0}
+					initialViewFilter="configured"
+					onDraftChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		expect(configuredMarkup).toContain('chat.send')
+		expect(configuredMarkup).not.toContain('report.view')
+
+		// Diff filter shows only actions where selected roles have differing effective states
+		const diffDraft = stageAddGrant(draft, {
+			owner: { kind: 'role', roleId: 2 },
+			definition: reportDef,
+			pattern: 'report.view',
+			effect: 'allow',
+		})
+		const diffMarkup = renderToStaticMarkup(
+			<MantineProvider>
+				<MatrixView
+					roles={applyDraftToRoles(baselineRoles, diffDraft)}
+					roleNameMap={buildRoleNameMap(baselineRoles, diffDraft)}
+					actions={actions}
+					scopes={scopes}
+					draft={diffDraft}
+					writable
+					refresh={0}
+					initialViewFilter="diff"
+					onDraftChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		expect(diffMarkup).toContain('report.view')
+		expect(diffMarkup).not.toContain('report.export')
+
+		// Auto-collapse when >4 plugins: first 3 expanded, 4th & 5th collapsed
+		const fivePluginActions: readonly PermissionAction[] = [1, 2, 3, 4, 5].map((n) => ({
+			definition: parsePluginDefinitionReference(`package:@acme/p${n}::Plugin${n}`),
+			action: `p${n}.run`,
+			defaultEffect: 'deny',
+			description: `运行插件 ${n}`,
+		}))
+		const largeMatrixMarkup = renderToStaticMarkup(
+			<MantineProvider>
+				<MatrixView
+					roles={roles}
+					roleNameMap={roleNames}
+					actions={fivePluginActions}
+					scopes={scopes}
+					draft={draft}
+					writable
+					refresh={0}
+					onDraftChange={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		expect(largeMatrixMarkup).toContain('Plugin1 (1)')
+		expect(largeMatrixMarkup).toContain('Plugin5 (1)')
+		expect(largeMatrixMarkup).toContain('p1.run')
+		expect(largeMatrixMarkup).toContain('p3.run')
+		expect(largeMatrixMarkup).not.toContain('p4.run')
+		expect(largeMatrixMarkup).not.toContain('p5.run')
+		expect(largeMatrixMarkup).toContain('全部展开')
+	})
+
+	it('renders ExplainDrawer with subject pre-fill, action selector, and scope input', () => {
+		const roleNames = buildRoleNameMap(baselineRoles, createEmptyDraft())
+		const markup = renderToStaticMarkup(
+			<MantineProvider>
+				<ExplainDrawer
+					opened
+					withinPortal={false}
+					onClose={() => {}}
+					initialSubjectKey="discord:42"
+					actions={actions}
+					scopes={scopes}
+					roleNameMap={roleNames}
+					refresh={0}
+					onJumpToOwner={() => {}}
+				/>
+			</MantineProvider>,
+		)
+		for (const text of [
+			'模拟测试',
+			'主体键',
+			'discord:42',
+			'目标动作',
+			'运行裁决',
+			'添加维度',
+			'服务器',
+			'频道',
+		]) {
+			expect(markup).toContain(text)
+		}
+	})
 })

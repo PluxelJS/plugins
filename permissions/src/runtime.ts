@@ -40,12 +40,16 @@ import {
 	type PolicyStore,
 	type StoredOwner,
 	type StoredRole,
+	type StoredRoleParent,
 } from './policy-store.ts'
 import type { ContextValues } from './scope.ts'
 
 export interface PolicySnapshot {
 	readonly revision: number
+	readonly nextRoleId: number
 	readonly roles: ReadonlyMap<number, PermissionRole>
+	readonly roleAncestors: ReadonlyMap<number, readonly number[]>
+	readonly hasInheritance: boolean
 }
 
 interface ReadStamp extends ReadVersion {
@@ -77,9 +81,11 @@ interface RuntimeOptions {
 
 interface WriteResult<T> {
 	readonly receipt: T
+	readonly nextRoleId?: number
 	readonly roles?: ReadonlyMap<number, PermissionRole>
 	readonly affected?: ReadonlySet<OwnerKey>
-	readonly deletedRole?: number
+	readonly deletedRoles?: ReadonlySet<number>
+	readonly changedParentRoles?: ReadonlySet<number>
 }
 
 const RETRY = Symbol('Permissions read crossed a publication boundary')
@@ -97,8 +103,78 @@ const ALLOW_ALL_POLICY: BoundPolicy = {
 const ALLOWED = Promise.resolve(true)
 const DENIED = Promise.resolve(false)
 
-export function publicRole(row: StoredRole): PermissionRole {
-	return Object.freeze({ ...row, isBase: row.roleId === BASE_ROLE_ID })
+const NO_PARENTS: readonly number[] = Object.freeze([])
+
+export function publicRole(
+	row: StoredRole,
+	parentIds: readonly number[] = NO_PARENTS,
+): PermissionRole {
+	const sorted =
+		parentIds.length === 0 ? NO_PARENTS : Object.freeze([...parentIds].sort((a, b) => a - b))
+	return Object.freeze({
+		roleId: row.roleId,
+		name: row.name,
+		rank: row.rank,
+		description: row.description,
+		parentIds: sorted,
+		isBase: row.roleId === BASE_ROLE_ID,
+	})
+}
+
+export function buildRoleMap(
+	roles: readonly StoredRole[],
+	parents: readonly StoredRoleParent[],
+): ReadonlyMap<number, PermissionRole> {
+	const byChild = new Map<number, number[]>()
+	for (const edge of parents) {
+		let list = byChild.get(edge.childRoleId)
+		if (!list) byChild.set(edge.childRoleId, (list = []))
+		list.push(edge.parentRoleId)
+	}
+	return new Map(roles.map((row) => [row.roleId, publicRole(row, byChild.get(row.roleId))]))
+}
+
+export function computeRoleAncestors(
+	roles: ReadonlyMap<number, PermissionRole>,
+): ReadonlyMap<number, readonly number[]> {
+	const ancestors = new Map<number, readonly number[]>()
+	const visit = (roleId: number, visiting: Set<number>): readonly number[] => {
+		const cached = ancestors.get(roleId)
+		if (cached !== undefined) return cached
+		const role = roles.get(roleId)
+		if (!role || role.parentIds.length === 0) return NO_PARENTS
+		visiting.add(roleId)
+		const collected = new Set<number>()
+		for (const parentId of role.parentIds) {
+			if (!roles.has(parentId) || visiting.has(parentId)) continue
+			collected.add(parentId)
+			for (const grand of visit(parentId, visiting)) collected.add(grand)
+		}
+		visiting.delete(roleId)
+		const list =
+			collected.size > 0 ? Object.freeze([...collected].sort((a, b) => a - b)) : NO_PARENTS
+		if (list.length > 0) ancestors.set(roleId, list)
+		return list
+	}
+	for (const [roleId, role] of roles) {
+		if (role.parentIds.length > 0) visit(roleId, new Set())
+	}
+	return ancestors
+}
+
+export function createSnapshot(
+	revision: number,
+	nextRoleId: number,
+	roles: ReadonlyMap<number, PermissionRole>,
+): PolicySnapshot {
+	const roleAncestors = computeRoleAncestors(roles)
+	return {
+		revision,
+		nextRoleId,
+		roles,
+		roleAncestors,
+		hasInheritance: roleAncestors.size > 0,
+	}
 }
 
 function notReady() {
@@ -151,12 +227,9 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		if (this.#opening) return this.#opening
 		const opening = this.store
 			.activate()
-			.then(({ revision, roles }) => {
+			.then(({ revision, nextRoleId, roles, roleParents }) => {
 				if (this.#active)
-					this.#view = {
-						revision,
-						roles: new Map(roles.map((row) => [row.roleId, publicRole(row)])),
-					}
+					this.#view = createSnapshot(revision, nextRoleId, buildRoleMap(roles, roleParents))
 				return undefined
 			})
 			.finally(() => {
@@ -379,12 +452,17 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 				const result = await write(snapshot)
 				if (this.#active && result.receipt.policyRevision !== snapshot.revision) {
 					if (result.affected) this.#cache.invalidate(result.affected)
-					if (result.deletedRole !== undefined) this.#cache.roleDeleted(result.deletedRole)
+					if (result.deletedRoles && result.deletedRoles.size > 0)
+						this.#cache.rolesDeleted(result.deletedRoles)
+					if (result.changedParentRoles && result.changedParentRoles.size > 0)
+						this.#cache.rolesChanged(result.changedParentRoles)
 					this.#publication.revision++
-					this.#view = {
-						revision: result.receipt.policyRevision,
-						roles: result.roles ?? snapshot.roles,
-					}
+					const nextRoles = result.roles ?? snapshot.roles
+					const nextRoleId = result.nextRoleId ?? snapshot.nextRoleId
+					this.#view =
+						nextRoles === snapshot.roles
+							? { ...snapshot, revision: result.receipt.policyRevision, nextRoleId }
+							: createSnapshot(result.receipt.policyRevision, nextRoleId, nextRoles)
 				}
 				return Result.ok(result.receipt)
 			} catch (error) {
@@ -580,6 +658,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			},
 			() => this.verify(stamp),
 			request.signal,
+			stamp.snapshot.roleAncestors,
 		)
 		this.verify(stamp)
 		const missing: { owner: StoredOwner; index: number }[] = []
@@ -608,7 +687,13 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 					this.verify(stamp)
 					for (const [i, { index }] of part.entries()) {
 						const { grants, memberships }: OwnerFacts = rows[i]!
-						indexes[index] = compileOwner(grants, memberships, this.catalog, this.clock())
+						indexes[index] = compileOwner(
+							grants,
+							memberships,
+							this.catalog,
+							this.clock(),
+							stamp.snapshot.roleAncestors,
+						)
 					}
 				}),
 			)

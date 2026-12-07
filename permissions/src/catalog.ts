@@ -89,7 +89,7 @@ export class PermissionCatalog {
 		let maxOrdinal = -1
 		let actionAdded = false
 		for (const descriptor of current.actions()) {
-			const { definition, action, ordinal, defaultEffect, description, scopes } = descriptor
+			const { definition, action, ordinal, defaultEffect, label, description, scopes } = descriptor
 			if (ordinal > maxOrdinal) maxOrdinal = ordinal
 			let slot = this.#slots[ordinal]
 			if (slot?.descriptor !== descriptor) {
@@ -101,6 +101,7 @@ export class PermissionCatalog {
 					definitionKey,
 					action,
 					ordinal,
+					...(label !== undefined ? { label } : {}),
 					description,
 					defaultEffect,
 					...(scopes !== undefined ? { scopes } : {}),

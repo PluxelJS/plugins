@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	ActionIcon,
 	Alert,
@@ -30,7 +31,7 @@ import type {
 	SerializedScopeSelector,
 } from '../contracts.ts'
 import { ExpiryBadgePicker, ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
-import { grantsQuery } from './manager.scope.ts'
+import { usePermissionLocale, grantsQuery } from './manager.scope.ts'
 import { ContextChipsEditor, ScopeInput, type RecentContextPreset } from './scope-input.tsx'
 import {
 	mergeSelectorTerms,
@@ -106,6 +107,7 @@ export function GrantTable({
 	onDraftChange(next: StagingDraft): void
 	onJumpToRole(selection: EntitySelection): void
 }) {
+	const locale = usePermissionLocale()
 	const currentOwnerKey = ownerRefKey(owner)
 	const [search, setSearch] = useState('')
 	const [pluginFilter, setPluginFilter] = useState<string | null>(null)
@@ -184,10 +186,12 @@ export function GrantTable({
 		for (const ig of inheritedGrants) {
 			for (const t of ig.grant.selector) presentIds.add(termScopeId(t))
 		}
-		const items = [{ value: GLOBAL_SCOPE_FILTER, label: '仅全局' }]
+		const items: { value: string; label: string }[] = [
+			{ value: GLOBAL_SCOPE_FILTER, label: m.global_only({}, { locale }) },
+		]
 		for (const scopeId of [...presentIds].sort()) {
 			const meta = scopeMap.get(scopeId)
-			const display = scopeDisplayLabel(scopeId, scopeMap)
+			const display = scopeDisplayLabel(scopeId, scopeMap, locale)
 			const optionLabel = meta
 				? meta.label && display === meta.label
 					? `${meta.label} (${meta.key})`
@@ -196,7 +200,7 @@ export function GrantTable({
 			items.push({ value: scopeId, label: optionLabel })
 		}
 		return items
-	}, [directGrants, inheritedGrants, scopeMap])
+	}, [directGrants, inheritedGrants, scopeMap, locale])
 
 	const needle = search.trim().toLowerCase()
 
@@ -225,10 +229,11 @@ export function GrantTable({
 				row.pattern.toLowerCase().includes(needle) ||
 				defKey.toLowerCase().includes(needle) ||
 				(meta?.description.toLowerCase().includes(needle) ?? false) ||
+				(meta?.label?.toLowerCase().includes(needle) ?? false) ||
 				row.selector.some(
 					(t) =>
 						t.key.toLowerCase().includes(needle) ||
-						scopeDisplayLabel(termScopeId(t), scopeMap).toLowerCase().includes(needle) ||
+						scopeDisplayLabel(termScopeId(t), scopeMap, locale).toLowerCase().includes(needle) ||
 						t.values.some((v) => v.toLowerCase().includes(needle)),
 				)
 			)
@@ -259,7 +264,8 @@ export function GrantTable({
 				g.pattern.toLowerCase().includes(needle) ||
 				defKey.toLowerCase().includes(needle) ||
 				roleName.toLowerCase().includes(needle) ||
-				(meta?.description.toLowerCase().includes(needle) ?? false)
+				(meta?.description.toLowerCase().includes(needle) ?? false) ||
+				(meta?.label?.toLowerCase().includes(needle) ?? false)
 			)
 		})
 	}, [
@@ -427,7 +433,7 @@ export function GrantTable({
 					<Table.Td>
 						<Checkbox
 							size="xs"
-							aria-label={`选择 ${row.pattern}`}
+							aria-label={m.select_pattern({ pattern: row.pattern }, { locale })}
 							disabled={isRemoved}
 							checked={!isRemoved && selectedKeys.has(row.rowKey)}
 							onChange={() => toggleSelectRow(row.rowKey)}
@@ -451,25 +457,30 @@ export function GrantTable({
 							)}
 							{isOffline && (
 								<Badge size="xs" variant="outline" color="yellow">
-									离线
+									{m.offline({}, { locale })}
 								</Badge>
 							)}
 							{row.status === 'added' && (
 								<Badge size="xs" color="green" variant="filled">
-									新增
+									{m.added({}, { locale })}
 								</Badge>
 							)}
 							{row.status === 'modified' && (
 								<Badge size="xs" color="orange" variant="filled">
-									已改
+									{m.modified({}, { locale })}
 								</Badge>
 							)}
 							{row.status === 'removed' && (
 								<Badge size="xs" color="red" variant="filled">
-									待撤
+									{m.pending_revocation({}, { locale })}
 								</Badge>
 							)}
 						</Group>
+						{meta?.label && (
+							<Text size="xs" fw={600}>
+								{meta.label}
+							</Text>
+						)}
 						{meta?.description && (
 							<Text size="xs" c="dimmed" lineClamp={1}>
 								{meta.description}
@@ -482,7 +493,7 @@ export function GrantTable({
 						size="sm"
 						variant="light"
 						color={row.effect === 'allow' ? 'green' : 'red'}
-						title={writable && !isRemoved ? '点击切换 允许 / 拒绝' : undefined}
+						title={writable && !isRemoved ? m.toggle_allow_or_deny({}, { locale }) : undefined}
 						style={{
 							cursor: writable && !isRemoved ? 'pointer' : undefined,
 						}}
@@ -491,7 +502,7 @@ export function GrantTable({
 							updateRow(row, { effect: row.effect === 'allow' ? 'deny' : 'allow' })
 						}}
 					>
-						{row.effect === 'allow' ? '允许' : '拒绝'}
+						{row.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })}
 					</Badge>
 				</Table.Td>
 				<Table.Td>
@@ -522,8 +533,8 @@ export function GrantTable({
 									size="xs"
 									variant="subtle"
 									color="orange"
-									title="还原此条修改"
-									aria-label="还原修改"
+									title={m.revert_rule_edit({}, { locale })}
+									aria-label={m.revert_edit({}, { locale })}
 									onClick={() => onDraftChange(undoGrantChange(draft, row.grantId!))}
 								>
 									<IconUndo size={12} />
@@ -534,8 +545,8 @@ export function GrantTable({
 									size="xs"
 									variant="subtle"
 									color="gray"
-									title="复制一条规则"
-									aria-label="复制规则"
+									title={m.copy_one_rule({}, { locale })}
+									aria-label={m.copy_rule({}, { locale })}
 									onClick={() => duplicateRow(row)}
 								>
 									<IconCopy size={12} />
@@ -545,8 +556,16 @@ export function GrantTable({
 								size="xs"
 								variant="subtle"
 								color={isRemoved ? 'blue' : 'red'}
-								title={isRemoved ? '恢复此条规则' : row.localId ? '移除暂存规则' : '标记撤销'}
-								aria-label={isRemoved ? '恢复规则' : '撤销规则'}
+								title={
+									isRemoved
+										? m.restore_single_rule({}, { locale })
+										: row.localId
+											? m.remove_staged_rule({}, { locale })
+											: m.mark_for_revocation({}, { locale })
+								}
+								aria-label={
+									isRemoved ? m.restore_rule({}, { locale }) : m.revoke_rule({}, { locale })
+								}
 								onClick={() => revokeOrUndoRow(row)}
 							>
 								{isRemoved ? <IconUndo size={12} /> : <IconTrash size={12} />}
@@ -565,16 +584,16 @@ export function GrantTable({
 				<Alert color="yellow" py={6} px="xs">
 					<Stack gap={6}>
 						<Group justify="space-between" align="center" gap="xs" wrap="wrap">
-							<Text size="xs">
-								此对象的直接规则或继承规则数量超过单次快照上限（500 条），部分规则未载入本地表格。
-							</Text>
+							<Text size="xs">{m.rule_snapshot_truncated({}, { locale })}</Text>
 							<Button
 								size="compact-xs"
 								variant={serverLookupOpen ? 'filled' : 'light'}
 								color="yellow"
 								onClick={() => setServerLookupOpen((v) => !v)}
 							>
-								{serverLookupOpen ? '收起服务端检索' : '服务端精确检索'}
+								{serverLookupOpen
+									? m.close_server_search({}, { locale })
+									: m.exact_server_search({}, { locale })}
 							</Button>
 						</Group>
 						{serverLookupOpen && (
@@ -598,7 +617,7 @@ export function GrantTable({
 					<TextInput
 						size="xs"
 						type="search"
-						placeholder="筛选动作、插件、说明或情境..."
+						placeholder={m.filter_grants({}, { locale })}
 						leftSection={<IconSearch size={13} />}
 						value={search}
 						onChange={({ currentTarget }) => setSearch(currentTarget.value)}
@@ -606,8 +625,8 @@ export function GrantTable({
 					/>
 					<Select
 						size="xs"
-						placeholder="全部插件"
-						aria-label="按插件筛选"
+						placeholder={m.all_plugins({}, { locale })}
+						aria-label={m.filter_by_plugin({}, { locale })}
 						clearable
 						searchable
 						w={148}
@@ -617,8 +636,8 @@ export function GrantTable({
 					/>
 					<Select
 						size="xs"
-						placeholder="全部情境"
-						aria-label="按情境维度筛选"
+						placeholder={m.all_contexts({}, { locale })}
+						aria-label={m.filter_by_scope({}, { locale })}
 						clearable
 						w={136}
 						data={scopeFilterOptions}
@@ -630,9 +649,9 @@ export function GrantTable({
 						value={effectFilter}
 						onChange={(v) => setEffectFilter(v === 'allow' || v === 'deny' ? v : 'all')}
 						data={[
-							{ label: '全部', value: 'all' },
-							{ label: '允许', value: 'allow' },
-							{ label: '拒绝', value: 'deny' },
+							{ label: m.all({}, { locale }), value: 'all' },
+							{ label: m.allow({}, { locale }), value: 'allow' },
+							{ label: m.deny({}, { locale }), value: 'deny' },
 						]}
 					/>
 					{hasStagedDirect && (
@@ -643,21 +662,21 @@ export function GrantTable({
 							style={{ cursor: 'pointer', textTransform: 'none' }}
 							onClick={() => setStagedOnly((v) => !v)}
 						>
-							仅看暂存
+							{m.staged_only({}, { locale })}
 						</Badge>
 					)}
 				</Group>
 				<Group gap="xs" wrap="nowrap">
 					<Switch
 						size="xs"
-						label="按插件分组"
+						label={m.group_by_plugin({}, { locale })}
 						checked={groupByPlugin}
 						onChange={({ currentTarget }) => setGroupByPlugin(currentTarget.checked)}
 					/>
 					{inheritedGrants.length > 0 && (
 						<Switch
 							size="xs"
-							label={`显示继承权限 (${inheritedGrants.length})`}
+							label={m.show_inherited_rules({ length: inheritedGrants.length }, { locale })}
 							checked={showInherited}
 							onChange={({ currentTarget }) => setShowInheritedOverride(currentTarget.checked)}
 						/>
@@ -671,7 +690,7 @@ export function GrantTable({
 					<Group justify="space-between" gap="xs" wrap="wrap">
 						<Group gap="xs" wrap="wrap">
 							<Text size="xs" fw={600}>
-								已选 {activeSelectedRows.length} 项
+								{m.selected_rule_count({ count: activeSelectedRows.length }, { locale })}
 							</Text>
 							<Button
 								size="compact-xs"
@@ -687,7 +706,7 @@ export function GrantTable({
 									)
 								}
 							>
-								设为允许
+								{m.set_allow({}, { locale })}
 							</Button>
 							<Button
 								size="compact-xs"
@@ -703,7 +722,7 @@ export function GrantTable({
 									)
 								}
 							>
-								设为拒绝
+								{m.set_deny({}, { locale })}
 							</Button>
 
 							{/* Bulk Append Context */}
@@ -725,13 +744,13 @@ export function GrantTable({
 												setBulkScopeOpen((v) => !v)
 											}}
 										>
-											批量追加情境
+											{m.add_context_in_bulk({}, { locale })}
 										</Button>
 									</Popover.Target>
 									<Popover.Dropdown>
 										<Stack gap="xs">
 											<Text size="xs" fw={600}>
-												为选中的 {activeSelectedRows.length} 条规则追加情境
+												{m.add_context_to_rules({ count: activeSelectedRows.length }, { locale })}
 											</Text>
 											<ScopeInput
 												value={bulkScopeDraft}
@@ -748,7 +767,7 @@ export function GrantTable({
 													variant="default"
 													onClick={() => setBulkScopeOpen(false)}
 												>
-													取消
+													{m.cancel({}, { locale })}
 												</Button>
 												<Button
 													size="compact-xs"
@@ -756,7 +775,7 @@ export function GrantTable({
 													onClick={() => {
 														const extra = normalizeSelector(bulkScopeDraft)
 														if (extra.length > 0) {
-															onUseContext?.(extra, scopeText(extra, scopeMap))
+															onUseContext?.(extra, scopeText(extra, scopeMap, locale))
 														}
 														applyBulk((cur, row) => {
 															const merged = mergeSelectorTerms(row.selector, extra)
@@ -769,7 +788,7 @@ export function GrantTable({
 														setBulkScopeOpen(false)
 													}}
 												>
-													追加
+													{m.append({}, { locale })}
 												</Button>
 											</Group>
 										</Stack>
@@ -792,13 +811,13 @@ export function GrantTable({
 										variant="default"
 										onClick={() => setBulkExpiryOpen((v) => !v)}
 									>
-										批量设有效期
+										{m.set_expiration_in_bulk({}, { locale })}
 									</Button>
 								</Popover.Target>
 								<Popover.Dropdown>
 									<Stack gap="xs">
 										<Text size="xs" fw={600}>
-											设置选中规则的有效期
+											{m.set_selected_expiration({}, { locale })}
 										</Text>
 										<ExpirySelectControl
 											preset={bulkExpiryPreset}
@@ -814,7 +833,7 @@ export function GrantTable({
 												variant="default"
 												onClick={() => setBulkExpiryOpen(false)}
 											>
-												取消
+												{m.cancel({}, { locale })}
 											</Button>
 											<Button
 												size="compact-xs"
@@ -823,6 +842,7 @@ export function GrantTable({
 														const expiresAt = resolveExpirySelection(
 															bulkExpiryPreset,
 															bulkExpiryMinutes,
+															locale,
 														)
 														applyBulk((cur, row) =>
 															row.localId
@@ -837,7 +857,7 @@ export function GrantTable({
 													}
 												}}
 											>
-												应用
+												{m.apply({}, { locale })}
 											</Button>
 										</Group>
 									</Stack>
@@ -863,17 +883,17 @@ export function GrantTable({
 												setBulkCopyOpen((v) => !v)
 											}}
 										>
-											复制到其他角色
+											{m.copy_to_other_roles({}, { locale })}
 										</Button>
 									</Popover.Target>
 									<Popover.Dropdown>
 										<Stack gap="xs">
 											<Text size="xs" fw={600}>
-												复制选中规则到目标角色
+												{m.copy_selected_rules({}, { locale })}
 											</Text>
 											<Select
 												size="xs"
-												placeholder="选择目标角色"
+												placeholder={m.select_target_role({}, { locale })}
 												searchable
 												comboboxProps={{ withinPortal: false }}
 												data={copyRoleOptions}
@@ -886,7 +906,7 @@ export function GrantTable({
 													variant="default"
 													onClick={() => setBulkCopyOpen(false)}
 												>
-													取消
+													{m.cancel({}, { locale })}
 												</Button>
 												<Button
 													size="compact-xs"
@@ -908,7 +928,7 @@ export function GrantTable({
 														setBulkCopyOpen(false)
 													}}
 												>
-													复制
+													{m.copy({}, { locale })}
 												</Button>
 											</Group>
 										</Stack>
@@ -930,7 +950,7 @@ export function GrantTable({
 									)
 								}
 							>
-								批量撤销
+								{m.revoke_in_bulk({}, { locale })}
 							</Button>
 						</Group>
 						<Button
@@ -939,7 +959,7 @@ export function GrantTable({
 							color="gray"
 							onClick={() => setSelectedKeys(new Set())}
 						>
-							取消选择
+							{m.clear_selection({}, { locale })}
 						</Button>
 					</Group>
 				</Paper>
@@ -954,7 +974,7 @@ export function GrantTable({
 								<Table.Th w={32}>
 									<Checkbox
 										size="xs"
-										aria-label="全选规则"
+										aria-label={m.select_all_rules({}, { locale })}
 										checked={allSelected}
 										indeterminate={
 											activeSelectedRows.length > 0 &&
@@ -965,12 +985,12 @@ export function GrantTable({
 									/>
 								</Table.Th>
 							)}
-							<Table.Th>权限节点</Table.Th>
-							<Table.Th w={86}>效果</Table.Th>
-							<Table.Th>情境</Table.Th>
-							<Table.Th w={116}>有效期</Table.Th>
+							<Table.Th>{m.permission_node({}, { locale })}</Table.Th>
+							<Table.Th w={86}>{m.effect({}, { locale })}</Table.Th>
+							<Table.Th>{m.context({}, { locale })}</Table.Th>
+							<Table.Th w={116}>{m.expiration({}, { locale })}</Table.Th>
 							<Table.Th w={110} ta="right">
-								操作
+								{m.actions({}, { locale })}
 							</Table.Th>
 						</Table.Tr>
 					</Table.Thead>
@@ -980,8 +1000,8 @@ export function GrantTable({
 								<Table.Td colSpan={writable ? 6 : 5}>
 									<Text size="sm" c="dimmed" ta="center" py="md">
 										{directGrants.length === 0 && inheritedGrants.length === 0
-											? '暂无权限规则。可通过下方快捷添加条一次添加多个动作。'
-											: '没有符合当前筛选条件的权限规则。'}
+											? m.no_grant_rows({}, { locale })
+											: m.grant_filter_empty({}, { locale })}
 									</Text>
 								</Table.Td>
 							</Table.Tr>
@@ -1010,7 +1030,7 @@ export function GrantTable({
 							<Table.Tr bg="var(--mantine-color-default-hover)">
 								<Table.Td colSpan={writable ? 6 : 5}>
 									<ClientPaginationBar
-										label="直接规则"
+										label={m.direct_rules({}, { locale })}
 										page={safeDirectPage}
 										totalPages={totalDirectPages}
 										totalItems={filteredDirect.length}
@@ -1028,7 +1048,8 @@ export function GrantTable({
 							const g = entry.grant
 							const meta = actionMap.get(actionLookupKey(g.definition, g.pattern))
 							const fromName =
-								roleNameMap.get(`role:${entry.fromRoleId}`) ?? `角色 #${entry.fromRoleId}`
+								roleNameMap.get(`role:${entry.fromRoleId}`) ??
+								m.source_role_number({ fromRoleId: entry.fromRoleId }, { locale })
 							return (
 								<Table.Tr
 									key={`inherited:${entry.fromRoleId}:${g.grantId}:${idx}`}
@@ -1056,9 +1077,15 @@ export function GrantTable({
 													style={{ textTransform: 'none', cursor: 'pointer' }}
 													onClick={() => onJumpToRole({ kind: 'role', roleId: entry.fromRoleId })}
 												>
-													来自 {fromName}
+													{m.from_role({}, { locale }) + ' '}
+													{fromName}
 												</Badge>
 											</Group>
+											{meta?.label && (
+												<Text size="xs" fw={600}>
+													{meta.label}
+												</Text>
+											)}
 											{meta?.description && (
 												<Text size="xs" c="dimmed" lineClamp={1}>
 													{meta.description}
@@ -1072,7 +1099,7 @@ export function GrantTable({
 											variant="outline"
 											color={g.effect === 'allow' ? 'green' : 'red'}
 										>
-											{g.effect === 'allow' ? '允许' : '拒绝'}
+											{g.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })}
 										</Badge>
 									</Table.Td>
 									<Table.Td>
@@ -1095,7 +1122,7 @@ export function GrantTable({
 													color="green"
 													onClick={() => overrideInherited(entry, 'allow')}
 												>
-													覆写允许
+													{m.override_allow({}, { locale })}
 												</Button>
 												<Button
 													size="compact-xs"
@@ -1103,7 +1130,7 @@ export function GrantTable({
 													color="red"
 													onClick={() => overrideInherited(entry, 'deny')}
 												>
-													覆写拒绝
+													{m.override_deny({}, { locale })}
 												</Button>
 											</Group>
 										)}
@@ -1117,7 +1144,7 @@ export function GrantTable({
 							<Table.Tr bg="var(--mantine-color-default-hover)">
 								<Table.Td colSpan={writable ? 6 : 5}>
 									<ClientPaginationBar
-										label="继承规则"
+										label={m.inherited_rules({}, { locale })}
 										page={safeInheritedPage}
 										totalPages={totalInheritedPages}
 										totalItems={filteredInherited.length}
@@ -1191,19 +1218,20 @@ export function ClientPaginationBar({
 	onNext(): void
 	onToggleShowAll(): void
 }) {
+	const locale = usePermissionLocale()
 	return (
 		<Group justify="space-between" align="center" gap="xs" wrap="wrap">
 			<Text size="xs" c="dimmed">
 				{label ? `${label}：` : ''}
 				{showAll
-					? `已显示全部 ${totalItems} 条`
-					: `第 ${page} / ${totalPages} 页 · 共 ${totalItems} 条`}
+					? m.all_rows_shown({ totalItems }, { locale })
+					: m.page_counter({ page, totalPages, totalItems }, { locale })}
 			</Text>
 			<Group gap={6} wrap="nowrap">
 				{!showAll && (
 					<>
 						<Button size="compact-xs" variant="default" disabled={page <= 1} onClick={onPrev}>
-							上一页
+							{m.previous_page({}, { locale })}
 						</Button>
 						<Button
 							size="compact-xs"
@@ -1211,12 +1239,12 @@ export function ClientPaginationBar({
 							disabled={page >= totalPages}
 							onClick={onNext}
 						>
-							下一页
+							{m.next_page({}, { locale })}
 						</Button>
 					</>
 				)}
 				<Button size="compact-xs" variant="subtle" onClick={onToggleShowAll}>
-					{showAll ? `分页显示 (${CLIENT_PAGE_SIZE}/页)` : '显示全部'}
+					{showAll ? m.show_pages({ CLIENT_PAGE_SIZE }, { locale }) : m.show_all({}, { locale })}
 				</Button>
 			</Group>
 		</Group>
@@ -1240,6 +1268,7 @@ function TruncatedServerGrantsLookup({
 	readonly refresh: number
 	onDraftChange(next: StagingDraft): void
 }) {
+	const locale = usePermissionLocale()
 	const [defInput, setDefInput] = useState<string | null>(null)
 	const [effectInput, setEffectInput] = useState<string | null>(null)
 	const [prefixInput, setPrefixInput] = useState('')
@@ -1306,7 +1335,7 @@ function TruncatedServerGrantsLookup({
 					<Group gap="xs" align="end" wrap="wrap">
 						<Select
 							size="xs"
-							placeholder="按插件筛选"
+							placeholder={m.filter_by_plugin({}, { locale })}
 							clearable
 							searchable
 							w={160}
@@ -1316,25 +1345,25 @@ function TruncatedServerGrantsLookup({
 						/>
 						<Select
 							size="xs"
-							placeholder="效果"
+							placeholder={m.effect({}, { locale })}
 							clearable
 							w={96}
 							data={[
-								{ value: 'allow', label: '允许' },
-								{ value: 'deny', label: '拒绝' },
+								{ value: 'allow', label: m.allow({}, { locale }) },
+								{ value: 'deny', label: m.deny({}, { locale }) },
 							]}
 							value={effectInput}
 							onChange={setEffectInput}
 						/>
 						<TextInput
 							size="xs"
-							placeholder="动作前缀（如 chat.）"
+							placeholder={m.action_prefix_placeholder({}, { locale })}
 							value={prefixInput}
 							onChange={({ currentTarget }) => setPrefixInput(currentTarget.value)}
 							style={{ flex: 1, minWidth: 160 }}
 						/>
 						<Button type="submit" size="xs" variant="light">
-							查询服务端规则
+							{m.query_server_rules({}, { locale })}
 						</Button>
 					</Group>
 				</form>
@@ -1343,7 +1372,7 @@ function TruncatedServerGrantsLookup({
 					<Stack gap={4}>
 						{query.data.items.length === 0 ? (
 							<Text size="xs" c="dimmed">
-								服务端未找到符合条件的直接规则。
+								{m.no_server_rules({}, { locale })}
 							</Text>
 						) : (
 							query.data.items.map((grant) => {
@@ -1368,10 +1397,12 @@ function TruncatedServerGrantsLookup({
 												variant="light"
 												color={grant.effect === 'allow' ? 'green' : 'red'}
 											>
-												{grant.effect === 'allow' ? '允许' : '拒绝'}
+												{grant.effect === 'allow'
+													? m.allow({}, { locale })
+													: m.deny({}, { locale })}
 											</Badge>
 											<Text size="xs" c="dimmed" truncate>
-												{scopeText(grant.selector, scopeMap)}
+												{scopeText(grant.selector, scopeMap, locale)}
 											</Text>
 										</Group>
 										{writable && (
@@ -1381,7 +1412,9 @@ function TruncatedServerGrantsLookup({
 												color={revoked ? 'blue' : 'red'}
 												onClick={() => stageRevokeServerGrant(grant)}
 											>
-												{revoked ? '撤销待删' : '标记撤销'}
+												{revoked
+													? m.undo_pending_deletion({}, { locale })
+													: m.mark_for_revocation({}, { locale })}
 											</Button>
 										)}
 									</Group>

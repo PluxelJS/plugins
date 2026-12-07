@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	Badge,
 	Box,
@@ -23,7 +24,7 @@ import type {
 	PermissionScope,
 	SerializedScopeSelector,
 } from '../contracts.ts'
-import { multiRolePoliciesQuery } from './manager.scope.ts'
+import { usePermissionLocale, multiRolePoliciesQuery } from './manager.scope.ts'
 import { ContextChipsEditor, type RecentContextPreset } from './scope-input.tsx'
 import {
 	applyDraftToOwnerPolicy,
@@ -88,6 +89,7 @@ export function MatrixView({
 	readonly initialViewFilter?: MatrixViewFilter
 	onDraftChange(next: StagingDraft): void
 }) {
+	const locale = usePermissionLocale()
 	const activeRoles = useMemo(
 		() =>
 			roles
@@ -192,7 +194,7 @@ export function MatrixView({
 			return {
 				kind: 'inherited',
 				effect: wildcardDirect.effect,
-				sourceLabel: `通配 ${wildcardDirect.pattern}`,
+				sourceLabel: m.wildcard_pattern({ pattern: wildcardDirect.pattern }, { locale }),
 			}
 		}
 
@@ -206,11 +208,12 @@ export function MatrixView({
 		)
 		if (inherited) {
 			const fromName =
-				roleNameMap.get(`role:${inherited.fromRoleId}`) ?? `角色 #${inherited.fromRoleId}`
+				roleNameMap.get(`role:${inherited.fromRoleId}`) ??
+				m.source_role_number({ fromRoleId: inherited.fromRoleId }, { locale })
 			return {
 				kind: 'inherited',
 				effect: inherited.grant.effect,
-				sourceLabel: `继承自 ${fromName}`,
+				sourceLabel: m.inherited_from_role({ fromName }, { locale }),
 			}
 		}
 
@@ -232,6 +235,7 @@ export function MatrixView({
 			if (
 				needle &&
 				!action.action.toLowerCase().includes(needle) &&
+				!action.label?.toLowerCase().includes(needle) &&
 				!action.description.toLowerCase().includes(needle) &&
 				!defKey.toLowerCase().includes(needle)
 			) {
@@ -263,6 +267,7 @@ export function MatrixView({
 		projectedByRoleKey,
 		normalizedTarget,
 		roleNameMap,
+		locale,
 	])
 
 	const isGroupExpanded = (defKey: string, index: number): boolean => {
@@ -348,12 +353,12 @@ export function MatrixView({
 					<Group gap="xs" align="center" wrap="wrap">
 						<MultiSelect
 							size="xs"
-							placeholder="选择对比的角色列..."
-							aria-label="对比角色"
+							placeholder={m.select_comparison_roles({}, { locale })}
+							aria-label={m.compare_roles({}, { locale })}
 							data={activeRoles.map((r) => ({
 								value: r.key,
 								label: r.isBase
-									? `${r.name} (基础)`
+									? m.base_role_name({ name: r.name }, { locale })
 									: r.rank !== null
 										? `${r.name} (R${r.rank})`
 										: r.name,
@@ -373,7 +378,7 @@ export function MatrixView({
 									variant="default"
 									onClick={() => setChosenRoleKeys(rankedTop6Keys)}
 								>
-									职级前 6
+									{m.top_six_ranks({}, { locale })}
 								</Button>
 							)}
 							{functionalRoleKeys.length > 0 && (
@@ -382,7 +387,7 @@ export function MatrixView({
 									variant="default"
 									onClick={() => setChosenRoleKeys(functionalRoleKeys)}
 								>
-									功能组
+									{m.functional_roles({}, { locale })}
 								</Button>
 							)}
 							{baseRole && (
@@ -398,7 +403,7 @@ export function MatrixView({
 										}
 									}}
 								>
-									含基础组
+									{m.include_base_role({}, { locale })}
 								</Button>
 							)}
 						</Group>
@@ -409,7 +414,7 @@ export function MatrixView({
 							<TextInput
 								size="xs"
 								type="search"
-								placeholder="筛选动作或说明..."
+								placeholder={m.filter_matrix_actions({}, { locale })}
 								leftSection={<IconSearch size={13} />}
 								value={search}
 								onChange={({ currentTarget }) => setSearch(currentTarget.value)}
@@ -417,8 +422,8 @@ export function MatrixView({
 							/>
 							<Select
 								size="xs"
-								placeholder="全部插件"
-								aria-label="按插件筛选"
+								placeholder={m.all_plugins({}, { locale })}
+								aria-label={m.filter_by_plugin({}, { locale })}
 								clearable
 								searchable
 								w={150}
@@ -431,9 +436,9 @@ export function MatrixView({
 								value={viewFilter}
 								onChange={(v) => setViewFilter(v === 'configured' || v === 'diff' ? v : 'all')}
 								data={[
-									{ label: '全部', value: 'all' },
-									{ label: '已配置', value: 'configured' },
-									{ label: '仅看差异', value: 'diff' },
+									{ label: m.all({}, { locale }), value: 'all' },
+									{ label: m.configured({}, { locale }), value: 'configured' },
+									{ label: m.differences_only({}, { locale }), value: 'diff' },
 								]}
 							/>
 							{groupedActions.length > 1 && (
@@ -442,14 +447,14 @@ export function MatrixView({
 									variant="subtle"
 									onClick={() => setAllGroupsExpanded(!allExpanded)}
 								>
-									{allExpanded ? '全部折叠' : '全部展开'}
+									{allExpanded ? m.collapse_all({}, { locale }) : m.expand_all({}, { locale })}
 								</Button>
 							)}
 						</Group>
 
 						<Group gap="xs" align="center" wrap="wrap">
 							<Text size="xs" c="dimmed" fw={500}>
-								目标情境:
+								{m.target_context({}, { locale })}
 							</Text>
 							<ContextChipsEditor
 								value={targetSelector}
@@ -457,13 +462,13 @@ export function MatrixView({
 								recentContexts={recentContexts}
 								onUseContext={onUseContext}
 								onChange={setTargetSelector}
-								emptyLabel="全局"
+								emptyLabel={m.global({}, { locale })}
 							/>
 						</Group>
 					</Group>
 					{writable && (
 						<Text size="11px" c="dimmed">
-							点击单元格快速切换：空 → 允许 → 拒绝 → 清除（自动进入暂存草稿）
+							{m.matrix_edit_help({}, { locale })}
 						</Text>
 					)}
 				</Stack>
@@ -475,17 +480,17 @@ export function MatrixView({
 				{selectedRoles.length === 0 ? (
 					<Paper withBorder p="lg">
 						<Text size="sm" c="dimmed" ta="center">
-							请在上方至少选择一个角色以查看权限矩阵。
+							{m.select_matrix_role({}, { locale })}
 						</Text>
 					</Paper>
 				) : groupedActions.length === 0 ? (
 					<Paper withBorder p="lg">
 						<Text size="sm" c="dimmed" ta="center">
 							{viewFilter === 'diff'
-								? '所选角色在当前情境下没有存在差异的动作。'
+								? m.no_matrix_differences({}, { locale })
 								: viewFilter === 'configured'
-									? '所选角色在当前情境下暂无已配置的动作。'
-									: '没有匹配的权限动作。'}
+									? m.no_configured_actions({}, { locale })
+									: m.no_matching_actions({}, { locale })}
 						</Text>
 					</Paper>
 				) : (
@@ -518,7 +523,7 @@ export function MatrixView({
 										background: 'var(--mantine-color-body)',
 									}}
 								>
-									权限动作
+									{m.permission_actions({}, { locale })}
 								</Table.Th>
 								{selectedRoles.map((role) => (
 									<Table.Th
@@ -538,7 +543,11 @@ export function MatrixView({
 												variant="light"
 												color={role.isBase ? 'gray' : role.rank !== null ? 'indigo' : 'teal'}
 											>
-												{role.isBase ? '基础' : role.rank !== null ? `R${role.rank}` : '功能'}
+												{role.isBase
+													? m.base({}, { locale })
+													: role.rank !== null
+														? `R${role.rank}`
+														: m.functional({}, { locale })}
 											</Badge>
 										</Stack>
 									</Table.Th>
@@ -589,6 +598,7 @@ function MatrixPluginGroup({
 	onToggle(): void
 	onCycle(role: ProjectedRole, action: PermissionAction, cell: MatrixCellState): void
 }) {
+	const locale = usePermissionLocale()
 	return (
 		<>
 			<Table.Tr bg="var(--mantine-color-default-hover)">
@@ -627,13 +637,27 @@ function MatrixPluginGroup({
 						>
 							<Stack gap={1}>
 								<Group gap={6} wrap="nowrap">
-									<Code fz="xs">{action.action}</Code>
+									{action.label !== undefined ? (
+										<Text size="xs" fw={600} title={action.action}>
+											{action.label}
+										</Text>
+									) : (
+										<Code fz="xs">{action.action}</Code>
+									)}
 									<Badge
 										size="xs"
 										variant="dot"
 										color={action.defaultEffect === 'allow' ? 'green' : 'gray'}
 									>
-										默认{action.defaultEffect === 'allow' ? '允许' : '拒绝'}
+										{m.default_effect(
+											{
+												effect:
+													action.defaultEffect === 'allow'
+														? m.allow({}, { locale })
+														: m.deny({}, { locale }),
+											},
+											{ locale },
+										)}
 									</Badge>
 								</Group>
 								<Text size="xs" c="dimmed" lineClamp={1}>
@@ -674,18 +698,22 @@ function MatrixCellButton({
 	readonly writable: boolean
 	onClick(): void
 }) {
+	const locale = usePermissionLocale()
 	let text = '—'
 	let color: string = 'gray'
 	let variant: 'filled' | 'light' | 'outline' | 'subtle' = 'subtle'
-	let tooltip = '未直接配置'
+	let tooltip: string = m.no_direct_rule({}, { locale })
 
 	if (cell.kind === 'direct') {
-		text = cell.effect === 'allow' ? '允许' : '拒绝'
+		text = cell.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })
 		color = cell.effect === 'allow' ? 'green' : 'red'
 		variant = cell.staged ? 'filled' : 'light'
-		tooltip = cell.staged ? '未保存直接规则（点击切换）' : '直接规则（点击切换）'
+		tooltip = cell.staged
+			? m.unsaved_direct_rule({}, { locale })
+			: m.direct_rule_toggle({}, { locale })
 	} else if (cell.kind === 'inherited') {
-		text = cell.effect === 'allow' ? '继承允许' : '继承拒绝'
+		text =
+			cell.effect === 'allow' ? m.inherited_allow({}, { locale }) : m.inherited_deny({}, { locale })
 		color = cell.effect === 'allow' ? 'teal' : 'pink'
 		variant = 'outline'
 		tooltip = cell.sourceLabel

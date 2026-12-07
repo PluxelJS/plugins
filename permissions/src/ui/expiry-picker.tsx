@@ -1,8 +1,10 @@
+import { usePermissionLocale } from './manager.scope.ts'
+import { baseLocale, m, type Locale } from '#i18n'
 import { Badge, Button, Group, NumberInput, Popover, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import {
 	computeExpiryFromMinutes,
-	EXPIRY_PRESETS,
+	expiryPresets,
 	expiryText,
 	formatRemaining,
 	IconClock,
@@ -21,11 +23,12 @@ export function ExpiryBadgePicker({
 	readonly defaultOpened?: boolean
 	onChange?(expiresAt: number | null): void
 }) {
+	const locale = usePermissionLocale()
 	const [opened, setOpened] = useState(defaultOpened)
 	const [customMinutes, setCustomMinutes] = useState<number | string>(30)
 	const [fallbackNow] = useState(() => Date.now())
 	const currentNow = now ?? fallbackNow
-	const label = formatRemaining(expiresAt, currentNow)
+	const label = formatRemaining(expiresAt, currentNow, locale)
 	const isExpired = expiresAt !== null && expiresAt <= currentNow
 
 	const badge = (
@@ -34,7 +37,7 @@ export function ExpiryBadgePicker({
 			variant={expiresAt === null ? 'light' : 'outline'}
 			color={isExpired ? 'red' : expiresAt === null ? 'gray' : 'orange'}
 			leftSection={expiresAt !== null ? <IconClock size={10} /> : undefined}
-			title={expiryText(expiresAt)}
+			title={expiryText(expiresAt, locale)}
 			style={{
 				textTransform: 'none',
 				cursor: writable && onChange ? 'pointer' : undefined,
@@ -54,30 +57,34 @@ export function ExpiryBadgePicker({
 			<Popover.Dropdown>
 				<Stack gap="xs">
 					<Text size="xs" fw={600}>
-						设置有效期
+						{m.set_expiration({}, { locale })}
 					</Text>
 					<Group gap={4}>
-						{EXPIRY_PRESETS.filter((p) => p.value !== 'custom').map((preset) => (
-							<Button
-								key={preset.value}
-								size="compact-xs"
-								variant="light"
-								color={preset.minutes === null ? 'gray' : 'blue'}
-								onClick={() => {
-									onChange(
-										preset.minutes === null ? null : computeExpiryFromMinutes(preset.minutes),
-									)
-									setOpened(false)
-								}}
-							>
-								{preset.label}
-							</Button>
-						))}
+						{expiryPresets(locale)
+							.filter((p) => p.value !== 'custom')
+							.map((preset) => (
+								<Button
+									key={preset.value}
+									size="compact-xs"
+									variant="light"
+									color={preset.minutes === null ? 'gray' : 'blue'}
+									onClick={() => {
+										onChange(
+											preset.minutes === null
+												? null
+												: computeExpiryFromMinutes(preset.minutes, locale),
+										)
+										setOpened(false)
+									}}
+								>
+									{preset.label}
+								</Button>
+							))}
 					</Group>
 					<Group gap="xs" align="end" wrap="nowrap">
 						<NumberInput
 							size="xs"
-							label="自定义分钟"
+							label={m.custom_minutes({}, { locale })}
 							min={1}
 							allowDecimal={false}
 							value={customMinutes}
@@ -89,12 +96,12 @@ export function ExpiryBadgePicker({
 							disabled={typeof customMinutes !== 'number' || customMinutes <= 0}
 							onClick={() => {
 								if (typeof customMinutes === 'number' && customMinutes > 0) {
-									onChange(computeExpiryFromMinutes(customMinutes))
+									onChange(computeExpiryFromMinutes(customMinutes, locale))
 									setOpened(false)
 								}
 							}}
 						>
-							应用
+							{m.apply({}, { locale })}
 						</Button>
 					</Group>
 				</Stack>
@@ -120,13 +127,14 @@ export function ExpirySelectControl({
 	readonly w?: number
 	readonly withinPortal?: boolean
 }) {
+	const locale = usePermissionLocale()
 	return (
 		<Group gap={4} wrap="nowrap">
 			<Select
 				size={size}
 				w={w}
-				aria-label="有效期"
-				data={EXPIRY_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
+				aria-label={m.expiration({}, { locale })}
+				data={expiryPresets(locale).map((p) => ({ value: p.value, label: p.label }))}
 				value={preset}
 				allowDeselect={false}
 				comboboxProps={{ withinPortal }}
@@ -138,8 +146,8 @@ export function ExpirySelectControl({
 					w={78}
 					min={1}
 					allowDecimal={false}
-					placeholder="分钟"
-					aria-label="自定义分钟数"
+					placeholder={m.minutes({}, { locale })}
+					aria-label={m.custom_minute_count({}, { locale })}
 					value={customMinutes}
 					onChange={onCustomMinutesChange}
 				/>
@@ -151,6 +159,7 @@ export function ExpirySelectControl({
 export function resolveExpirySelection(
 	preset: string,
 	customMinutes: number | string,
+	locale: Locale = baseLocale,
 ): number | null {
 	if (preset === 'permanent') return null
 	if (preset === 'custom') {
@@ -159,11 +168,11 @@ export function resolveExpirySelection(
 			!Number.isSafeInteger(customMinutes) ||
 			customMinutes <= 0
 		) {
-			throw new TypeError('请输入大于零的整数分钟数。')
+			throw new TypeError(m.positive_minutes({}, { locale }))
 		}
-		return computeExpiryFromMinutes(customMinutes)
+		return computeExpiryFromMinutes(customMinutes, locale)
 	}
-	const found = EXPIRY_PRESETS.find((p) => p.value === preset)
+	const found = expiryPresets(locale).find((p) => p.value === preset)
 	if (!found || found.minutes === null) return null
-	return computeExpiryFromMinutes(found.minutes)
+	return computeExpiryFromMinutes(found.minutes, locale)
 }

@@ -22,7 +22,7 @@ export class ReportStore extends BasePlugin {
 export class Reports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
 	private readonly registered = this.perm.register(reportPerms)
-	private readonly project = this.registered.scopes.project
+	private readonly project = this.registered.scopes['report.project']
 	private readonly actions = this.registered.actions
 
 	constructor(private readonly store: ReportStore) {
@@ -30,7 +30,7 @@ export class Reports extends BasePlugin {
 	}
 
 	private readonly exportReport = this.perm.protect({
-		action: this.actions.export,
+		action: this.actions['report.export-details'],
 		scope: { key: this.project, fromInput: 'project' },
 		execute: ({
 			project,
@@ -65,14 +65,13 @@ export class Reports extends BasePlugin {
 
 export const reportPerms = definePerm.plugin(Reports, {
 	scopes: {
-		project: { key: 'report.project', type: String },
+		'report.project': { type: String },
 	},
 	actions: {
-		export: {
-			action: 'report.export-details',
+		'report.export-details': {
 			description: 'Export report details',
 			defaultEffect: 'deny',
-			scopes: ['project'],
+			scopes: ['report.project'],
 		},
 	},
 })
@@ -90,9 +89,9 @@ const jobSubject = 'discord:42'
 @Plugin()
 export class Entrypoints extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly registered = this.perm.registerScopes(entrypointScopes)
-	private readonly channel = this.registered.channel
-	private readonly guild = this.registered.guild
+	private readonly registered = this.perm.register(entrypointPerms).scopes
+	private readonly channel = this.registered['discord.channel']
+	private readonly guild = this.registered['discord.guild']
 
 	constructor(private readonly reports: Reports) {
 		super()
@@ -139,7 +138,9 @@ export class Entrypoints extends BasePlugin {
 	}
 }
 
-export const entrypointScopes = definePerm.scopes(Entrypoints, {
-	channel: { key: 'discord.channel', type: BigInt },
-	guild: { key: 'discord.guild', type: BigInt },
+const entrypointPerms = definePerm.plugin(Entrypoints, {
+	scopes: {
+		'discord.channel': { type: BigInt },
+		'discord.guild': { type: BigInt },
+	},
 })

@@ -1,3 +1,4 @@
+import { baseLocale, m, type Locale } from '#i18n'
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import { formatScopeId } from '@pluxel/services/permissions'
 import {
@@ -402,7 +403,9 @@ export function stageDeleteNewRole(draft: StagingDraft, ref: string): StagingDra
 		createdRoles: nextCreated,
 		roleParents: nextRoleParents,
 		addedGrants: draft.addedGrants.filter((g) => ownerRefKey(g.owner) !== targetKey),
-		addedMemberships: draft.addedMemberships.filter((m) => roleRefKey(m.role) !== targetKey),
+		addedMemberships: draft.addedMemberships.filter(
+			(membership) => roleRefKey(membership.role) !== targetKey,
+		),
 	}
 }
 
@@ -499,7 +502,9 @@ export function stageDeleteRole(draft: StagingDraft, roleId: number): StagingDra
 		addedGrants: draft.addedGrants.filter((g) => ownerRefKey(g.owner) !== targetKey),
 		updatedGrants: nextUpdatedGrants,
 		revokedGrants: nextRevokedGrants,
-		addedMemberships: draft.addedMemberships.filter((m) => roleRefKey(m.role) !== targetKey),
+		addedMemberships: draft.addedMemberships.filter(
+			(membership) => roleRefKey(membership.role) !== targetKey,
+		),
 		updatedMemberships: nextUpdatedMemberships,
 		revokedMemberships: nextRevokedMemberships,
 	}
@@ -869,7 +874,8 @@ export function stageAddMembership(
 	const idKey = membershipIdentityKey(subjectKey, input.role, normalizedSelector)
 
 	const existingIndex = draft.addedMemberships.findIndex(
-		(m) => membershipIdentityKey(m.subjectKey, m.role, m.selector) === idKey,
+		(membership) =>
+			membershipIdentityKey(membership.subjectKey, membership.role, membership.selector) === idKey,
 	)
 	if (existingIndex >= 0) {
 		const prev = draft.addedMemberships[existingIndex]!
@@ -897,7 +903,7 @@ export function stageUpdateAddedMembership(
 	localId: string,
 	patch: { readonly selector?: SerializedScopeSelector; readonly expiresAt?: number | null },
 ): StagingDraft {
-	const index = draft.addedMemberships.findIndex((m) => m.localId === localId)
+	const index = draft.addedMemberships.findIndex((membership) => membership.localId === localId)
 	if (index < 0) return draft
 	const current = draft.addedMemberships[index]!
 	const nextAdded = draft.addedMemberships.slice()
@@ -910,10 +916,10 @@ export function stageUpdateAddedMembership(
 }
 
 export function stageRemoveAddedMembership(draft: StagingDraft, localId: string): StagingDraft {
-	if (!draft.addedMemberships.some((m) => m.localId === localId)) return draft
+	if (!draft.addedMemberships.some((membership) => membership.localId === localId)) return draft
 	return {
 		...draft,
-		addedMemberships: draft.addedMemberships.filter((m) => m.localId !== localId),
+		addedMemberships: draft.addedMemberships.filter((membership) => membership.localId !== localId),
 	}
 }
 
@@ -1089,8 +1095,7 @@ export function compileStagedChanges(
 		changes.push({
 			kind: 'set-grant',
 			owner: grant.owner,
-			definition: grant.definition,
-			pattern: grant.pattern,
+			target: { definition: grant.definition, pattern: grant.pattern },
 			selector: grant.selector,
 			effect: grant.effect,
 			expiresAt: grant.expiresAt,
@@ -1157,49 +1162,68 @@ export function buildRoleNameMap(
 function resolveOwnerLabel(
 	owner: PermissionChangeOwner,
 	roleNameMap: ReadonlyMap<string, string>,
+	locale: Locale,
 ): string {
 	if (owner.kind === 'subject') return owner.subjectKey
 	const key = roleRefKey(owner)
-	return roleNameMap.get(key) ?? (owner.kind === 'role' ? `角色 #${owner.roleId}` : owner.ref)
+	return (
+		roleNameMap.get(key) ??
+		(owner.kind === 'role' ? m.role_number({ roleId: owner.roleId }, { locale }) : owner.ref)
+	)
 }
 
-function resolveRoleRefLabel(ref: PolicyRoleRef, roleNameMap: ReadonlyMap<string, string>): string {
-	return roleNameMap.get(roleRefKey(ref)) ?? (ref.kind === 'role' ? `角色 #${ref.roleId}` : ref.ref)
+function resolveRoleRefLabel(
+	ref: PolicyRoleRef,
+	roleNameMap: ReadonlyMap<string, string>,
+	locale: Locale,
+): string {
+	return (
+		roleNameMap.get(roleRefKey(ref)) ??
+		(ref.kind === 'role' ? m.role_number({ roleId: ref.roleId }, { locale }) : ref.ref)
+	)
 }
 
 export function describeStagedChanges(
 	draft: StagingDraft,
 	roleNameMap: ReadonlyMap<string, string>,
+	locale: Locale = baseLocale,
 ): readonly StagedDiffItem[] {
 	const items: StagedDiffItem[] = []
 
 	for (const role of Object.values(draft.createdRoles)) {
-		const rankLabel = role.rank !== null ? `Rank ${role.rank}` : '无职级'
+		const rankLabel = role.rank !== null ? `Rank ${role.rank}` : m.unranked({}, { locale })
 		items.push({
 			id: `create-role:${role.ref}`,
 			kind: 'add',
 			category: 'role',
 			targetLabel: role.name,
-			summary: `新建角色「${role.name}」(${rankLabel})`,
+			summary: m.draft_create_role({ name: role.name, rankLabel }, { locale }),
 			undo: (current) => stageDeleteNewRole(current, role.ref),
 		})
 	}
 
 	for (const [idStr, update] of Object.entries(draft.updatedRoles)) {
 		const roleId = Number(idStr)
-		const label = roleNameMap.get(`role:${roleId}`) ?? `角色 #${roleId}`
+		const label = roleNameMap.get(`role:${roleId}`) ?? m.role_number({ roleId }, { locale })
 		const parts: string[] = []
-		if (update.name !== undefined) parts.push(`改名为「${update.name}」`)
+		if (update.name !== undefined)
+			parts.push(m.draft_rename_role({ name: update.name }, { locale }))
 		if (update.rank !== undefined)
-			parts.push(update.rank === null ? '设为无职级' : `Rank → ${update.rank}`)
+			parts.push(
+				update.rank === null ? m.draft_remove_rank({}, { locale }) : `Rank → ${update.rank}`,
+			)
 		if (update.description !== undefined)
-			parts.push(update.description === null ? '清空备注' : `备注更新`)
+			parts.push(
+				update.description === null
+					? m.draft_clear_note({}, { locale })
+					: m.draft_update_note({}, { locale }),
+			)
 		items.push({
 			id: `update-role:${roleId}`,
 			kind: 'update',
 			category: 'role',
 			targetLabel: label,
-			summary: `更新角色：${parts.join('、')}`,
+			summary: m.draft_update_role({ value1: parts.join('、') }, { locale }),
 			undo: (current) => ({
 				...current,
 				updatedRoles: omitNumericKey(current.updatedRoles, roleId),
@@ -1208,27 +1232,30 @@ export function describeStagedChanges(
 	}
 
 	for (const roleId of draft.deletedRoleIds) {
-		const label = roleNameMap.get(`role:${roleId}`) ?? `角色 #${roleId}`
+		const label = roleNameMap.get(`role:${roleId}`) ?? m.role_number({ roleId }, { locale })
 		items.push({
 			id: `delete-role:${roleId}`,
 			kind: 'remove',
 			category: 'role',
 			targetLabel: label,
-			summary: `删除角色「${label}」`,
+			summary: m.draft_delete_role({ label }, { locale }),
 			undo: (current) => undoDeleteRole(current, roleId),
 		})
 	}
 
 	for (const [idStr, parents] of Object.entries(draft.roleParents)) {
 		const roleId = Number(idStr)
-		const label = roleNameMap.get(`role:${roleId}`) ?? `角色 #${roleId}`
-		const parentNames = parents.map((p) => resolveRoleRefLabel(p, roleNameMap))
+		const label = roleNameMap.get(`role:${roleId}`) ?? m.role_number({ roleId }, { locale })
+		const parentNames = parents.map((p) => resolveRoleRefLabel(p, roleNameMap, locale))
 		items.push({
 			id: `set-parents:${roleId}`,
 			kind: 'update',
 			category: 'parents',
 			targetLabel: label,
-			summary: parentNames.length > 0 ? `继承自：${parentNames.join('、')}` : '清空继承父角色',
+			summary:
+				parentNames.length > 0
+					? m.draft_set_parents({ value1: parentNames.join('、') }, { locale })
+					: m.draft_clear_parents({}, { locale }),
 			undo: (current) => ({
 				...current,
 				roleParents: omitNumericKey(current.roleParents, roleId),
@@ -1237,25 +1264,35 @@ export function describeStagedChanges(
 	}
 
 	for (const grant of draft.addedGrants) {
-		const targetLabel = resolveOwnerLabel(grant.owner, roleNameMap)
+		const targetLabel = resolveOwnerLabel(grant.owner, roleNameMap, locale)
 		items.push({
 			id: `add-grant:${grant.localId}`,
 			kind: 'add',
 			category: 'grant',
 			targetLabel,
-			summary: `${grant.effect === 'allow' ? '允许' : '拒绝'} ${grant.pattern}`,
+			summary: `${grant.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })} ${grant.pattern}`,
 			undo: (current) => stageRemoveAddedGrant(current, grant.localId),
 		})
 	}
 
 	for (const update of Object.values(draft.updatedGrants)) {
-		const targetLabel = resolveOwnerLabel(update.owner, roleNameMap)
+		const targetLabel = resolveOwnerLabel(update.owner, roleNameMap, locale)
 		const parts: string[] = []
-		if (update.effect !== undefined) parts.push(update.effect === 'allow' ? '改为允许' : '改为拒绝')
-		if (update.pattern !== undefined) parts.push(`模式 → ${update.pattern}`)
-		if (update.selector !== undefined) parts.push('更新情境')
+		if (update.effect !== undefined)
+			parts.push(
+				update.effect === 'allow'
+					? m.draft_change_to_allow({}, { locale })
+					: m.draft_change_to_deny({}, { locale }),
+			)
+		if (update.pattern !== undefined)
+			parts.push(m.draft_change_pattern({ pattern: update.pattern }, { locale }))
+		if (update.selector !== undefined) parts.push(m.draft_change_context({}, { locale }))
 		if (update.expiresAt !== undefined)
-			parts.push(update.expiresAt === null ? '改为永久' : '更新有效期')
+			parts.push(
+				update.expiresAt === null
+					? m.draft_set_permanent({}, { locale })
+					: m.draft_change_expiry({}, { locale }),
+			)
 		items.push({
 			id: `update-grant:${update.grantId}`,
 			kind: 'update',
@@ -1267,53 +1304,61 @@ export function describeStagedChanges(
 	}
 
 	for (const revoke of Object.values(draft.revokedGrants)) {
-		const targetLabel = resolveOwnerLabel(revoke.owner, roleNameMap)
+		const targetLabel = resolveOwnerLabel(revoke.owner, roleNameMap, locale)
 		items.push({
 			id: `revoke-grant:${revoke.grantId}`,
 			kind: 'remove',
 			category: 'grant',
 			targetLabel,
-			summary: `撤销 ${revoke.pattern}`,
+			summary: m.draft_revoke_rule({ pattern: revoke.pattern }, { locale }),
 			undo: (current) => undoGrantChange(current, revoke.grantId),
 		})
 	}
 
 	for (const member of draft.addedMemberships) {
-		const roleName = resolveRoleRefLabel(member.role, roleNameMap)
+		const roleName = resolveRoleRefLabel(member.role, roleNameMap, locale)
 		items.push({
 			id: `add-member:${member.localId}`,
 			kind: 'add',
 			category: 'membership',
 			targetLabel: member.subjectKey,
-			summary: `绑定角色「${roleName}」`,
+			summary: m.draft_bind_role({ roleName }, { locale }),
 			undo: (current) => stageRemoveAddedMembership(current, member.localId),
 		})
 	}
 
 	for (const update of Object.values(draft.updatedMemberships)) {
-		const roleName = roleNameMap.get(`role:${update.roleId}`) ?? `角色 #${update.roleId}`
+		const roleName =
+			roleNameMap.get(`role:${update.roleId}`) ??
+			m.role_number({ roleId: update.roleId }, { locale })
 		const parts: string[] = []
-		if (update.selector !== undefined) parts.push('更新情境')
+		if (update.selector !== undefined) parts.push(m.draft_change_context({}, { locale }))
 		if (update.expiresAt !== undefined)
-			parts.push(update.expiresAt === null ? '改为永久' : '更新有效期')
+			parts.push(
+				update.expiresAt === null
+					? m.draft_set_permanent({}, { locale })
+					: m.draft_change_expiry({}, { locale }),
+			)
 		items.push({
 			id: `update-member:${update.membershipId}`,
 			kind: 'update',
 			category: 'membership',
 			targetLabel: update.subjectKey,
-			summary: `修改角色「${roleName}」绑定（${parts.join('、')}）`,
+			summary: m.draft_change_binding({ roleName, value2: parts.join('、') }, { locale }),
 			undo: (current) => undoMembershipChange(current, update.membershipId),
 		})
 	}
 
 	for (const revoke of Object.values(draft.revokedMemberships)) {
-		const roleName = roleNameMap.get(`role:${revoke.roleId}`) ?? `角色 #${revoke.roleId}`
+		const roleName =
+			roleNameMap.get(`role:${revoke.roleId}`) ??
+			m.role_number({ roleId: revoke.roleId }, { locale })
 		items.push({
 			id: `revoke-member:${revoke.membershipId}`,
 			kind: 'remove',
 			category: 'membership',
 			targetLabel: revoke.subjectKey,
-			summary: `撤销角色「${roleName}」绑定`,
+			summary: m.draft_remove_binding({ roleName }, { locale }),
 			undo: (current) => undoMembershipChange(current, revoke.membershipId),
 		})
 	}
@@ -1353,9 +1398,19 @@ export function hasSubjectStagedChanges(draft: StagingDraft, subjectKey: string)
 		)
 	)
 		return true
-	if (draft.addedMemberships.some((m) => m.subjectKey === subjectKey)) return true
-	if (Object.values(draft.updatedMemberships).some((m) => m.subjectKey === subjectKey)) return true
-	if (Object.values(draft.revokedMemberships).some((m) => m.subjectKey === subjectKey)) return true
+	if (draft.addedMemberships.some((membership) => membership.subjectKey === subjectKey)) return true
+	if (
+		Object.values(draft.updatedMemberships).some(
+			(membership) => membership.subjectKey === subjectKey,
+		)
+	)
+		return true
+	if (
+		Object.values(draft.revokedMemberships).some(
+			(membership) => membership.subjectKey === subjectKey,
+		)
+	)
+		return true
 	return false
 }
 
@@ -1387,13 +1442,13 @@ export function applyDraftToRoles(
 		).length
 
 		const addedMembersForRole = draft.addedMemberships.filter(
-			(m) => m.role.kind === 'role' && m.role.roleId === role.roleId,
+			(membership) => membership.role.kind === 'role' && membership.role.roleId === role.roleId,
 		).length
 		const revokedMembersForRole = Object.values(draft.revokedMemberships).filter(
-			(m) => m.roleId === role.roleId,
+			(membership) => membership.roleId === role.roleId,
 		).length
 		const updatedMembersForRole = Object.values(draft.updatedMemberships).filter(
-			(m) => m.roleId === role.roleId,
+			(membership) => membership.roleId === role.roleId,
 		).length
 
 		const status: RowStatus = isRemoved ? 'removed' : update || stagedParents ? 'modified' : 'clean'
@@ -1429,7 +1484,7 @@ export function applyDraftToRoles(
 			(g) => g.owner.kind === 'new-role' && g.owner.ref === created.ref,
 		).length
 		const memberCount = draft.addedMemberships.filter(
-			(m) => m.role.kind === 'new-role' && m.role.ref === created.ref,
+			(membership) => membership.role.kind === 'new-role' && membership.role.ref === created.ref,
 		).length
 		result.push({
 			ref: { kind: 'new-role', ref: created.ref },
@@ -1534,46 +1589,46 @@ export function applyDraftToOwnerPolicy(
 
 	const memberships: ProjectedMembershipRow[] = []
 	if (baselinePolicy) {
-		for (const m of baselinePolicy.memberships) {
-			if (m.membershipId in draft.revokedMemberships) {
+		for (const membership of baselinePolicy.memberships) {
+			if (membership.membershipId in draft.revokedMemberships) {
 				memberships.push({
-					rowKey: `existing:${m.membershipId}`,
-					membershipId: m.membershipId,
+					rowKey: `existing:${membership.membershipId}`,
+					membershipId: membership.membershipId,
 					localId: null,
-					subjectKey: m.subjectKey,
-					role: { kind: 'role', roleId: m.roleId },
-					selector: m.selector,
-					expiresAt: m.expiresAt,
+					subjectKey: membership.subjectKey,
+					role: { kind: 'role', roleId: membership.roleId },
+					selector: membership.selector,
+					expiresAt: membership.expiresAt,
 					status: 'removed',
-					baseline: m,
+					baseline: membership,
 				})
 				continue
 			}
-			const update = draft.updatedMemberships[m.membershipId]
+			const update = draft.updatedMemberships[membership.membershipId]
 			if (update) {
 				memberships.push({
-					rowKey: `existing:${m.membershipId}`,
-					membershipId: m.membershipId,
+					rowKey: `existing:${membership.membershipId}`,
+					membershipId: membership.membershipId,
 					localId: null,
-					subjectKey: m.subjectKey,
-					role: { kind: 'role', roleId: m.roleId },
-					selector: update.selector ?? m.selector,
-					expiresAt: update.expiresAt !== undefined ? update.expiresAt : m.expiresAt,
+					subjectKey: membership.subjectKey,
+					role: { kind: 'role', roleId: membership.roleId },
+					selector: update.selector ?? membership.selector,
+					expiresAt: update.expiresAt !== undefined ? update.expiresAt : membership.expiresAt,
 					status: 'modified',
-					baseline: m,
+					baseline: membership,
 				})
 				continue
 			}
 			memberships.push({
-				rowKey: `existing:${m.membershipId}`,
-				membershipId: m.membershipId,
+				rowKey: `existing:${membership.membershipId}`,
+				membershipId: membership.membershipId,
 				localId: null,
-				subjectKey: m.subjectKey,
-				role: { kind: 'role', roleId: m.roleId },
-				selector: m.selector,
-				expiresAt: m.expiresAt,
+				subjectKey: membership.subjectKey,
+				role: { kind: 'role', roleId: membership.roleId },
+				selector: membership.selector,
+				expiresAt: membership.expiresAt,
 				status: 'clean',
-				baseline: m,
+				baseline: membership,
 			})
 		}
 	}

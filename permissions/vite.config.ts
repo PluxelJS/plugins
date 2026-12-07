@@ -14,7 +14,11 @@ export default defineConfig({
 			},
 			compile: 'pluxel build',
 			'check-tests': 'vp test run --config vitest.config.ts',
-			'check-types': 'tsc --noEmit --pretty false',
+			'prepare-i18n': 'pluxel i18n',
+			'check-types': {
+				command: 'tsc --noEmit --pretty false',
+				dependsOn: ['prepare-i18n'],
+			},
 		}),
 	},
 })

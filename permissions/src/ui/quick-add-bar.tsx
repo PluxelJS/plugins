@@ -1,3 +1,5 @@
+import { usePermissionLocale } from './manager.scope.ts'
+import { baseLocale, m, type Locale } from '#i18n'
 import {
 	Alert,
 	Badge,
@@ -70,6 +72,7 @@ export interface PluginCatalogBucket {
 
 export function buildPluginCatalogBuckets(
 	actions: readonly PermissionAction[],
+	locale: Locale = baseLocale,
 ): readonly PluginCatalogBucket[] {
 	const byPlugin = new Map<
 		string,
@@ -107,7 +110,7 @@ export function buildPluginCatalogBuckets(
 				})
 				.map(([prefix, list]) => ({
 					prefix: prefix || null,
-					label: prefix ? `${prefix}.*` : '其他动作',
+					label: prefix ? `${prefix}.*` : m.other_actions({}, { locale }),
 					wildcardPattern: prefix ? `${prefix}.*` : null,
 					actions: list,
 				}))
@@ -122,7 +125,10 @@ export function buildPluginCatalogBuckets(
 		.sort((a, b) => a.label.localeCompare(b.label))
 }
 
-export function buildQuickAddOptions(buckets: readonly PluginCatalogBucket[]): {
+export function buildQuickAddOptions(
+	buckets: readonly PluginCatalogBucket[],
+	locale: Locale = baseLocale,
+): {
 	readonly groups: readonly {
 		readonly group: string
 		readonly items: { readonly value: string; readonly label: string }[]
@@ -145,7 +151,7 @@ export function buildQuickAddOptions(buckets: readonly PluginCatalogBucket[]): {
 		const starKey = actionLookupKey(bucket.definition, '*')
 		const starEntry: QuickAddOptionEntry = {
 			value: starKey,
-			label: `* — 通配全部 ${bucket.actions.length} 个动作`,
+			label: m.all_actions_wildcard({ length: bucket.actions.length }, { locale }),
 			definition: bucket.definition,
 			pattern: '*',
 			scopes: [...pluginScopes],
@@ -165,7 +171,10 @@ export function buildQuickAddOptions(buckets: readonly PluginCatalogBucket[]): {
 			const wildKey = actionLookupKey(bucket.definition, pg.wildcardPattern)
 			const wildEntry: QuickAddOptionEntry = {
 				value: wildKey,
-				label: `${pg.wildcardPattern} — 通配 ${pg.actions.length} 个动作`,
+				label: m.prefix_actions_wildcard(
+					{ wildcardPattern: pg.wildcardPattern, length: pg.actions.length },
+					{ locale },
+				),
 				definition: bucket.definition,
 				pattern: pg.wildcardPattern,
 				scopes: [...pgScopes],
@@ -179,7 +188,7 @@ export function buildQuickAddOptions(buckets: readonly PluginCatalogBucket[]): {
 			const key = actionLookupKey(act.definition, act.action)
 			const entry: QuickAddOptionEntry = {
 				value: key,
-				label: `${act.action} — ${act.description}`,
+				label: `${act.label ?? act.action} — ${act.description}`,
 				definition: act.definition,
 				pattern: act.action,
 				meta: act,
@@ -216,6 +225,7 @@ export function QuickAddBar({
 	readonly withinPortal?: boolean
 	onDraftChange(next: StagingDraft): void
 }) {
+	const locale = usePermissionLocale()
 	const [selectedActionKeys, setSelectedActionKeys] = useState<string[]>([])
 	const [effect, setEffect] = useState<PermissionEffect>('allow')
 	const [expiryPreset, setExpiryPreset] = useState('permanent')
@@ -234,10 +244,10 @@ export function QuickAddBar({
 	const [offlinePattern, setOfflinePattern] = useState('*')
 	const [allowInactive, setAllowInactive] = useState(true)
 
-	const pluginBuckets = useMemo(() => buildPluginCatalogBuckets(actions), [actions])
+	const pluginBuckets = useMemo(() => buildPluginCatalogBuckets(actions, locale), [actions, locale])
 	const { groups: groupedActions, entryMap } = useMemo(
-		() => buildQuickAddOptions(pluginBuckets),
-		[pluginBuckets],
+		() => buildQuickAddOptions(pluginBuckets, locale),
+		[pluginBuckets, locale],
 	)
 
 	const pluginDefinitions = useMemo(
@@ -285,7 +295,7 @@ export function QuickAddBar({
 		setError(undefined)
 		if (selectedActionKeys.length === 0) return
 		try {
-			const expiresAt = resolveExpirySelection(expiryPreset, customMinutes)
+			const expiresAt = resolveExpirySelection(expiryPreset, customMinutes, locale)
 			let next = draft
 			for (const key of selectedActionKeys) {
 				const entry = entryMap.get(key)
@@ -303,16 +313,16 @@ export function QuickAddBar({
 			setSelectedActionKeys([])
 			if (!pinContext) setSelector([])
 		} catch (caught) {
-			setError(errorMessage(caught))
+			setError(errorMessage(caught, locale))
 		}
 	}
 
 	function addOfflinePattern() {
 		setError(undefined)
 		try {
-			const expiresAt = resolveExpirySelection(expiryPreset, customMinutes)
+			const expiresAt = resolveExpirySelection(expiryPreset, customMinutes, locale)
 			const rawDef = allowInactive && offlineManualDef.trim() ? offlineManualDef.trim() : offlineDef
-			if (!rawDef) throw new TypeError('请选择目标插件定义或手动填写插件定义地址。')
+			if (!rawDef) throw new TypeError(m.select_or_enter_plugin({}, { locale }))
 			const definition = parsePluginDefinitionReference(rawDef)
 			const pattern = parsePattern(offlinePattern.trim())
 			const next = stageAddGrant(draft, {
@@ -329,7 +339,7 @@ export function QuickAddBar({
 			setOfflinePattern('*')
 			if (!pinContext) setSelector([])
 		} catch (caught) {
-			setError(errorMessage(caught))
+			setError(errorMessage(caught, locale))
 		}
 	}
 
@@ -350,14 +360,36 @@ export function QuickAddBar({
 						size="xs"
 						placeholder={
 							actions.length > 0
-								? '快捷添加：搜索动作、通配符 (* / prefix.*)、插件或说明...'
-								: '动作目录为空，可使用右侧「离线预置」添加'
+								? m.quick_add_search({}, { locale })
+								: m.empty_action_catalog({}, { locale })
 						}
-						aria-label="选择权限动作"
+						aria-label={m.select_permission_action({}, { locale })}
 						data={groupedActions}
 						value={selectedActionKeys}
 						onChange={setSelectedActionKeys}
 						searchable
+						filter={({ options, search, limit }) => {
+							const needle = search.trim().toLowerCase()
+							let matched = 0
+							return options.flatMap((group) => {
+								if (!('group' in group)) return []
+								const groupMatches =
+									typeof group.group === 'string' && group.group.toLowerCase().includes(needle)
+								const items = group.items.filter((option) => {
+									const entry = entryMap.get(option.value)
+									if (matched >= limit) return false
+									if (
+										!option.label.toLowerCase().includes(needle) &&
+										!groupMatches &&
+										!entry?.pattern.includes(needle)
+									)
+										return false
+									matched += 1
+									return true
+								})
+								return items.length > 0 ? [{ ...group, items }] : []
+							})
+						}}
 						clearable
 						hidePickedOptions
 						limit={40}
@@ -378,7 +410,7 @@ export function QuickAddBar({
 							leftSection={<IconListTree size={13} />}
 							onClick={() => setTreeOpen(true)}
 						>
-							按插件批量选
+							{m.bulk_select_by_plugin({}, { locale })}
 						</Button>
 					)}
 
@@ -401,18 +433,18 @@ export function QuickAddBar({
 									setOfflineOpen((v) => !v)
 								}}
 							>
-								离线预置
+								{m.offline_preset({}, { locale })}
 							</Button>
 						</Popover.Target>
 						<Popover.Dropdown>
 							<Stack gap="xs">
 								<Text size="xs" fw={600}>
-									预置离线动作或自定义通配模式
+									{m.preset_offline_action({}, { locale })}
 								</Text>
 								<Select
 									size="xs"
-									label="声明插件"
-									placeholder="选择已上线插件"
+									label={m.defining_plugin({}, { locale })}
+									placeholder={m.select_online_plugin({}, { locale })}
 									searchable
 									clearable
 									limit={50}
@@ -424,16 +456,16 @@ export function QuickAddBar({
 								{allowInactive && (
 									<TextInput
 										size="xs"
-										label="或手动填写插件定义地址"
-										placeholder="例如 package:@acme/reports::Reports"
+										label={m.enter_plugin_address({}, { locale })}
+										placeholder={m.plugin_address_example({}, { locale })}
 										value={offlineManualDef}
 										onChange={({ currentTarget }) => setOfflineManualDef(currentTarget.value)}
 									/>
 								)}
 								<TextInput
 									size="xs"
-									label="动作模式"
-									placeholder="* 或 prefix.*"
+									label={m.action_pattern({}, { locale })}
+									placeholder={m.action_pattern_example({}, { locale })}
 									value={offlinePattern}
 									onChange={({ currentTarget }) => setOfflinePattern(currentTarget.value)}
 								/>
@@ -453,16 +485,16 @@ export function QuickAddBar({
 								)}
 								<Checkbox
 									size="xs"
-									label="允许预置离线动作 (allowInactive)"
+									label={m.allow_inactive_action({}, { locale })}
 									checked={allowInactive}
 									onChange={({ currentTarget }) => setAllowInactive(currentTarget.checked)}
 								/>
 								<Group justify="flex-end" gap="xs">
 									<Button size="compact-xs" variant="default" onClick={() => setOfflineOpen(false)}>
-										取消
+										{m.cancel({}, { locale })}
 									</Button>
 									<Button size="compact-xs" onClick={addOfflinePattern}>
-										加入列表
+										{m.add_to_list({}, { locale })}
 									</Button>
 								</Group>
 							</Stack>
@@ -474,8 +506,8 @@ export function QuickAddBar({
 						value={effect}
 						onChange={(v) => setEffect(v === 'deny' ? 'deny' : 'allow')}
 						data={[
-							{ label: '允许', value: 'allow' },
-							{ label: '拒绝', value: 'deny' },
+							{ label: m.allow({}, { locale }), value: 'allow' },
+							{ label: m.deny({}, { locale }), value: 'deny' },
 						]}
 					/>
 
@@ -492,14 +524,15 @@ export function QuickAddBar({
 						disabled={selectedActionKeys.length === 0}
 						onClick={addSelectedActions}
 					>
-						加入列表{selectedActionKeys.length > 0 ? ` (${selectedActionKeys.length})` : ''}
+						{m.add_to_list({}, { locale })}
+						{selectedActionKeys.length > 0 ? ` (${selectedActionKeys.length})` : ''}
 					</Button>
 				</Group>
 
 				<Group justify="space-between" align="center" gap="xs" wrap="wrap">
 					<Group gap="xs" align="center" wrap="wrap">
 						<Text size="xs" c="dimmed">
-							情境:
+							{m.context_label({}, { locale })}
 						</Text>
 						<ContextChipsEditor
 							value={selector}
@@ -517,10 +550,10 @@ export function QuickAddBar({
 						variant={pinContext ? 'light' : 'subtle'}
 						color={pinContext ? 'blue' : 'gray'}
 						leftSection={<IconPin size={12} filled={pinContext} />}
-						title="开启后，每次点击「加入列表」会保留当前情境条件，方便连续录入同一频道/项目权限"
+						title={m.pin_context_help({}, { locale })}
 						onClick={() => setPinContext((v) => !v)}
 					>
-						{pinContext ? '已锁定情境' : '锁定情境'}
+						{pinContext ? m.context_pinned({}, { locale }) : m.pin_context({}, { locale })}
 					</Button>
 				</Group>
 
@@ -563,6 +596,7 @@ export function CatalogTreePickerModal({
 	onClose(): void
 	onConfirm(selectedKeys: string[]): void
 }) {
+	const locale = usePermissionLocale()
 	const [pluginSearch, setPluginSearch] = useState('')
 	const [actionSearch, setActionSearch] = useState('')
 	const [activeDefKey, setActiveDefKey] = useState<string>(buckets[0]?.defKey ?? '')
@@ -637,7 +671,7 @@ export function CatalogTreePickerModal({
 			onClose={onClose}
 			withinPortal={withinPortal}
 			size="lg"
-			title="按插件批量选择权限动作"
+			title={m.bulk_select_actions_title({}, { locale })}
 		>
 			<Stack gap="xs">
 				<Box
@@ -664,7 +698,7 @@ export function CatalogTreePickerModal({
 							<TextInput
 								size="xs"
 								type="search"
-								placeholder="搜索插件..."
+								placeholder={m.search_plugins({}, { locale })}
 								leftSection={<IconSearch size={12} />}
 								value={pluginSearch}
 								onChange={({ currentTarget }) => setPluginSearch(currentTarget.value)}
@@ -674,7 +708,7 @@ export function CatalogTreePickerModal({
 							<Stack gap={3}>
 								{filteredBuckets.length === 0 ? (
 									<Text size="xs" c="dimmed" px={4}>
-										无匹配插件
+										{m.no_matching_plugins({}, { locale })}
 									</Text>
 								) : (
 									filteredBuckets.map((bucket) => {
@@ -750,7 +784,7 @@ export function CatalogTreePickerModal({
 												}
 												onClick={() => selectWildcardForPlugin(activeBucket)}
 											>
-												通配 *
+												{m.star_wildcard({}, { locale })}
 											</Button>
 											<Button
 												size="compact-xs"
@@ -763,14 +797,14 @@ export function CatalogTreePickerModal({
 													)
 												}
 											>
-												全选此插件
+												{m.select_plugin_actions({}, { locale })}
 											</Button>
 										</Group>
 									</Group>
 									<TextInput
 										size="xs"
 										type="search"
-										placeholder="筛选此插件内动作..."
+										placeholder={m.filter_plugin_actions({}, { locale })}
 										leftSection={<IconSearch size={12} />}
 										value={actionSearch}
 										onChange={({ currentTarget }) => setActionSearch(currentTarget.value)}
@@ -783,6 +817,7 @@ export function CatalogTreePickerModal({
 												? pg.actions.filter(
 														(a) =>
 															a.action.toLowerCase().includes(actionNeedle) ||
+															a.label?.toLowerCase().includes(actionNeedle) ||
 															a.description.toLowerCase().includes(actionNeedle),
 													)
 												: pg.actions
@@ -805,7 +840,8 @@ export function CatalogTreePickerModal({
 															indeterminate={someGroupChecked}
 															label={
 																<Text size="xs" fw={600}>
-																	全选 {pg.label} ({visibleActions.length})
+																	{m.select_all({}, { locale }) + ' '}
+																	{pg.label} ({visibleActions.length})
 																</Text>
 															}
 															onChange={() => toggleMany(groupKeys)}
@@ -816,7 +852,8 @@ export function CatalogTreePickerModal({
 																variant={checked.has(wildcardKey) ? 'filled' : 'subtle'}
 																onClick={() => toggleKey(wildcardKey)}
 															>
-																通配 {pg.wildcardPattern}
+																{m.wildcard({}, { locale }) + ' '}
+																{pg.wildcardPattern}
 															</Button>
 														)}
 													</Group>
@@ -831,9 +868,15 @@ export function CatalogTreePickerModal({
 																	onChange={() => toggleKey(key)}
 																	label={
 																		<Stack gap={0}>
-																			<Code fz="xs" w="fit-content">
-																				{act.action}
-																			</Code>
+																			{act.label !== undefined ? (
+																				<Text size="xs" fw={600} title={act.action}>
+																					{act.label}
+																				</Text>
+																			) : (
+																				<Code fz="xs" w="fit-content">
+																					{act.action}
+																				</Code>
+																			)}
 																			<Text size="xs" c="dimmed">
 																				{act.description}
 																			</Text>
@@ -852,7 +895,7 @@ export function CatalogTreePickerModal({
 						) : (
 							<Box p="md">
 								<Text size="xs" c="dimmed">
-									暂无可选插件动作。
+									{m.no_plugin_actions({}, { locale })}
 								</Text>
 							</Box>
 						)}
@@ -864,7 +907,7 @@ export function CatalogTreePickerModal({
 				<Group justify="space-between" align="center">
 					<Group gap="xs">
 						<Text size="xs" c="dimmed">
-							已勾选 {checked.size} 项
+							{m.checked_actions_count({ count: checked.size }, { locale })}
 						</Text>
 						{checked.size > 0 && (
 							<Button
@@ -873,16 +916,16 @@ export function CatalogTreePickerModal({
 								color="gray"
 								onClick={() => setChecked(new Set())}
 							>
-								清空已选
+								{m.clear_checked({}, { locale })}
 							</Button>
 						)}
 					</Group>
 					<Group gap="xs">
 						<Button size="xs" variant="default" onClick={onClose}>
-							取消
+							{m.cancel({}, { locale })}
 						</Button>
 						<Button size="xs" onClick={() => onConfirm([...checked])}>
-							确认加入已选 ({checked.size})
+							{m.add_checked_actions({ count: checked.size }, { locale })}
 						</Button>
 					</Group>
 				</Group>

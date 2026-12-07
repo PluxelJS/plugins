@@ -17,8 +17,7 @@ export default (async (sdk, { input, signal }) => {
 		const receipt = await instance.setGrant({
 			expectedRevision: policyRevision,
 			owner,
-			definition,
-			pattern: action,
+			target: { definition, pattern: action },
 			selector,
 			effect: 'allow',
 		})

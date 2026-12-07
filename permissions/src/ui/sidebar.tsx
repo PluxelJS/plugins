@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	ActionIcon,
 	Badge,
@@ -19,9 +20,9 @@ import {
 	UnstyledButton,
 } from '@mantine/core'
 import { useEffect, useMemo, useState, type DragEvent, type FormEvent } from 'react'
-import type { PermissionCandidate, PermissionRoleOverview, PolicyRoleRef } from '../contracts.ts'
-import { CandidateInput } from './candidate-input.tsx'
-import { policySubjectsQuery } from './manager.scope.ts'
+import type { PermissionRoleOverview, PolicyRoleRef } from '../contracts.ts'
+import { CandidateInput, type PickedCandidate } from './candidate-input.tsx'
+import { usePermissionLocale, policySubjectsQuery } from './manager.scope.ts'
 import {
 	hasSubjectStagedChanges,
 	reorderRankedRoles,
@@ -56,9 +57,9 @@ function collectDirtySubjectKeys(draft: StagingDraft): readonly string[] {
 	for (const g of Object.values(draft.revokedGrants)) {
 		if (g.owner.kind === 'subject') set.add(g.owner.subjectKey)
 	}
-	for (const m of draft.addedMemberships) set.add(m.subjectKey)
-	for (const m of Object.values(draft.updatedMemberships)) set.add(m.subjectKey)
-	for (const m of Object.values(draft.revokedMemberships)) set.add(m.subjectKey)
+	for (const membership of draft.addedMemberships) set.add(membership.subjectKey)
+	for (const membership of Object.values(draft.updatedMemberships)) set.add(membership.subjectKey)
+	for (const membership of Object.values(draft.revokedMemberships)) set.add(membership.subjectKey)
 	return [...set].sort()
 }
 
@@ -77,7 +78,7 @@ export function EntitySidebar({
 	initialTab = 'roles',
 	onSelect,
 	onDraftChange,
-	onSubjectLabel,
+	onSubjectPick,
 }: {
 	readonly roles: readonly ProjectedRole[]
 	readonly baselineRoles: readonly PermissionRoleOverview[]
@@ -91,8 +92,9 @@ export function EntitySidebar({
 	readonly initialTab?: 'roles' | 'subjects'
 	onSelect(selection: EntitySelection): void
 	onDraftChange(next: StagingDraft): void
-	onSubjectLabel(subjectKey: string, label: string): void
+	onSubjectPick(selection: PickedCandidate): void
 }) {
+	const locale = usePermissionLocale()
 	const [sidebarTab, setSidebarTab] = useState<'roles' | 'subjects'>(initialTab)
 	const [roleFilter, setRoleFilter] = useState('')
 	const [roleView, setRoleView] = useState<'rank' | 'tree'>('rank')
@@ -193,9 +195,10 @@ export function EntitySidebar({
 		onSelect({ kind: 'subject', subjectKey: key })
 	}
 
-	function handleCandidatePick(candidate: PermissionCandidate) {
+	function handleCandidatePick(picked: PickedCandidate) {
+		const { candidate } = picked
 		if (candidate.kind !== 'subject') return
-		onSubjectLabel(candidate.subjectKey, candidate.label)
+		onSubjectPick(picked)
 		setSubjectDraft(candidate.subjectKey)
 		onSelect({ kind: 'subject', subjectKey: candidate.subjectKey })
 	}
@@ -225,7 +228,7 @@ export function EntitySidebar({
 		if (entry.kind === 'subject') return entry.subjectKey
 		return (
 			roleNameMap.get(selectionKey(entry)) ??
-			(entry.kind === 'role' ? `角色 #${entry.roleId}` : entry.ref)
+			(entry.kind === 'role' ? m.role_number({ roleId: entry.roleId }, { locale }) : entry.ref)
 		)
 	}
 
@@ -258,8 +261,8 @@ export function EntitySidebar({
 					value={sidebarTab}
 					onChange={(val) => setSidebarTab(val === 'subjects' ? 'subjects' : 'roles')}
 					data={[
-						{ label: `角色 (${activeRoleCount})`, value: 'roles' },
-						{ label: '主体', value: 'subjects' },
+						{ label: m.roles_tab({ activeRoleCount }, { locale }), value: 'roles' },
+						{ label: m.subject({}, { locale }), value: 'subjects' },
 					]}
 				/>
 
@@ -268,7 +271,7 @@ export function EntitySidebar({
 						<TextInput
 							size="xs"
 							type="search"
-							placeholder="搜索角色名称或备注..."
+							placeholder={m.search_roles({}, { locale })}
 							leftSection={<IconSearch size={13} />}
 							value={roleFilter}
 							onChange={({ currentTarget }) => setRoleFilter(currentTarget.value)}
@@ -279,8 +282,8 @@ export function EntitySidebar({
 								value={roleView}
 								onChange={(val) => setRoleView(val === 'tree' ? 'tree' : 'rank')}
 								data={[
-									{ label: '按 Rank', value: 'rank' },
-									{ label: '继承树', value: 'tree' },
+									{ label: m.sort_by_rank({}, { locale }), value: 'rank' },
+									{ label: m.inheritance_tree({}, { locale }), value: 'tree' },
 								]}
 							/>
 							{writable && (
@@ -304,7 +307,7 @@ export function EntitySidebar({
 							<Group align="start" gap={4} wrap="nowrap">
 								<CandidateInput
 									size="xs"
-									placeholder="输入或查找主体键..."
+									placeholder={m.search_or_find_subject({}, { locale })}
 									required={false}
 									value={subjectDraft}
 									filter={{ kind: 'subject' }}
@@ -312,7 +315,7 @@ export function EntitySidebar({
 									onPick={handleCandidatePick}
 								/>
 								<Button type="submit" size="xs" variant="light" disabled={!subjectDraft.trim()}>
-									打开
+									{m.open({}, { locale })}
 								</Button>
 							</Group>
 						</form>
@@ -320,7 +323,7 @@ export function EntitySidebar({
 							<TextInput
 								size="xs"
 								type="search"
-								placeholder="筛选主体..."
+								placeholder={m.filter_subjects({}, { locale })}
 								leftSection={<IconSearch size={13} />}
 								value={subjectSearchInput}
 								onChange={({ currentTarget }) => setSubjectSearchInput(currentTarget.value)}
@@ -328,8 +331,8 @@ export function EntitySidebar({
 							/>
 							<Select
 								size="xs"
-								placeholder="按角色筛选"
-								aria-label="按角色筛选"
+								placeholder={m.filter_by_role({}, { locale })}
+								aria-label={m.filter_by_role({}, { locale })}
 								clearable
 								searchable
 								w={118}
@@ -350,7 +353,7 @@ export function EntitySidebar({
 						style={{ overflowX: 'auto', scrollbarWidth: 'none' }}
 					>
 						<Text size="10px" c="dimmed" fw={600} style={{ flexShrink: 0 }}>
-							最近
+							{m.recent({}, { locale })}
 						</Text>
 						{recentEntities.slice(0, 5).map((entry) => {
 							const key = selectionKey(entry)
@@ -383,11 +386,11 @@ export function EntitySidebar({
 							style={{ textTransform: 'none', cursor: 'pointer' }}
 							onClick={() => setOnlyModified((v) => !v)}
 						>
-							仅看已改 ({dirtyEntityCount})
+							{m.modified_only({ count: dirtyEntityCount }, { locale })}
 						</Badge>
 						{onlyModified && (
 							<Text size="10px" c="dimmed">
-								已筛选含暂存更改的对象
+								{m.showing_staged_entities({}, { locale })}
 							</Text>
 						)}
 					</Group>
@@ -427,7 +430,7 @@ export function EntitySidebar({
 													<IconChevronDown size={11} />
 												)}
 												<Text size="11px" c="dimmed" fw={600}>
-													职级角色 ({visibleRanked.length})
+													{m.ranked_role_count({ count: visibleRanked.length }, { locale })}
 												</Text>
 											</UnstyledButton>
 											{!rankedCollapsed &&
@@ -436,7 +439,7 @@ export function EntitySidebar({
 												!roleNeedle &&
 												!onlyModified && (
 													<Text size="10px" c="dimmed">
-														拖拽或 ↑↓ 调序
+														{m.reorder_roles_help({}, { locale })}
 													</Text>
 												)}
 										</Group>
@@ -513,7 +516,7 @@ export function EntitySidebar({
 												<IconChevronDown size={11} />
 											)}
 											<Text size="11px" c="dimmed" fw={600}>
-												功能角色 ({visibleFunctional.length})
+												{m.functional_role_count({ count: visibleFunctional.length }, { locale })}
 											</Text>
 										</UnstyledButton>
 										{!functionalCollapsed &&
@@ -530,7 +533,9 @@ export function EntitySidebar({
 
 								{visibleRanked.length === 0 && visibleFunctional.length === 0 && !visibleBase && (
 									<Text size="xs" c="dimmed" px={4}>
-										{onlyModified ? '暂无包含暂存更改的角色。' : '没有匹配的角色。'}
+										{onlyModified
+											? m.no_modified_roles({}, { locale })
+											: m.no_matching_roles({}, { locale })}
 									</Text>
 								)}
 							</>
@@ -538,7 +543,9 @@ export function EntitySidebar({
 							<Stack gap={3}>
 								{treeRows.length === 0 && !visibleBase && (
 									<Text size="xs" c="dimmed" px={4}>
-										{onlyModified ? '暂无包含暂存更改的角色。' : '没有匹配的角色。'}
+										{onlyModified
+											? m.no_modified_roles({}, { locale })
+											: m.no_matching_roles({}, { locale })}
 									</Text>
 								)}
 								{treeRows.map(({ role, depth, key }) => (
@@ -593,6 +600,7 @@ function SubjectsTabList({
 	readonly selection: EntitySelection | undefined
 	onSelect(selection: EntitySelection): void
 }) {
+	const locale = usePermissionLocale()
 	const subjectPage = usePageCursor(`${query}:${roleId ?? ''}:${refresh}`)
 	const subjectsQuery = policySubjectsQuery.useQuery({
 		refresh,
@@ -623,10 +631,10 @@ function SubjectsTabList({
 					{items.length === 0 ? (
 						<Text size="xs" c="dimmed" px={4}>
 							{onlyModified
-								? '暂无包含暂存更改的主体。'
+								? m.no_modified_subjects({}, { locale })
 								: query || roleId !== undefined
-									? '没有匹配的主体策略。'
-									: '暂无已配置策略的主体。'}
+									? m.no_matching_subject_policies({}, { locale })
+									: m.no_subject_policies({}, { locale })}
 						</Text>
 					) : (
 						items.map((subject) => {
@@ -659,7 +667,7 @@ function SubjectsTabList({
 															background: 'var(--mantine-color-orange-6)',
 															flexShrink: 0,
 														}}
-														title="存在未保存更改"
+														title={m.has_unsaved_changes({}, { locale })}
 													/>
 												)}
 												<Text size="xs" fw={isSelected ? 600 : 500} truncate>
@@ -668,7 +676,8 @@ function SubjectsTabList({
 											</Group>
 											{subject.grantCount > 0 && (
 												<Badge size="xs" variant="light" color="gray">
-													{subject.grantCount} 权
+													{subject.grantCount}
+													{' ' + m.rule_count_suffix({}, { locale })}
 												</Badge>
 											)}
 										</Group>
@@ -682,7 +691,8 @@ function SubjectsTabList({
 														color="indigo"
 														style={{ textTransform: 'none' }}
 													>
-														{roleNameMap.get(`role:${rid}`) ?? `角色 #${rid}`}
+														{roleNameMap.get(`role:${rid}`) ??
+															m.referenced_role_number({ rid }, { locale })}
 													</Badge>
 												))}
 												{subject.roleIds.length > 4 && (
@@ -719,6 +729,7 @@ function BaseRolePinnedRow({
 	readonly selected: boolean
 	onSelect(): void
 }) {
+	const locale = usePermissionLocale()
 	return (
 		<UnstyledButton
 			type="button"
@@ -747,7 +758,7 @@ function BaseRolePinnedRow({
 								background: 'var(--mantine-color-orange-6)',
 								flexShrink: 0,
 							}}
-							title="存在未保存更改"
+							title={m.has_unsaved_changes({}, { locale })}
 						/>
 					)}
 					<Text size="xs" fw={selected ? 700 : 600} truncate>
@@ -759,11 +770,12 @@ function BaseRolePinnedRow({
 						color="gray"
 						style={{ textTransform: 'none', flexShrink: 0 }}
 					>
-						默认基线
+						{m.default_baseline({}, { locale })}
 					</Badge>
 				</Group>
 				<Text size="11px" c="dimmed" style={{ flexShrink: 0 }}>
-					{role.grantCount} 权
+					{role.grantCount}
+					{' ' + m.rule_count_suffix({}, { locale })}
 				</Text>
 			</Group>
 		</UnstyledButton>
@@ -803,6 +815,7 @@ function RoleRow({
 	onDrop?(e: DragEvent): void
 	onDragEnd?(): void
 }) {
+	const locale = usePermissionLocale()
 	const removed = role.status === 'removed'
 	return (
 		<Box
@@ -832,7 +845,11 @@ function RoleRow({
 				>
 					<Group gap={5} wrap="nowrap" style={{ minWidth: 0 }}>
 						{canReorder && (
-							<Box c="dimmed" style={{ cursor: 'grab' }} title="拖动调整 Rank">
+							<Box
+								c="dimmed"
+								style={{ cursor: 'grab' }}
+								title={m.drag_to_reorder_rank({}, { locale })}
+							>
 								<IconGrip size={12} />
 							</Box>
 						)}
@@ -850,7 +867,7 @@ function RoleRow({
 												: 'var(--mantine-color-orange-6)',
 									flexShrink: 0,
 								}}
-								title="存在未保存更改"
+								title={m.has_unsaved_changes({}, { locale })}
 							/>
 						)}
 						<Stack gap={1} style={{ minWidth: 0, flex: 1 }}>
@@ -866,17 +883,21 @@ function RoleRow({
 								</Text>
 								{role.status === 'added' && (
 									<Badge size="xs" color="green" variant="light">
-										新
+										{m.new_role_badge({}, { locale })}
 									</Badge>
 								)}
 								{removed && (
 									<Badge size="xs" color="red" variant="light">
-										待删
+										{m.pending_delete({}, { locale })}
 									</Badge>
 								)}
 							</Group>
 							<Text size="11px" c="dimmed" truncate>
-								{role.grantCount} 权{!role.isBase ? ` · ${role.memberCount} 人` : ' · 常驻全体'}
+								{role.grantCount}
+								{' ' + m.rule_count_suffix({}, { locale })}
+								{!role.isBase
+									? ' ' + m.role_member_count({ memberCount: role.memberCount }, { locale })
+									: ' ' + m.role_everyone_membership({}, { locale })}
 							</Text>
 						</Stack>
 					</Group>
@@ -889,7 +910,11 @@ function RoleRow({
 						color={role.isBase ? 'gray' : role.rank !== null ? 'indigo' : 'teal'}
 						style={{ textTransform: 'none' }}
 					>
-						{role.isBase ? '基础' : role.rank !== null ? `R${role.rank}` : '功能'}
+						{role.isBase
+							? m.base({}, { locale })
+							: role.rank !== null
+								? `R${role.rank}`
+								: m.functional({}, { locale })}
 					</Badge>
 					{canReorder && (
 						<Group gap={0} wrap="nowrap">
@@ -898,8 +923,8 @@ function RoleRow({
 								variant="subtle"
 								color="gray"
 								disabled={!canMoveUp}
-								title="上移提高 Rank"
-								aria-label={`上移角色 ${role.name}`}
+								title={m.move_role_up_title({}, { locale })}
+								aria-label={m.move_role_up({ name: role.name }, { locale })}
 								onClick={(e) => {
 									e.stopPropagation()
 									onMoveUp?.()
@@ -912,8 +937,8 @@ function RoleRow({
 								variant="subtle"
 								color="gray"
 								disabled={!canMoveDown}
-								title="下移降低 Rank"
-								aria-label={`下移角色 ${role.name}`}
+								title={m.move_role_down_title({}, { locale })}
+								aria-label={m.move_role_down({ name: role.name }, { locale })}
 								onClick={(e) => {
 									e.stopPropagation()
 									onMoveDown?.()
@@ -945,6 +970,7 @@ function CreateRolePopover({
 		readonly parents: readonly PolicyRoleRef[]
 	}): void
 }) {
+	const locale = usePermissionLocale()
 	const [name, setName] = useState('')
 	const [noRank, setNoRank] = useState(false)
 	const [rank, setRank] = useState<number | string>(10)
@@ -991,8 +1017,8 @@ function CreateRolePopover({
 					size="sm"
 					variant="light"
 					color="blue"
-					title="新建角色"
-					aria-label="新建角色"
+					title={m.new_role({}, { locale })}
+					aria-label={m.new_role({}, { locale })}
 					onClick={() => onChange(!opened)}
 				>
 					<IconPlus size={14} />
@@ -1002,12 +1028,12 @@ function CreateRolePopover({
 				<form onSubmit={submit}>
 					<Stack gap="xs">
 						<Text size="xs" fw={600}>
-							新建角色（加入暂存草稿）
+							{m.create_draft_role({}, { locale })}
 						</Text>
 						<TextInput
 							size="xs"
-							label="角色名称"
-							placeholder="例如：管理员、版主、VIP"
+							label={m.role_name({}, { locale })}
+							placeholder={m.role_name_example({}, { locale })}
 							value={name}
 							onChange={({ currentTarget }) => setName(currentTarget.value)}
 							required
@@ -1015,7 +1041,7 @@ function CreateRolePopover({
 						<Group align="end" gap="xs" wrap="nowrap">
 							<NumberInput
 								size="xs"
-								label="职级 Rank"
+								label={m.role_rank({}, { locale })}
 								min={0}
 								allowDecimal={false}
 								disabled={noRank}
@@ -1026,22 +1052,22 @@ function CreateRolePopover({
 							<Checkbox
 								size="xs"
 								mb={6}
-								label="无职级"
+								label={m.unranked({}, { locale })}
 								checked={noRank}
 								onChange={({ currentTarget }) => setNoRank(currentTarget.checked)}
 							/>
 						</Group>
 						<TextInput
 							size="xs"
-							label="备注（可选）"
+							label={m.optional_note({}, { locale })}
 							value={description}
 							onChange={({ currentTarget }) => setDescription(currentTarget.value)}
 						/>
 						{parentChoices.length > 0 && (
 							<MultiSelect
 								size="xs"
-								label="继承自（可选）"
-								placeholder="选择父角色"
+								label={m.optional_parent_roles({}, { locale })}
+								placeholder={m.select_parent_roles({}, { locale })}
 								data={parentChoices}
 								value={parentKeys}
 								onChange={setParentKeys}
@@ -1052,10 +1078,10 @@ function CreateRolePopover({
 						)}
 						<Group justify="flex-end" gap="xs" mt={4}>
 							<Button size="compact-xs" variant="default" onClick={() => onChange(false)}>
-								取消
+								{m.cancel({}, { locale })}
 							</Button>
 							<Button type="submit" size="compact-xs" disabled={!name.trim()}>
-								创建
+								{m.create({}, { locale })}
 							</Button>
 						</Group>
 					</Stack>

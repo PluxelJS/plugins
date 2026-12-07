@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	Alert,
 	Badge,
@@ -21,7 +22,7 @@ import type {
 	SerializedScopeSelector,
 } from '../contracts.ts'
 import { actionAddress, CandidateInput } from './candidate-input.tsx'
-import { managerScope } from './manager.scope.ts'
+import { usePermissionLocale, managerScope } from './manager.scope.ts'
 import { ScopeInput, scopeResources, selectedResources } from './scope-input.tsx'
 import {
 	actionLookupKey,
@@ -32,25 +33,6 @@ import {
 	scopeText,
 	shortDefinitionLabel,
 } from './support.tsx'
-
-const reasons = {
-	'super-subject': '部署级超级主体',
-	rule: '授权规则允许',
-	default: '动作默认允许',
-	'explicit-deny': '授权规则拒绝',
-	'default-deny': '动作默认拒绝',
-	undeclared: '动作未声明',
-} as const
-
-const tiers = { subject: '主体直接规则', role: '显式角色', base: '常驻基础组' } as const
-const statuses = {
-	matched: '匹配',
-	shadowed: '同桶内较低具体度',
-	'scope-mismatch': '范围不匹配',
-	'unregistered-scope': '作用域未注册',
-	expired: '已到期',
-} as const
-const effects = { allow: '允许', deny: '拒绝', unset: '未表态' } as const
 
 export function ExplainDrawer({
 	opened,
@@ -73,6 +55,34 @@ export function ExplainDrawer({
 	onJumpToOwner(owner: PermissionOwner): void
 	readonly withinPortal?: boolean
 }) {
+	const locale = usePermissionLocale()
+	const reasons = {
+		'super-subject': m.deployment_super_subject({}, { locale }),
+		rule: m.allowed_by_rule({}, { locale }),
+		default: m.allowed_by_default({}, { locale }),
+		'explicit-deny': m.denied_by_rule({}, { locale }),
+		'default-deny': m.denied_by_default({}, { locale }),
+		undeclared: m.undeclared_action({}, { locale }),
+	} as const
+
+	const tiers = {
+		subject: m.direct_subject_rule({}, { locale }),
+		role: m.explicit_role({}, { locale }),
+		base: m.always_active_base_role({}, { locale }),
+	} as const
+	const statuses = {
+		matched: m.match({}, { locale }),
+		shadowed: m.lower_rule_specificity({}, { locale }),
+		'scope-mismatch': m.scope_mismatch({}, { locale }),
+		'unregistered-scope': m.scope_unregistered({}, { locale }),
+		expired: m.expired({}, { locale }),
+	} as const
+	const effects = {
+		allow: m.allow({}, { locale }),
+		deny: m.deny({}, { locale }),
+		unset: m.unset({}, { locale }),
+	} as const
+
 	const { api } = managerScope.useWorkbench()
 	const [subjectKey, setSubjectKey] = useState(initialSubjectKey ?? '')
 	const [selectedActionKey, setSelectedActionKey] = useState<string | null>(null)
@@ -111,7 +121,7 @@ export function ExplainDrawer({
 			}
 			list.push({
 				value: actionLookupKey(item.definition, item.action),
-				label: `${item.action} · ${item.description}`,
+				label: `${item.label ?? item.action} · ${item.description}`,
 			})
 		}
 		return [...groups.entries()]
@@ -137,7 +147,7 @@ export function ExplainDrawer({
 				: chosenActionMeta?.definition
 			const action = manualMode ? manualAction.trim() : chosenActionMeta?.action
 			if (!definition || !action) {
-				throw new TypeError('请选择或填写要模拟测试的动作。')
+				throw new TypeError(m.select_simulation_action({}, { locale }))
 			}
 			const data = await api.explainDto({
 				subjectKey: subjectKey.trim(),
@@ -147,7 +157,7 @@ export function ExplainDrawer({
 			})
 			setResult({ data, refresh })
 		} catch (caught) {
-			setError(errorMessage(caught))
+			setError(errorMessage(caught, locale))
 		} finally {
 			setPending(false)
 		}
@@ -157,7 +167,7 @@ export function ExplainDrawer({
 	const source = snapshot?.source
 
 	function roleLabel(roleId: number): string {
-		return roleNameMap.get(`role:${roleId}`) ?? `角色 #${roleId}`
+		return roleNameMap.get(`role:${roleId}`) ?? m.role_number({ roleId }, { locale })
 	}
 
 	function jump(owner: PermissionOwner) {
@@ -171,7 +181,7 @@ export function ExplainDrawer({
 			onClose={onClose}
 			position="right"
 			size="lg"
-			title="模拟测试"
+			title={m.simulate({}, { locale })}
 			withinPortal={withinPortal}
 		>
 			<Stack gap="md">
@@ -179,8 +189,8 @@ export function ExplainDrawer({
 					<Stack gap="xs">
 						<CandidateInput
 							size="xs"
-							label="主体键"
-							placeholder="输入或查找要测试的主体键"
+							label={m.subject_key({}, { locale })}
+							placeholder={m.search_simulation_subject({}, { locale })}
 							value={subjectKey}
 							filter={{
 								kind: 'subject',
@@ -192,11 +202,11 @@ export function ExplainDrawer({
 
 						<Group justify="space-between" align="center">
 							<Text size="xs" fw={500}>
-								目标动作
+								{m.target_action({}, { locale })}
 							</Text>
 							<Switch
 								size="xs"
-								label="手动输入未上线动作"
+								label={m.enter_offline_action({}, { locale })}
 								checked={manualMode}
 								onChange={({ currentTarget }) => setManualMode(currentTarget.checked)}
 							/>
@@ -206,7 +216,7 @@ export function ExplainDrawer({
 							<Group grow gap="xs">
 								<TextInput
 									size="xs"
-									label="声明插件"
+									label={m.defining_plugin({}, { locale })}
 									placeholder="package:@acme/reports::Reports"
 									value={manualDefinition}
 									onChange={({ currentTarget }) => setManualDefinition(currentTarget.value)}
@@ -214,7 +224,7 @@ export function ExplainDrawer({
 								/>
 								<TextInput
 									size="xs"
-									label="精确动作"
+									label={m.exact_action({}, { locale })}
 									placeholder="report.export"
 									value={manualAction}
 									onChange={({ currentTarget }) => setManualAction(currentTarget.value)}
@@ -224,8 +234,8 @@ export function ExplainDrawer({
 						) : (
 							<Select
 								size="xs"
-								placeholder="从动作目录搜索选择..."
-								aria-label="选择目标动作"
+								placeholder={m.search_action_catalog({}, { locale })}
+								aria-label={m.select_target_action({}, { locale })}
 								searchable
 								data={groupedActions}
 								value={selectedActionKey}
@@ -244,7 +254,7 @@ export function ExplainDrawer({
 
 						<Group justify="flex-end" mt="xs">
 							<Button type="submit" size="xs" loading={pending}>
-								运行裁决
+								{m.run_decision({}, { locale })}
 							</Button>
 						</Group>
 					</Stack>
@@ -260,51 +270,61 @@ export function ExplainDrawer({
 					<Stack gap="xs">
 						<Group gap="xs" wrap="wrap">
 							<Badge size="md" color={snapshot.allowed ? 'green' : 'red'}>
-								实际{snapshot.allowed ? '允许' : '拒绝'}
+								{m.actual({}, { locale })}
+								{snapshot.allowed ? m.allow({}, { locale }) : m.deny({}, { locale })}
 							</Badge>
 							{!snapshot.enforced && (
 								<Badge size="sm" variant="light" color="yellow">
-									预演模式
+									{m.preview_mode({}, { locale })}
 								</Badge>
 							)}
 							<Text size="sm" fw={500}>
-								策略 · {reasons[snapshot.decision.reason]}
+								{m.policy_heading({}, { locale }) + ' '}
+								{reasons[snapshot.decision.reason]}
 							</Text>
 						</Group>
 
 						<Group gap="md" wrap="wrap">
 							<Text size="xs" c="dimmed">
-								最高等级: {snapshot.maxRank ?? '无'}
+								{m.highest_rank({}, { locale }) + ' '}
+								{snapshot.maxRank ?? m.none({}, { locale })}
 							</Text>
 							<Text size="xs" c="dimmed">
-								策略版本: v{snapshot.policyRevision}
+								{m.policy_revision({}, { locale })}
+								{snapshot.policyRevision}
 							</Text>
 							{!snapshot.decision.allowed && snapshot.decision.until !== undefined && (
 								<Text size="xs" c="orange">
-									胜出层拒绝到期: {expiryText(snapshot.decision.until)}
+									{m.winning_deny_expires({}, { locale }) + ' '}
+									{expiryText(snapshot.decision.until, locale)}
 								</Text>
 							)}
 							{snapshot.expiresAt !== null && (
 								<Text size="xs" c="dimmed">
-									下次可能变化: {expiryText(snapshot.expiresAt)}
+									{m.next_possible_change({}, { locale }) + ' '}
+									{expiryText(snapshot.expiresAt, locale)}
 								</Text>
 							)}
 						</Group>
 
 						{result.refresh !== refresh && (
 							<Alert color="yellow" py={6}>
-								<Text size="xs">策略已刷新，请重新运行裁决以获取最新结果。</Text>
+								<Text size="xs">{m.simulation_policy_refreshed({}, { locale })}</Text>
 							</Alert>
 						)}
 
 						{source?.kind === 'grant' && (
 							<Group gap="xs">
 								<Button size="xs" variant="light" onClick={() => jump(source.grant.owner)}>
-									跳到归属编辑（{ownerText(source.grant.owner, roleNameMap)}）
+									{m.edit_rule_owner(
+										{ owner: ownerText(source.grant.owner, roleNameMap, locale) },
+										{ locale },
+									)}
 								</Button>
 								{source.inheritedFromRoleId !== undefined && (
 									<Badge size="sm" variant="outline" color="indigo">
-										继承自 {roleLabel(source.inheritedFromRoleId)}
+										{m.inherited_from({}, { locale }) + ' '}
+										{roleLabel(source.inheritedFromRoleId)}
 									</Badge>
 								)}
 							</Group>
@@ -314,9 +334,9 @@ export function ExplainDrawer({
 							<Table verticalSpacing={6} horizontalSpacing="xs">
 								<Table.Thead>
 									<Table.Tr>
-										<Table.Th>裁决层或记录</Table.Th>
-										<Table.Th>结果</Table.Th>
-										<Table.Th>范围</Table.Th>
+										<Table.Th>{m.layer_or_record({}, { locale })}</Table.Th>
+										<Table.Th>{m.result({}, { locale })}</Table.Th>
+										<Table.Th>{m.scope({}, { locale })}</Table.Th>
 									</Table.Tr>
 								</Table.Thead>
 								<Table.Tbody>
@@ -325,16 +345,24 @@ export function ExplainDrawer({
 											case 'catalog':
 												return (
 													<Table.Tr key={index}>
-														<Table.Td>动作目录</Table.Td>
-														<Table.Td>{step.active ? '已声明' : '未声明'}</Table.Td>
+														<Table.Td>{m.action_catalog({}, { locale })}</Table.Td>
+														<Table.Td>
+															{step.active
+																? m.declared({}, { locale })
+																: m.undeclared({}, { locale })}
+														</Table.Td>
 														<Table.Td />
 													</Table.Tr>
 												)
 											case 'super-subject':
 												return (
 													<Table.Tr key={index}>
-														<Table.Td>部署级超级主体</Table.Td>
-														<Table.Td>{step.matched ? '命中' : '未命中'}</Table.Td>
+														<Table.Td>{m.deployment_super_subject({}, { locale })}</Table.Td>
+														<Table.Td>
+															{step.matched
+																? m.matched({}, { locale })
+																: m.not_matched({}, { locale })}
+														</Table.Td>
 														<Table.Td />
 													</Table.Tr>
 												)
@@ -352,7 +380,7 @@ export function ExplainDrawer({
 											case 'default':
 												return (
 													<Table.Tr key={index}>
-														<Table.Td>动作默认效果</Table.Td>
+														<Table.Td>{m.default_action_effect({}, { locale })}</Table.Td>
 														<Table.Td>{effects[step.effect]}</Table.Td>
 														<Table.Td />
 													</Table.Tr>
@@ -369,7 +397,7 @@ export function ExplainDrawer({
 																		px={4}
 																		onClick={() => jump(step.grant.owner)}
 																	>
-																		{ownerText(step.grant.owner, roleNameMap)}
+																		{ownerText(step.grant.owner, roleNameMap, locale)}
 																	</Button>
 																	{step.inheritedFromRoleId !== undefined && (
 																		<Badge
@@ -378,7 +406,8 @@ export function ExplainDrawer({
 																			color="indigo"
 																			style={{ textTransform: 'none' }}
 																		>
-																			继承自 {roleLabel(step.inheritedFromRoleId)}
+																			{m.inherited_from({}, { locale }) + ' '}
+																			{roleLabel(step.inheritedFromRoleId)}
 																		</Badge>
 																	)}
 																</Group>
@@ -391,7 +420,7 @@ export function ExplainDrawer({
 														<Table.Td>
 															{effects[step.grant.effect]} · {statuses[step.status]}
 														</Table.Td>
-														<Table.Td>{scopeText(step.grant.selector, scopeMap)}</Table.Td>
+														<Table.Td>{scopeText(step.grant.selector, scopeMap, locale)}</Table.Td>
 													</Table.Tr>
 												)
 											case 'membership':
@@ -406,11 +435,14 @@ export function ExplainDrawer({
 																	jump({ kind: 'role', roleId: step.membership.roleId })
 																}
 															>
-																成员绑定 · {roleLabel(step.membership.roleId)}
+																{m.memberships_trace({}, { locale }) + ' '}
+																{roleLabel(step.membership.roleId)}
 															</Button>
 														</Table.Td>
 														<Table.Td>{statuses[step.status]}</Table.Td>
-														<Table.Td>{scopeText(step.membership.selector, scopeMap)}</Table.Td>
+														<Table.Td>
+															{scopeText(step.membership.selector, scopeMap, locale)}
+														</Table.Td>
 													</Table.Tr>
 												)
 										}
@@ -420,7 +452,7 @@ export function ExplainDrawer({
 						</Table.ScrollContainer>
 						{snapshot.truncated && (
 							<Text size="xs" c="dimmed">
-								更多明细已截断。
+								{m.trace_truncated({}, { locale })}
 							</Text>
 						)}
 					</Stack>

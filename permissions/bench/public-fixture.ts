@@ -12,8 +12,8 @@ class Reports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
 	private readonly registered = this.perm.register(reportPerms)
 	readonly actions = Object.values(this.registered.actions)
-	readonly guild = this.registered.scopes.guild
-	readonly project = this.registered.scopes.project
+	readonly guild = this.registered.scopes['reports.guild']
+	readonly project = this.registered.scopes['reports.project']
 
 	can(event: Perm.Context) {
 		return this.perm.can(this.actions[0]!, event)
@@ -26,13 +26,13 @@ class Reports extends BasePlugin {
 
 const reportPerms = definePerm.plugin(Reports, {
 	scopes: {
-		guild: { key: 'reports.guild', type: BigInt },
-		project: { key: 'reports.project', type: String },
+		'reports.guild': { type: BigInt },
+		'reports.project': { type: String },
 	},
 	actions: Object.fromEntries(
 		Array.from({ length: 16 }, (_, i) => [
 			`report.${i}`,
-			{ action: `report.${i}`, description: 'Read report', defaultEffect: 'deny' as const },
+			{ description: 'Read report', defaultEffect: 'deny' as const },
 		]),
 	),
 })
@@ -56,8 +56,7 @@ export async function createPublicFixture() {
 	const grant = await manager.setGrant({
 		expectedRevision: 0,
 		owner: { kind: 'role', roleId: BASE_ROLE_ID },
-		definition: Reports.address(),
-		pattern: 'report.*',
+		target: { definition: Reports.address(), pattern: 'report.*' },
 		selector: allOf(reports.guild.eq(17n), reports.project.eq('A')),
 		effect: 'allow',
 	})

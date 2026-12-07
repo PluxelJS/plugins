@@ -1,3 +1,4 @@
+import { m, resolveLocale } from '#i18n'
 import {
 	Code,
 	Combobox,
@@ -15,17 +16,14 @@ import { parseAction } from '../catalog.ts'
 import type {
 	PermissionAddress,
 	PermissionCandidate,
-	PermissionCandidateSearchInput,
+	PermissionCandidateQuery,
 } from '../contracts.ts'
-import { accessQuery, candidatesQuery } from './manager.scope.ts'
+import { accessQuery, candidatesQuery, managerScope } from './manager.scope.ts'
 import { errorMessage } from './support.tsx'
 
 export type CandidateFilter =
-	| Omit<Extract<PermissionCandidateSearchInput, { kind: 'subject' }>, 'query' | 'limit'>
-	| Omit<
-			Extract<PermissionCandidateSearchInput, { kind: 'scope'; scopeId: string }>,
-			'query' | 'limit'
-	  >
+	| Omit<Extract<PermissionCandidateQuery, { kind: 'subject' }>, 'query' | 'limit' | 'locale'>
+	| Omit<Extract<PermissionCandidateQuery, { kind: 'scope' }>, 'query' | 'limit' | 'locale'>
 
 export function actionAddress(definition: string, action: string): PermissionAddress | undefined {
 	try {
@@ -37,6 +35,40 @@ export function actionAddress(definition: string, action: string): PermissionAdd
 
 function candidateValue(candidate: PermissionCandidate): string {
 	return candidate.kind === 'subject' ? candidate.subjectKey : candidate.value
+}
+
+export type PickedCandidate<T extends PermissionCandidate = PermissionCandidate> = Readonly<{
+	candidate: T
+	search: PermissionCandidateQuery
+}>
+
+const NO_CANDIDATE_SEARCH = { kind: 'subject', query: '', limit: 1 } as const
+
+export function useLocalizedCandidate(selection: PickedCandidate | undefined) {
+	const { host } = managerScope.useWorkbench()
+	const locale = host.locale || undefined
+	const available = accessQuery.useQuery().data?.candidates === true
+	const needsTranslation = selection !== undefined && selection.search.locale !== locale
+	const refresh = candidatesQuery.useQuery({
+		...(selection?.search ?? NO_CANDIDATE_SEARCH),
+		locale,
+		enabled: available && needsTranslation,
+	})
+
+	if (!selection || !available) return undefined
+	if (!needsTranslation) return selection.candidate
+	const selected = selection.candidate
+	return refresh.data?.items.find((item) => {
+		if (item.kind === 'subject' && selected.kind === 'subject') {
+			return item.subjectKey === selected.subjectKey
+		}
+		return (
+			item.kind === 'scope' &&
+			selected.kind === 'scope' &&
+			item.value === selected.value &&
+			item.scopeId === selected.scopeId
+		)
+	})
 }
 
 export function CandidateInput({
@@ -64,11 +96,16 @@ export function CandidateInput({
 	readonly withinPortal?: boolean
 	readonly autoFocus?: boolean
 	onChange(value: string): void
-	onPick?(candidate: PermissionCandidate): void
+	onPick?(selection: PickedCandidate): void
 }) {
+	const { host } = managerScope.useWorkbench()
+	const requestedLocale = host.locale || undefined
+	const locale = resolveLocale(requestedLocale)
 	const available = accessQuery.useQuery().data?.candidates === true
-	const [selection, setSelection] = useState<PermissionCandidate>()
-	const chosen = selection && candidateValue(selection) === value ? selection : undefined
+	const [selection, setSelection] = useState<PickedCandidate>()
+	const chosen = useLocalizedCandidate(
+		selection && candidateValue(selection.candidate) === value ? selection : undefined,
+	)
 	const resolvedDescription = chosen
 		? [chosen.label, chosen.description].filter(Boolean).join(' · ')
 		: description
@@ -95,18 +132,22 @@ export function CandidateInput({
 			label={label}
 			description={resolvedDescription}
 			placeholder={
-				placeholder ?? (filter.kind === 'subject' ? '搜索或输入主体键...' : '搜索或输入资源值...')
+				placeholder ??
+				(filter.kind === 'subject'
+					? m.search_or_enter_subject({}, { locale })
+					: m.search_or_enter_resource({}, { locale }))
 			}
 			size={size}
 			required={required}
 			value={value}
 			filter={filter}
+			requestedLocale={requestedLocale}
 			withinPortal={withinPortal}
 			autoFocus={autoFocus}
 			onChange={onChange}
-			onPick={(candidate) => {
-				setSelection(candidate)
-				onPick?.(candidate)
+			onPick={(selected) => {
+				setSelection(selected)
+				onPick?.(selected)
 			}}
 		/>
 	)
@@ -120,6 +161,7 @@ function LiveCandidateCombobox({
 	required,
 	value,
 	filter,
+	requestedLocale,
 	withinPortal,
 	autoFocus,
 	onChange,
@@ -132,12 +174,14 @@ function LiveCandidateCombobox({
 	readonly required: boolean
 	readonly value: string
 	readonly filter: CandidateFilter
+	readonly requestedLocale: string | undefined
 	readonly withinPortal: boolean
 	readonly autoFocus: boolean
 	onChange(value: string): void
-	onPick(candidate: PermissionCandidate): void
+	onPick(selection: PickedCandidate): void
 }) {
 	const [opened, setOpened] = useState(false)
+	const locale = resolveLocale(requestedLocale)
 	const [query, setQuery] = useState(value.trim())
 
 	const combobox = useCombobox({
@@ -169,11 +213,13 @@ function LiveCandidateCombobox({
 	}, [autoFocus])
 
 	// Query candidates only when dropdown is open (or just focused) so idle inputs do zero RPCs.
-	const results = candidatesQuery.useQuery({
+	const search = {
 		...filter,
 		query: opened ? query : '',
 		limit: 20,
-	})
+		...(requestedLocale !== undefined ? { locale: requestedLocale } : {}),
+	}
+	const results = candidatesQuery.useQuery({ ...search, enabled: opened })
 
 	const items = results.data?.items ?? []
 	const hint = results.data?.hint
@@ -181,7 +227,7 @@ function LiveCandidateCombobox({
 
 	function selectCandidate(candidate: PermissionCandidate) {
 		onChange(candidateValue(candidate))
-		onPick(candidate)
+		onPick({ candidate, search })
 		combobox.closeDropdown()
 	}
 
@@ -232,17 +278,17 @@ function LiveCandidateCombobox({
 						{results.status === 'error' ? (
 							<Combobox.Empty>
 								<Text size="xs" c="red">
-									{errorMessage(results.error)}
+									{errorMessage(results.error, locale)}
 								</Text>
 							</Combobox.Empty>
 						) : items.length === 0 ? (
 							<Combobox.Empty>
 								<Text size="xs" c="dimmed">
 									{isLoading
-										? '正在搜索候选项...'
+										? m.searching_candidates({}, { locale })
 										: value.trim()
-											? `无匹配候选，可直接回车使用「${value.trim()}」`
-											: '暂无候选项，可直接输入键值'}
+											? m.candidate_no_match({ value1: value.trim() }, { locale })
+											: m.no_candidates({}, { locale })}
 								</Text>
 							</Combobox.Empty>
 						) : (

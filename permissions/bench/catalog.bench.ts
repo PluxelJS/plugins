@@ -36,19 +36,18 @@ class CatalogReader extends BasePlugin {
 @Plugin()
 class Resources extends BasePlugin {
 	protected override init() {
-		this.ctx.service(Perm).registerActions(actions)
+		this.ctx.service(Perm).register(permissionsDeclaration)
 	}
 }
 
-const actions = definePerm.actions(
-	Resources,
-	Object.fromEntries(
+const permissionsDeclaration = definePerm.plugin(Resources, {
+	actions: Object.fromEntries(
 		Array.from({ length: actionCount }, (_, i) => [
-			`action${i}`,
-			{ action: `resource.${i}`, description: 'Read resource', defaultEffect: 'allow' as const },
+			`resource.${i}`,
+			{ description: 'Read resource', defaultEffect: 'allow' as const },
 		]),
 	),
-)
+})
 
 let starts = 0
 let stops = 0

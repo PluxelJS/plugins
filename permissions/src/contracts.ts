@@ -13,18 +13,9 @@ export type PermissionEffect = 'allow' | 'deny'
 
 export type PermissionAddress = PermissionEngine.Address
 
-export type PermissionActionTarget =
-	| {
-			readonly action: ActionDef
-			readonly definition?: never
-	  }
-	| {
-			readonly definition: PluginDefinitionAddress
-			readonly action: string
-	  }
-
 export interface PermissionAction extends PermissionAddress {
 	readonly defaultEffect: PermissionEffect
+	readonly label?: string
 	readonly description: string
 	/** Canonical scopeIds (formatScopeId) declared for this action. */
 	readonly scopes?: readonly string[]
@@ -33,26 +24,15 @@ export interface PermissionAction extends PermissionAddress {
 export type PermissionScopeResource = Perm.ScopeResource
 export type PermissionScopeInput = PermissionScopeResource | Perm.ScopeEntry
 
-export type PermissionScopeWireFilter =
-	| {
-			readonly scopeId: string
-			readonly value: string
-			readonly definition?: never
-			readonly key?: never
-	  }
-	| {
-			readonly scopeId?: never
-			readonly definition?: PluginDefinitionAddress
-			readonly key: string
-			readonly value: string
-	  }
+export interface PermissionScopeWireFilter {
+	readonly scopeId: string
+	readonly value: string
+}
 
 export type PermissionScopeFilter =
 	| {
 			readonly scope: Perm.ScopeEntry
 			readonly scopeId?: never
-			readonly definition?: never
-			readonly key?: never
 			readonly value?: never
 	  }
 	| (PermissionScopeWireFilter & { readonly scope?: never })
@@ -151,24 +131,18 @@ export type SerializedScopeTerm = PermissionEngine.ScopeSelectorDto[number]
 export type SerializedScopeSelector = PermissionEngine.ScopeSelectorDto
 export type PermissionSelector = Perm.ScopeSelector | SerializedScopeSelector
 
-export type PermissionGrantTargetDef = ActionDef | ActionPatternDef
+export interface PermissionPatternAddress {
+	readonly definition: PluginDefinitionAddress
+	readonly pattern: string
+}
 
-export type PermissionGrantTarget =
-	| {
-			readonly target: PermissionGrantTargetDef
-			readonly definition?: never
-			readonly pattern?: never
-	  }
-	| {
-			readonly target?: never
-			readonly definition: PluginDefinitionAddress
-			readonly pattern: string
-	  }
+export type PermissionGrantTarget = ActionDef | ActionPatternDef | PermissionPatternAddress
 
-export type PermissionGrantKey = {
+export interface PermissionGrantKey {
 	readonly owner: PermissionOwner
+	readonly target: PermissionGrantTarget
 	readonly selector?: PermissionSelector
-} & PermissionGrantTarget
+}
 
 export type PermissionGrantInput = PermissionGrantKey & {
 	/** Permit a valid pattern that currently matches no declared actions. @defaultValue false */
@@ -189,15 +163,16 @@ export interface PermissionMembershipInput extends PermissionMembershipKey {
 	readonly expiresAt?: number | null
 }
 
-export type PermissionGrantChangeInput = {
+export interface PermissionGrantChangeInput {
 	readonly owner: PermissionChangeOwner
+	readonly target: PermissionGrantTarget
 	readonly selector?: PermissionSelector
 	/** Permit a valid pattern that currently matches no declared actions. @defaultValue false */
 	readonly allowInactive?: boolean
 	readonly effect: PermissionEffect
 	/** Unix milliseconds. Omitted or null means permanent. */
 	readonly expiresAt?: number | null
-} & PermissionGrantTarget
+}
 
 export interface PermissionGrantUpdateInput {
 	readonly grantId: number
@@ -288,48 +263,44 @@ export interface PermissionMembership extends Omit<
 type PermissionCandidateBaseQuery = Readonly<{
 	query: string
 	limit: number
+	/** Requested display language, resolved by the candidate source. */
+	locale?: string
 	action?: PermissionAddress
 	scopes?: readonly PermissionScopeResource[]
 }>
 
-/** Search input accepted by Workbench RPC and candidate search APIs. */
-export type PermissionCandidateSearchInput = PermissionCandidateBaseQuery &
-	(
-		| Readonly<{ kind: 'subject' }>
-		| Readonly<{ kind: 'scope'; scopeId: string; definition?: never; key?: never }>
-		| Readonly<{
-				kind: 'scope'
-				scopeId?: never
-				definition?: PluginDefinitionAddress
-				key: string
-		  }>
-	)
-
-/** Canonical search query delivered to registered candidate sources. */
+/** Search query accepted by Workbench and delivered to candidate sources. */
 export type PermissionCandidateQuery = PermissionCandidateBaseQuery &
-	(
-		| Readonly<{ kind: 'subject' }>
-		| Readonly<{
-				kind: 'scope'
-				scopeId: string
-				definition?: PluginDefinitionAddress
-				key: string
-		  }>
-	)
+	(Readonly<{ kind: 'subject' }> | Readonly<{ kind: 'scope'; scopeId: string }>)
 
-export type PermissionCandidate = Readonly<{ label: string; description?: string }> &
-	(
-		| Readonly<{ kind: 'subject'; subjectKey: string }>
-		| Readonly<{
-				kind: 'scope'
-				definition?: PluginDefinitionAddress
-				key: string
-				value: string
-		  }>
-	)
+interface CandidateText {
+	readonly label: string
+	readonly description?: string
+}
+
+export interface PermissionSubjectCandidate extends CandidateText {
+	readonly subjectKey: string
+	readonly value?: never
+}
+
+export interface PermissionScopeCandidate extends CandidateText {
+	/** Canonical codec text for the scope requested by the query. */
+	readonly value: string
+	readonly subjectKey?: never
+}
+
+export type PermissionCandidate =
+	| (PermissionSubjectCandidate & { readonly kind: 'subject' })
+	| (PermissionScopeCandidate & { readonly kind: 'scope'; readonly scopeId: string })
 
 export interface PermissionCandidates {
 	readonly items: readonly PermissionCandidate[]
+	/** Instructions for selecting a candidate for the requested action. */
+	readonly hint?: string
+}
+
+export interface PermissionCandidateSourceResult {
+	readonly items: readonly PermissionSubjectCandidate[] | readonly PermissionScopeCandidate[]
 	/** Instructions for selecting a candidate for the requested action. */
 	readonly hint?: string
 }
@@ -338,7 +309,7 @@ export interface PermissionCandidates {
 export type PermissionCandidateSource = (
 	query: PermissionCandidateQuery,
 	context: Readonly<{ principal: WorkbenchPrincipal; signal: AbortSignal }>,
-) => PermissionCandidates | Promise<PermissionCandidates>
+) => PermissionCandidateSourceResult | Promise<PermissionCandidateSourceResult>
 
 export interface PermissionScope {
 	readonly scopeId: string
@@ -464,10 +435,6 @@ export interface PermissionOwnerPolicy {
 	readonly memberships: readonly PermissionMembership[]
 	readonly childRoleIds: readonly number[]
 	readonly truncated: boolean
-}
-
-export type PermissionBatchExplainInput = PermissionRequest & {
-	readonly actions: readonly (PermissionActionTarget | ActionDef)[]
 }
 
 export interface PermissionBatchExplainResult {

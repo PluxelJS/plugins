@@ -1,5 +1,9 @@
 import { parsePluginDefinitionReference } from '@pluxel/core'
-import { PermissionEngineError, type PermissionEngine } from '@pluxel/services/permissions'
+import {
+	PermissionEngineError,
+	type ActionDescription,
+	type PermissionEngine,
+} from '@pluxel/services/permissions'
 import { patternsOf, type ActionSlot } from './catalog.ts'
 import { expiry, specificity } from './compiler.ts'
 import {
@@ -37,42 +41,33 @@ const TRACE_LIMIT = 32
 const OWNER_POLICY_LIMIT = 500
 
 export function publicAction(
-	{ definition, definitionKey, action, defaultEffect, description, scopes }: ActionSlot,
+	{ definition, definitionKey, action, defaultEffect, label, description, scopes }: ActionSlot,
 	locale: string | undefined,
 ): PermissionAction {
-	try {
-		const text = typeof description === 'string' ? description : description(locale)
-		if (!isWellFormedText(text))
-			throw new TypeError('Expected a non-empty, well-formed description')
-		return {
-			definition: structuredClone(definition),
-			action,
-			defaultEffect,
-			description: text,
-			...(scopes !== undefined ? { scopes: [...scopes] } : {}),
-		}
-	} catch (cause) {
-		throw new TypeError(
-			`Could not describe permission ${definitionKey} ${action} for locale ${JSON.stringify(locale ?? 'default')}`,
-			{ cause },
-		)
+	const target = `action ${definitionKey} ${action}`
+	return {
+		definition: structuredClone(definition),
+		action,
+		defaultEffect,
+		...(label !== undefined ? { label: resolveText(label, target, 'label', locale) } : {}),
+		description: resolveText(description, target, 'description', locale),
+		...(scopes !== undefined ? { scopes: [...scopes] } : {}),
 	}
 }
 
-function resolveScopeText(
-	value: string | ((locale?: string) => string),
-	key: string,
+function resolveText(
+	value: ActionDescription,
+	target: string,
 	kind: 'label' | 'description',
 	locale: string | undefined,
 ): string {
 	try {
 		const text = typeof value === 'string' ? value : value(locale)
-		if (!isWellFormedText(text))
-			throw new TypeError(`Expected a non-empty, well-formed scope ${kind}`)
+		if (!isWellFormedText(text)) throw new TypeError(`Expected a non-empty, well-formed ${kind}`)
 		return text
 	} catch (cause) {
 		throw new TypeError(
-			`Could not resolve ${kind} for permission scope ${key} for locale ${JSON.stringify(locale ?? 'default')}`,
+			`Could not resolve ${kind} for permission ${target} for locale ${JSON.stringify(locale ?? 'default')}`,
 			{ cause },
 		)
 	}
@@ -96,10 +91,15 @@ export function publicScope(
 		codec: scope.codec,
 	}
 	if (scope.label !== undefined) {
-		result.label = resolveScopeText(scope.label, scope.scopeId, 'label', locale)
+		result.label = resolveText(scope.label, `scope ${scope.scopeId}`, 'label', locale)
 	}
 	if (scope.description !== undefined) {
-		result.description = resolveScopeText(scope.description, scope.scopeId, 'description', locale)
+		result.description = resolveText(
+			scope.description,
+			`scope ${scope.scopeId}`,
+			'description',
+			locale,
+		)
 	}
 	return result
 }

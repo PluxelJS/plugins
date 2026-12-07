@@ -1,11 +1,4 @@
-import {
-	formatScopeId,
-	type ActionDef,
-	type ActionPatternDef,
-	type Perm,
-	type PermissionEngine,
-} from '@pluxel/services/permissions'
-import type { PluginDefinitionAddress } from '@pluxel/core'
+import { formatScopeId, type Perm, type PermissionEngine } from '@pluxel/services/permissions'
 import { parsePattern, type PermissionCatalog } from './catalog.ts'
 import {
 	BASE_ROLE_ID,
@@ -19,12 +12,11 @@ import {
 	type PolicyRoleRef,
 } from './contracts.ts'
 import {
-	definitionKey,
 	effect,
 	fields,
 	integer,
 	InvalidPolicy,
-	parseGrantTargetDef,
+	parseGrantTarget,
 	permissionOwner,
 	roleId,
 	textKey,
@@ -110,42 +102,10 @@ function normalizeRoleRefList(
 	return input.map((entry, idx) => normalizeRoleRef(entry, `${field}[${idx}]`))
 }
 
-function resolveGrantTarget(
-	input: {
-		readonly target?: ActionDef | ActionPatternDef
-		readonly definition?: PluginDefinitionAddress
-		readonly pattern?: string
-	},
-	field: string,
-): { readonly definitionKey: string; readonly pattern: string } {
-	const hasTarget = 'target' in input && input.target !== undefined
-	const hasDefinition = 'definition' in input && input.definition !== undefined
-	const hasPattern = 'pattern' in input && input.pattern !== undefined
-	if (hasTarget && (hasDefinition || hasPattern)) {
-		throw new InvalidPolicy(
-			`${field}.target`,
-			'target cannot be combined with definition or pattern',
-		)
-	}
-	if (!hasTarget && !hasDefinition && !hasPattern) {
-		throw new InvalidPolicy(
-			`${field}.target`,
-			'Grant requires either target or definition and pattern',
-		)
-	}
-	if (hasTarget) {
-		return policyField(`${field}.target`, () => parseGrantTargetDef(input.target))
-	}
-	return {
-		definitionKey: policyField(`${field}.definition`, () => definitionKey(input.definition)),
-		pattern: policyField(`${field}.pattern`, () => parsePattern(input.pattern)),
-	}
-}
-
 function grantKey(input: PermissionGrantKey, scopes: PermissionEngine.Scopes, field: string) {
 	return {
 		...storedOwner(policyField(`${field}.owner`, () => permissionOwner(input.owner))),
-		...resolveGrantTarget(input, field),
+		...policyField(`${field}.target`, () => parseGrantTarget(input.target)),
 		...policyField(`${field}.selector`, () => storeSelector(scopes, input.selector)),
 	}
 }
@@ -231,10 +191,10 @@ export function normalizeChange(
 		policyField(field, () => fields(change, names, 'policy change'))
 	switch (change?.kind) {
 		case 'set-grant': {
-			assertFields(' kind owner target definition pattern selector effect expiresAt allowInactive ')
+			assertFields(' kind owner target selector effect expiresAt allowInactive ')
 			if (change.allowInactive !== undefined && typeof change.allowInactive !== 'boolean')
 				throw new InvalidPolicy(`${field}.allowInactive`, 'allowInactive must be a boolean')
-			const resolved = resolveGrantTarget(change, field)
+			const resolved = policyField(`${field}.target`, () => parseGrantTarget(change.target))
 			return {
 				kind: change.kind,
 				allowInactive: change.allowInactive === true,
@@ -277,7 +237,7 @@ export function normalizeChange(
 				grantId: policyField(`${field}.grantId`, () => integer(change.grantId, 'grantId', 1)),
 			}
 		case 'revoke-grant-by-key':
-			assertFields(' kind owner target definition pattern selector ')
+			assertFields(' kind owner target selector ')
 			return { kind: change.kind, row: grantKey(change, catalog.scopes, field) }
 		case 'assign-role': {
 			assertFields(' kind subjectKey roleId roleRef selector expiresAt ')
@@ -712,7 +672,7 @@ export function resolveChanges(
 					)
 				}
 				if (!change.allowInactive) {
-					assertPatternActive(catalog, change.definitionKey, change.pattern, `${field}.pattern`)
+					assertPatternActive(catalog, change.definitionKey, change.pattern, `${field}.target`)
 				}
 				assertFutureExpiry(change.expiresAt, now, `${field}.expiresAt`)
 				storedChanges.push({

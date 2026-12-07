@@ -1,3 +1,5 @@
+import { managerScope, usePermissionLocale } from './manager.scope.ts'
+import { baseLocale, m, resolveLocale, type Locale } from '#i18n'
 import {
 	ActionIcon,
 	Badge,
@@ -17,7 +19,7 @@ import type {
 	PermissionScopeResource,
 	SerializedScopeSelector,
 } from '../contracts.ts'
-import { CandidateInput } from './candidate-input.tsx'
+import { CandidateInput, useLocalizedCandidate, type PickedCandidate } from './candidate-input.tsx'
 import { normalizeSelector } from './staging.ts'
 import {
 	IconPlus,
@@ -54,6 +56,7 @@ export function selectedResources(
 export function groupAvailableScopes(
 	sortedAvailable: readonly PermissionScope[],
 	recommendedSet: ReadonlySet<string>,
+	locale: Locale = baseLocale,
 ): readonly {
 	readonly group: string
 	readonly items: { readonly value: string; readonly label: string }[]
@@ -64,7 +67,7 @@ export function groupAvailableScopes(
 	for (const scope of sortedAvailable) {
 		const { scopeId, key, codec, label } = scope
 		const isRec = recommendedSet.has(scopeId)
-		const owner = scopeOwnerLabel(scope)
+		const owner = scopeOwnerLabel(scope, locale)
 		const baseText = label ? `${label} (${key})` : key
 		const item = {
 			value: scopeId,
@@ -84,11 +87,11 @@ export function groupAvailableScopes(
 
 	const groups: { group: string; items: { value: string; label: string }[] }[] = []
 	if (recommendedItems.length > 0) {
-		groups.push({ group: '★ 推荐作用域', items: recommendedItems })
+		groups.push({ group: m.recommended_scopes({}, { locale }), items: recommendedItems })
 	}
 	const sortedOwners = [...ownerGroups.entries()].sort(([a], [b]) => {
-		if (a === '全局根作用域') return -1
-		if (b === '全局根作用域') return 1
+		if (a === m.host_root_scope({}, { locale })) return -1
+		if (b === m.host_root_scope({}, { locale })) return 1
 		return a.localeCompare(b)
 	})
 	for (const [group, items] of sortedOwners) {
@@ -118,8 +121,9 @@ export function ScopeInput({
 	recentContexts?: readonly RecentContextPreset[]
 	onUseContext?(selector: SerializedScopeSelector, label: string): void
 	withinPortal?: boolean
-	onPick?(candidate: Extract<PermissionCandidate, { kind: 'scope' }>): void
+	onPick?(selection: PickedCandidate<Extract<PermissionCandidate, { kind: 'scope' }>>): void
 }) {
+	const locale = usePermissionLocale()
 	const [justAddedId, setJustAddedId] = useState<string | null>(null)
 	const recommendedSet = useMemo(() => new Set(recommendedScopes), [recommendedScopes])
 	const available = useMemo(
@@ -132,21 +136,24 @@ export function ScopeInput({
 				const leftRec = recommendedSet.has(left.scopeId) ? 0 : 1
 				const rightRec = recommendedSet.has(right.scopeId) ? 0 : 1
 				if (leftRec !== rightRec) return leftRec - rightRec
-				const leftOwner = scopeOwnerLabel(left)
-				const rightOwner = scopeOwnerLabel(right)
+				const leftOwner = scopeOwnerLabel(left, locale)
+				const rightOwner = scopeOwnerLabel(right, locale)
 				if (leftOwner !== rightOwner) {
-					if (leftOwner === '全局根作用域') return -1
-					if (rightOwner === '全局根作用域') return 1
+					if (leftOwner === m.host_root_scope({}, { locale })) return -1
+					if (rightOwner === m.host_root_scope({}, { locale })) return 1
 					return leftOwner.localeCompare(rightOwner)
 				}
 				return left.key.localeCompare(right.key)
 			}),
-		[available, recommendedSet],
+		[available, recommendedSet, locale],
 	)
 
 	const groupedOptions = useMemo(
-		() => (sortedAvailable.length > 6 ? groupAvailableScopes(sortedAvailable, recommendedSet) : []),
-		[sortedAvailable, recommendedSet],
+		() =>
+			sortedAvailable.length > 6
+				? groupAvailableScopes(sortedAvailable, recommendedSet, locale)
+				: [],
+		[sortedAvailable, recommendedSet, locale],
 	)
 
 	const update = (scopeId: string, values: readonly string[]) =>
@@ -173,7 +180,7 @@ export function ScopeInput({
 			{recentContexts && recentContexts.length > 0 && (
 				<Group gap={4} wrap="wrap" align="center">
 					<Text size="11px" c="dimmed" fw={500}>
-						最近情境:
+						{m.recent_contexts({}, { locale })}
 					</Text>
 					{recentContexts.map((preset) => (
 						<Badge
@@ -182,7 +189,7 @@ export function ScopeInput({
 							variant="outline"
 							color="blue"
 							style={{ textTransform: 'none', cursor: 'pointer', maxWidth: 220 }}
-							title={`一键套用：${preset.label}`}
+							title={m.use_recent_context({ label: preset.label }, { locale })}
 							onClick={() => {
 								const cloned = preset.selector.map((t) => ({
 									...(t.definition ? { definition: t.definition } : {}),
@@ -202,7 +209,7 @@ export function ScopeInput({
 				const scopeId = termScopeId(term)
 				const { values } = term
 				const meta = scopeMap.get(scopeId)
-				const display = scopeDisplayLabel(scopeId, scopeMap)
+				const display = scopeDisplayLabel(scopeId, scopeMap, locale)
 				const fieldLabel = meta
 					? meta.label
 						? display === meta.label
@@ -211,7 +218,9 @@ export function ScopeInput({
 						: display
 					: scopeId
 				const fieldDesc = meta
-					? [scopeOwnerLabel(meta), meta.codec, meta.description].filter(Boolean).join(' · ')
+					? [scopeOwnerLabel(meta, locale), meta.codec, meta.description]
+							.filter(Boolean)
+							.join(' · ')
 					: undefined
 				return (
 					<Stack key={scopeId} gap={4}>
@@ -219,7 +228,7 @@ export function ScopeInput({
 							<Group key={`${scopeId}:${index}`} align="start" gap="xs" wrap="nowrap">
 								<CandidateInput
 									size="xs"
-									label={`${fieldLabel}${values.length > 1 ? ` · 值 ${index + 1}` : ''}`}
+									label={`${fieldLabel}${values.length > 1 ? ' ' + m.scope_value_number({ value1: index + 1 }, { locale }) : ''}`}
 									description={fieldDesc}
 									value={text}
 									withinPortal={withinPortal}
@@ -236,8 +245,8 @@ export function ScopeInput({
 												}
 											: undefined
 									}
-									onPick={(candidate) => {
-										if (candidate.kind === 'scope') onPick?.(candidate)
+									onPick={({ candidate, search }) => {
+										if (candidate.kind === 'scope') onPick?.({ candidate, search })
 									}}
 									onChange={(next) =>
 										update(
@@ -260,7 +269,7 @@ export function ScopeInput({
 										else onChange(value.filter((other) => termScopeId(other) !== scopeId))
 									}}
 								>
-									移除
+									{m.remove({}, { locale })}
 								</Button>
 							</Group>
 						))}
@@ -275,7 +284,7 @@ export function ScopeInput({
 									update(scopeId, [...values, ''])
 								}}
 							>
-								+ 为 {display} 加候选值
+								{m.add_scope_candidate({ scope: display }, { locale })}
 							</Button>
 						)}
 					</Stack>
@@ -286,7 +295,7 @@ export function ScopeInput({
 					{sortedAvailable.length <= 6 ? (
 						<Group gap={4} wrap="wrap">
 							<Text size="11px" c="dimmed">
-								添加维度:
+								{m.add_dimension_label({}, { locale })}
 							</Text>
 							{sortedAvailable.map((scope) => {
 								const rec = recommendedSet.has(scope.scopeId)
@@ -301,7 +310,7 @@ export function ScopeInput({
 										onClick={() => addDimension(scope.scopeId)}
 									>
 										{rec ? '★ ' : ''}
-										{scopeDisplayLabel(scope.scopeId, scopeMap)}
+										{scopeDisplayLabel(scope.scopeId, scopeMap, locale)}
 									</Button>
 								)
 							})}
@@ -309,8 +318,8 @@ export function ScopeInput({
 					) : (
 						<Select
 							size="xs"
-							label="添加作用域"
-							placeholder="搜索并选择作用域维度..."
+							label={m.add_scope({}, { locale })}
+							placeholder={m.search_scope_dimensions({}, { locale })}
 							data={groupedOptions}
 							value={null}
 							searchable
@@ -341,7 +350,7 @@ export function ContextChipsEditor({
 	maxVisibleChips,
 	defaultOpened = false,
 	withinPortal = true,
-	emptyLabel = '全局',
+	emptyLabel,
 }: {
 	readonly value: SerializedScopeSelector
 	readonly scopes: readonly PermissionScope[]
@@ -357,9 +366,11 @@ export function ContextChipsEditor({
 	readonly withinPortal?: boolean
 	readonly emptyLabel?: string
 }) {
+	const { host } = managerScope.useWorkbench()
+	const locale = resolveLocale(host.locale)
 	const [opened, setOpened] = useState(defaultOpened)
 	const [draft, setDraft] = useState<SerializedScopeSelector>(value)
-	const [pickedLabels, setPickedLabels] = useState<Readonly<Record<string, string>>>({})
+	const [picks, setPicks] = useState<ReadonlyMap<string, PickedCandidate>>(() => new Map())
 	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
 
 	function openPopover() {
@@ -379,11 +390,13 @@ export function ContextChipsEditor({
 		return selector
 			.map((term) => {
 				const scopeId = termScopeId(term)
-				const dim = scopeDisplayLabel(scopeId, scopeMap)
+				const dim = scopeDisplayLabel(scopeId, scopeMap, locale)
 				const rendered = term.values
 					.map((v) => {
-						const friendly = pickedLabels[`${scopeId}\u0000${v}`]
-						return friendly ? `${friendly}(${v})` : v
+						const picked = picks.get(`${scopeId}\u0000${v}`)
+						return picked && picked.search.locale === host.locale
+							? `${picked.candidate.label}(${v})`
+							: v
 					})
 					.join('/')
 				return `${dim}=${rendered}`
@@ -424,19 +437,13 @@ export function ContextChipsEditor({
 					style={writable && onChange ? { cursor: 'pointer' } : undefined}
 					onClick={writable && onChange ? openPopover : undefined}
 				>
-					{emptyLabel}
+					{emptyLabel ?? m.global({}, { locale })}
 				</Badge>
 			) : (
 				<>
 					{visibleTerms.map((term) => {
 						const scopeId = termScopeId(term)
-						const label = scopeDisplayLabel(scopeId, scopeMap)
-						const valuesText = term.values
-							.map((v) => {
-								const friendly = pickedLabels[`${scopeId}\u0000${v}`]
-								return friendly ? `${friendly} (${v})` : v
-							})
-							.join(', ')
+						const label = scopeDisplayLabel(scopeId, scopeMap, locale)
 						return (
 							<Badge
 								key={scopeId}
@@ -456,7 +463,7 @@ export function ContextChipsEditor({
 											size={14}
 											variant="transparent"
 											color="blue"
-											aria-label={`移除情境 ${label}`}
+											aria-label={m.remove_context({ label }, { locale })}
 											onClick={(event) => {
 												event.stopPropagation()
 												removeTerm(scopeId)
@@ -467,7 +474,22 @@ export function ContextChipsEditor({
 									) : undefined
 								}
 							>
-								{label}={valuesText}
+								{label}=
+								{term.values.map((scopeValue, index) => {
+									const key = `${scopeId}\u0000${scopeValue}`
+									const selection = picks.get(key)
+									const separator = index === 0 ? '' : ', '
+									return selection ? (
+										<LocalizedScopeValue
+											key={key}
+											value={scopeValue}
+											selection={selection}
+											separator={separator}
+										/>
+									) : (
+										separator + scopeValue
+									)
+								})}
 							</Badge>
 						)
 					})}
@@ -480,10 +502,11 @@ export function ContextChipsEditor({
 								textTransform: 'none',
 								cursor: writable && onChange ? 'pointer' : undefined,
 							}}
-							title={scopeText(value, scopeMap)}
+							title={scopeText(value, scopeMap, locale)}
 							onClick={writable && onChange ? openPopover : undefined}
 						>
-							+{hiddenCount} 维度
+							+{hiddenCount}
+							{' ' + m.dimensions({}, { locale })}
 						</Badge>
 					)}
 				</>
@@ -493,7 +516,7 @@ export function ContextChipsEditor({
 					size="xs"
 					variant="subtle"
 					color="gray"
-					aria-label="编辑情境"
+					aria-label={m.edit_context({}, { locale })}
 					onClick={openPopover}
 				>
 					<IconPlus size={12} />
@@ -519,13 +542,13 @@ export function ContextChipsEditor({
 			<Popover.Dropdown>
 				<Stack gap="xs">
 					<Text size="xs" fw={600}>
-						编辑情境作用域
+						{m.edit_scope_context({}, { locale })}
 					</Text>
 					{recentContexts && recentContexts.length > 0 && (
 						<>
 							<Group gap={4} wrap="wrap" align="center">
 								<Text size="11px" c="dimmed" fw={500}>
-									最近情境:
+									{m.recent_contexts({}, { locale })}
 								</Text>
 								{recentContexts.map((preset) => (
 									<Badge
@@ -534,7 +557,7 @@ export function ContextChipsEditor({
 										variant="light"
 										color="indigo"
 										style={{ textTransform: 'none', cursor: 'pointer', maxWidth: 240 }}
-										title={`一键应用：${preset.label}`}
+										title={m.apply_recent_context({ label: preset.label }, { locale })}
 										onClick={() => applySelector(preset.selector, preset.label)}
 									>
 										{preset.label}
@@ -552,12 +575,11 @@ export function ContextChipsEditor({
 						action={action}
 						recommendedScopes={recommendedScopes}
 						withinPortal={false}
-						onPick={(candidate) => {
-							const candidateScopeId = termScopeId(candidate)
-							setPickedLabels((prev) => ({
-								...prev,
-								[`${candidateScopeId}\u0000${candidate.value}`]: candidate.label,
-							}))
+						onPick={(picked) => {
+							const { candidate } = picked
+							setPicks((previous) =>
+								new Map(previous).set(`${candidate.scopeId}\u0000${candidate.value}`, picked),
+							)
 						}}
 					/>
 					<Group justify="space-between" mt={4}>
@@ -570,14 +592,14 @@ export function ContextChipsEditor({
 								setOpened(false)
 							}}
 						>
-							设为全局
+							{m.set_global({}, { locale })}
 						</Button>
 						<Group gap="xs">
 							<Button size="compact-xs" variant="default" onClick={() => setOpened(false)}>
-								取消
+								{m.cancel({}, { locale })}
 							</Button>
 							<Button size="compact-xs" onClick={applyDraft}>
-								应用
+								{m.apply({}, { locale })}
 							</Button>
 						</Group>
 					</Group>
@@ -585,4 +607,17 @@ export function ContextChipsEditor({
 			</Popover.Dropdown>
 		</Popover>
 	)
+}
+
+function LocalizedScopeValue({
+	value,
+	selection,
+	separator,
+}: {
+	value: string
+	selection: PickedCandidate
+	separator: string
+}) {
+	const candidate = useLocalizedCandidate(selection)
+	return separator + (candidate ? `${candidate.label} (${value})` : value)
 }

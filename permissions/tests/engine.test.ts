@@ -27,7 +27,7 @@ import { requestKeys } from '../src/input.ts'
 import { computeRoleAncestors } from '../src/runtime.ts'
 import { encodeStoredSelector } from '../src/scope.ts'
 import { sha256 } from '../src/sha256.ts'
-import { CatalogFixture, fixturePluginScope, fixtureScope } from './catalog-fixture.ts'
+import { CatalogFixture, fixturePluginPermissions, fixtureScope } from './catalog-fixture.ts'
 
 const report = parsePluginDefinitionReference('package:permissions-test::Reports')
 const music = parsePluginDefinitionReference('package:permissions-test::Music')
@@ -347,8 +347,9 @@ it('checks the remaining dimensions of a guarded bucket at high scope ordinals',
 
 it('keeps plugin-owned scopes with the same local key isolated in compiled selectors', () => {
 	const { catalog, source, actions } = fixture()
-	source.addScope(fixturePluginScope(report, 'room', Number))
-	source.addScope(fixturePluginScope(music, 'room', Number))
+	const roomScopes = { room: { type: Number } } as const
+	source.addScope(fixturePluginPermissions(report, { scopes: roomScopes }).scopes.room)
+	source.addScope(fixturePluginPermissions(music, { scopes: roomScopes }).scopes.room)
 	source.publish()
 	const { scopes } = catalog
 	const action = actions[0]!

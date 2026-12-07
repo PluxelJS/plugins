@@ -1,3 +1,5 @@
+import { usePermissionLocale } from './manager.scope.ts'
+import { baseLocale, m, type Locale } from '#i18n'
 import { Alert, Button, Code, Group, Loader, Text } from '@mantine/core'
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import { formatScopeId } from '@pluxel/services/permissions'
@@ -37,11 +39,12 @@ export function PageNavigation({
 	next: string | null
 	busy: boolean
 }) {
+	const locale = usePermissionLocale()
 	if (!page.previous && next === null) return null
 	return (
 		<Group gap="xs">
 			<Button size="xs" variant="default" onClick={page.back} disabled={busy || !page.previous}>
-				上一页
+				{m.previous_page({}, { locale })}
 			</Button>
 			<Button
 				size="xs"
@@ -49,7 +52,7 @@ export function PageNavigation({
 				onClick={() => next !== null && page.next(next)}
 				disabled={busy || next === null}
 			>
-				下一页
+				{m.next_page({}, { locale })}
 			</Button>
 		</Group>
 	)
@@ -62,11 +65,12 @@ export function PageStatus({
 	query: WorkbenchQueryResult<unknown>
 	page?: ReturnType<typeof usePageCursor>
 }) {
-	if (query.isPending) return <Loader size="sm" aria-label="正在加载" />
+	const locale = usePermissionLocale()
+	if (query.isPending) return <Loader size="sm" aria-label={m.loading({}, { locale })} />
 	if (query.status !== 'error') return null
 	return (
-		<Alert color="red" role="alert" title="读取失败">
-			<Text size="sm">{errorMessage(query.error)}</Text>
+		<Alert color="red" role="alert" title={m.request_failed({}, { locale })}>
+			<Text size="sm">{errorMessage(query.error, locale)}</Text>
 			<Button
 				mt="xs"
 				size="xs"
@@ -76,14 +80,14 @@ export function PageStatus({
 					else void query.refetch().catch(() => undefined)
 				}}
 			>
-				{page?.previous ? '从首页重读' : '重试'}
+				{page?.previous ? m.reload_first_page({}, { locale }) : m.retry({}, { locale })}
 			</Button>
 		</Alert>
 	)
 }
 
-export function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : '无法完成这次请求。'
+export function errorMessage(error: unknown, locale: Locale = baseLocale): string {
+	return error instanceof Error ? error.message : m.request_error_fallback({}, { locale })
 }
 
 export function termScopeId(term: {
@@ -93,8 +97,13 @@ export function termScopeId(term: {
 	return formatScopeId(term.definition, term.key)
 }
 
-export function scopeOwnerLabel(scope: { readonly definition?: PluginDefinitionAddress }): string {
-	return scope.definition ? shortDefinitionLabel(scope.definition) : '全局根作用域'
+export function scopeOwnerLabel(
+	scope: { readonly definition?: PluginDefinitionAddress },
+	locale: Locale = baseLocale,
+): string {
+	return scope.definition
+		? shortDefinitionLabel(scope.definition)
+		: m.host_root_scope({}, { locale })
 }
 
 export function scopeLabelMap(
@@ -108,6 +117,7 @@ export function scopeLabelMap(
 export function scopeDisplayLabel(
 	scopeId: string,
 	scopesMap?: ReadonlyMap<string, PermissionScope>,
+	locale: Locale = baseLocale,
 ): string {
 	const meta = scopesMap?.get(scopeId)
 	if (!meta) return scopeId
@@ -115,7 +125,7 @@ export function scopeDisplayLabel(
 	if (scopesMap) {
 		for (const other of scopesMap.values()) {
 			if (other.scopeId !== scopeId && (other.label ?? other.key) === base) {
-				return `${base} (${scopeOwnerLabel(meta)})`
+				return `${base} (${scopeOwnerLabel(meta, locale)})`
 			}
 		}
 	}
@@ -125,66 +135,80 @@ export function scopeDisplayLabel(
 export function scopeText(
 	selector: SerializedScopeSelector,
 	scopesMap?: ReadonlyMap<string, PermissionScope>,
+	locale: Locale = baseLocale,
 ): string {
 	return selector.length > 0
 		? selector
 				.map(
 					(term) =>
-						`${scopeDisplayLabel(termScopeId(term), scopesMap)} = ${term.values.join(' / ')}`,
+						`${scopeDisplayLabel(termScopeId(term), scopesMap, locale)} = ${term.values.join(' / ')}`,
 				)
 				.join(' · ')
-		: '全局'
+		: m.global({}, { locale })
 }
 
 export function ownerText(
 	owner: PermissionOwner,
 	roleNameMap?: ReadonlyMap<string, string>,
+	locale: Locale = baseLocale,
 ): string {
 	if (owner.kind === 'subject') return owner.subjectKey
-	return roleNameMap?.get(`role:${owner.roleId}`) ?? `角色 #${owner.roleId}`
+	return (
+		roleNameMap?.get(`role:${owner.roleId}`) ?? m.role_number({ roleId: owner.roleId }, { locale })
+	)
 }
 
-export function expiryText(expiry: number | null): string {
-	if (expiry === null) return '永久'
+export function expiryText(expiry: number | null, locale: Locale = baseLocale): string {
+	if (expiry === null) return m.permanent({}, { locale })
 	const date = new Date(expiry)
 	return Number.isNaN(date.getTime()) ? `${expiry} ms` : date.toLocaleString()
 }
 
-export function formatRemaining(expiresAt: number | null, now = Date.now()): string {
-	if (expiresAt === null) return '永久'
+export function formatRemaining(
+	expiresAt: number | null,
+	now = Date.now(),
+	locale: Locale = baseLocale,
+): string {
+	if (expiresAt === null) return m.permanent({}, { locale })
 	const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000))
-	if (!seconds) return '已到期'
+	if (!seconds) return m.expired({}, { locale })
 	if (seconds >= 86_400) {
 		const days = Math.floor(seconds / 86_400)
 		const hours = Math.floor((seconds % 86_400) / 3600)
-		return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`
+		return hours > 0
+			? m.remaining_days_hours({ days, hours }, { locale })
+			: m.remaining_days({ days }, { locale })
 	}
 	if (seconds >= 3600) {
 		const hours = Math.floor(seconds / 3600)
 		const mins = Math.floor((seconds % 3600) / 60)
-		return mins > 0 ? `${hours} 小时 ${mins} 分` : `${hours} 小时`
+		return mins > 0
+			? m.remaining_hours_minutes({ hours, mins }, { locale })
+			: m.remaining_hours({ hours }, { locale })
 	}
 	if (seconds >= 60) {
-		return `${Math.floor(seconds / 60)} 分`
+		return m.remaining_minutes({ value1: Math.floor(seconds / 60) }, { locale })
 	}
-	return `${seconds} 秒`
+	return m.remaining_seconds({ seconds }, { locale })
 }
 
-export const EXPIRY_PRESETS = [
-	{ value: 'permanent', label: '永久', minutes: null },
-	{ value: '15m', label: '15 分钟', minutes: 15 },
-	{ value: '1h', label: '1 小时', minutes: 60 },
-	{ value: '1d', label: '1 天', minutes: 1440 },
-	{ value: '7d', label: '7 天', minutes: 10_080 },
-	{ value: 'custom', label: '自定义分钟', minutes: null },
-] as const
+export function expiryPresets(locale: Locale) {
+	return [
+		{ value: 'permanent', label: m.permanent({}, { locale }), minutes: null },
+		{ value: '15m', label: m.fifteen_minutes({}, { locale }), minutes: 15 },
+		{ value: '1h', label: m.one_hour({}, { locale }), minutes: 60 },
+		{ value: '1d', label: m.one_day({}, { locale }), minutes: 1440 },
+		{ value: '7d', label: m.seven_days({}, { locale }), minutes: 10_080 },
+		{ value: 'custom', label: m.custom_minutes({}, { locale }), minutes: null },
+	] as const
+}
 
-export function computeExpiryFromMinutes(minutes: number): number {
+export function computeExpiryFromMinutes(minutes: number, locale: Locale = baseLocale): number {
 	if (!Number.isSafeInteger(minutes) || minutes <= 0) {
-		throw new TypeError('请输入大于零的整数分钟数。')
+		throw new TypeError(m.positive_minutes({}, { locale }))
 	}
 	const timestamp = Date.now() + minutes * 60_000
-	if (!Number.isSafeInteger(timestamp)) throw new TypeError('有效期超出可保存范围。')
+	if (!Number.isSafeInteger(timestamp)) throw new TypeError(m.expiry_out_of_range({}, { locale }))
 	return timestamp
 }
 
@@ -248,6 +272,7 @@ export function GrantAddress({ rule }: { rule: Pick<PermissionGrant, 'pattern' |
 }
 
 export function usePolicyEdit(onRevision: (revision?: number) => void, onUncertain?: () => void) {
+	const locale = usePermissionLocale()
 	const active = useRef(false)
 	const [pending, setPending] = useState(false)
 	const [error, setError] = useState<string>()
@@ -265,19 +290,21 @@ export function usePolicyEdit(onRevision: (revision?: number) => void, onUncerta
 			const result = await operation()
 			if (result.ok) {
 				onRevision(result.value.policyRevision)
-				setNotice(`已保存，策略版本 v${result.value.policyRevision}。`)
+				setNotice(m.policy_saved({ policyRevision: result.value.policyRevision }, { locale }))
 				return result.value
 			}
 			const failure = result.error
 			switch (failure.code) {
 				case 'REVISION_CONFLICT':
 					onRevision(failure.currentRevision)
-					setError(`策略已更新到版本 v${failure.currentRevision}。请刷新核对后再保存。`)
+					setError(
+						m.edit_revision_conflict({ currentRevision: failure.currentRevision }, { locale }),
+					)
 					break
 				case 'COMMIT_UNKNOWN':
 					onRevision()
 					onUncertain?.()
-					setError('提交结果未知。请先刷新，核对目标变更是否已经生效。')
+					setError(m.edit_result_unknown({}, { locale }))
 					break
 				case 'INVALID_POLICY':
 					setError(`${failure.field}：${failure.message}`)
@@ -289,7 +316,7 @@ export function usePolicyEdit(onRevision: (revision?: number) => void, onUncerta
 		} catch (caught) {
 			onRevision()
 			onUncertain?.()
-			setError(errorMessage(caught))
+			setError(errorMessage(caught, locale))
 		} finally {
 			active.current = false
 			setPending(false)

@@ -105,7 +105,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 
 	listByScopeDto(input: Input<'listByScopeDto'>) {
 		return this.#read(() => {
-			fields(input, ' scopeId definition key value cursor ', 'scope policy list')
+			fields(input, ' scopeId value cursor ', 'scope policy list')
 			return this.#permissions.listByScope(input)
 		})
 	}
@@ -113,8 +113,8 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	explainDto(input: Input<'explainDto'>) {
 		return this.#read(() => {
 			fields(input, ' definition action subjectKey scopes ', 'permission test')
-			if (typeof input.action !== 'string') throw new TypeError('Invalid permission action')
-			return this.#permissions.explain({ ...input, signal: this.#signal })
+			const { definition, action, ...request } = input
+			return this.#permissions.explain({ definition, action }, { ...request, signal: this.#signal })
 		})
 	}
 
@@ -124,10 +124,10 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 			if (Array.isArray(input.actions)) {
 				for (const entry of input.actions) {
 					fields(entry, ' definition action ', 'permission address')
-					if (typeof entry.action !== 'string') throw new TypeError('Invalid permission action')
 				}
 			}
-			return this.#permissions.batchExplain({ ...input, signal: this.#signal })
+			const { actions, ...request } = input
+			return this.#permissions.batchExplain(actions, { ...request, signal: this.#signal })
 		})
 	}
 
@@ -143,8 +143,8 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 			fields(input, ' changes expectedRevision ', 'apply changes')
 			if (Array.isArray(input.changes)) {
 				for (const change of input.changes) {
-					if (change && typeof change === 'object' && 'target' in change) {
-						throw new TypeError('Unexpected policy change field: target')
+					if (change?.kind === 'set-grant' || change?.kind === 'revoke-grant-by-key') {
+						fields(change.target, ' definition pattern ', 'grant target')
 					}
 				}
 			}
@@ -178,7 +178,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 
 	clearScopePolicyDto(input: Input<'clearScopePolicyDto'>) {
 		return this.#write(() => {
-			fields(input, ' scopeId definition key value expectedRevision ', 'clear scope policy')
+			fields(input, ' scopeId value expectedRevision ', 'clear scope policy')
 			return this.#permissions.clearScopePolicy(input)
 		})
 	}

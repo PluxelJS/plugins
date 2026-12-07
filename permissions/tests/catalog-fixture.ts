@@ -10,7 +10,7 @@ import type { ScopeDef } from '../../../packages/services/src/permissions/defini
 
 export {
 	rootScope as fixtureScope,
-	scope as fixturePluginScope,
+	plugin as fixturePluginPermissions,
 } from '../../../packages/services/src/permissions/define.mts'
 export { createContext } from '../../../packages/services/src/permissions/context.ts'
 

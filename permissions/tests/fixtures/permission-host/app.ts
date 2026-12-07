@@ -5,18 +5,10 @@ import { createHost, defineHostApplication, type PluginHost } from '@pluxel/host
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { Permissions } from '@pluxel/plugin-permissions'
 import { commands, Commands } from '@pluxel/services/commands'
-import {
-	bindCommandCaller,
-	createContext,
-	definePerm,
-	Perm,
-	permissions,
-} from '@pluxel/services/permissions'
+import { bindCommandCaller, permissions } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Entrypoints, Reports, ReportStore } from './business.ts'
-
-const foreignScope = definePerm.rootScope('foreign.channel', BigInt)
 
 export default defineHostApplication(({ env }) => ({
 	plugins: [
@@ -120,13 +112,21 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	assert.equal(abortedReads, 0)
 
 	await using other = await createHost({
-		plugins: [],
-		services: [permissions({ mode: 'allow-all' })],
+		plugins: [
+			{ plugin: ReportStore, autoStart: true },
+			{ plugin: Reports, autoStart: true },
+			{ plugin: Entrypoints, autoStart: true },
+		],
+		services: [commands(), permissions({ mode: 'allow-all' })],
 		document: false,
 	})
-	const foreignChannel = other.ctx.service(Perm).registerScope(foreignScope)
+	await other.start()
+	await using foreignEntry = createScriptScope({ ctx: other.ctx })
+	const { instance: foreignEndpoints } = await foreignEntry.sdk
+		.plugin(Entrypoints.nodeAddress())
+		.instance()
 	await assert.rejects(
-		reports.exportDetails('A', createContext('discord:42').with(foreignChannel, 7n)),
+		reports.exportDetails('A', foreignEndpoints.contextForSession(session, 7n)),
 		TypeError,
 	)
 

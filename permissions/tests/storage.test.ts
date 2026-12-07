@@ -73,35 +73,34 @@ class DatabaseProbe extends BasePlugin {
 class D1Consumer extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
 	private readonly registered = this.perm.register(d1Perms)
-	readonly project = this.registered.scopes.project
+	readonly project = this.registered.scopes.scope
 	readonly domain = this.registered.scopes.domain
 	private readonly actions = this.registered.actions
 
 	can(subjectKey: string, project: string) {
 		return this.perm.can(
-			this.actions.read,
+			this.actions['example.read'],
 			createContext(subjectKey, { scopes: [[this.project, project]] }),
 		)
 	}
 
 	admin(subjectKey: string) {
-		return this.perm.can(this.actions.admin, createContext(subjectKey))
+		return this.perm.can(this.actions['example.admin'], createContext(subjectKey))
 	}
 }
 
 const d1Perms = definePerm.plugin(D1Consumer, {
 	scopes: {
-		project: { key: 'scope', type: String },
-		domain: { key: 'domain', type: BigInt },
+		scope: { type: String },
+		domain: { type: BigInt },
 	},
 	actions: {
-		read: {
-			action: 'example.read',
+		'example.read': {
 			description: 'Read example',
 			defaultEffect: 'deny',
-			scopes: ['project'],
+			scopes: ['scope'],
 		},
-		admin: { action: 'example.admin', description: 'Administer example', defaultEffect: 'deny' },
+		'example.admin': { description: 'Administer example', defaultEffect: 'deny' },
 	},
 })
 
@@ -281,9 +280,7 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 		const membership = await permissions.listSubjectRoles({ subjectKey: 'legacy:42' })
 		expect(membership.items[0]?.membershipId).toBe(801)
 		expect(
-			await permissions.explain({
-				definition: D1Consumer.address(),
-				action: 'example.read',
+			await permissions.explain(d1Perms.actions['example.read'], {
 				subjectKey: 'legacy:42',
 				scopes: [{ definition: D1Consumer.address(), key: 'scope', value: 'legacy-project' }],
 			}),
@@ -314,8 +311,7 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 		})
 		const retained = await permissions.revokeGrant({
 			owner: items[0]!.owner,
-			definition: items[0]!.definition,
-			pattern: items[0]!.pattern,
+			target: { definition: items[0]!.definition, pattern: items[0]!.pattern },
 			selector: items[0]!.selector,
 			expectedRevision: 21,
 		})
@@ -340,8 +336,7 @@ it('keeps the current SQLite writer after a duplicate official provider cannot r
 	const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
 	const grant = {
 		owner: { kind: 'subject', subjectKey: 'existing:writer' },
-		definition: D1Consumer.address(),
-		pattern: 'example.read',
+		target: { definition: D1Consumer.address(), pattern: 'example.read' },
 		effect: 'allow',
 	} as const
 	const initial = await permissions.setGrant({ ...grant, expectedRevision: 0 })
@@ -389,8 +384,7 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 			const [permissions] = await host.start([node, D1Consumer.nodeAddress()])
 			const grant = await permissions.setGrant({
 				owner: { kind: 'role', roleId: BASE_ROLE_ID },
-				definition: D1Consumer.address(),
-				pattern: 'example.read',
+				target: { definition: D1Consumer.address(), pattern: 'example.read' },
 				effect,
 				expectedRevision: 0,
 			})
@@ -523,8 +517,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 				...Array.from({ length: 105 }, (_, i) => ({
 					kind: 'set-grant' as const,
 					owner: { kind: 'role' as const, roleId },
-					definition,
-					pattern: 'example.read',
+					target: { definition, pattern: 'example.read' },
 					effect: 'allow' as const,
 					selector: project.eq(`set-${i}`),
 				})),
@@ -539,8 +532,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: 'member-0' },
-					definition,
-					pattern: 'example.read',
+					target: { definition, pattern: 'example.read' },
 					effect: 'deny',
 					expiresAt: expiry,
 				},
@@ -553,7 +545,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 		expect(bindingPage.items).toHaveLength(50)
 		const nextPage = await permissions.listRoleMembers({ roleId, cursor: bindingPage.nextCursor! })
 		expect(nextPage.items).toHaveLength(50)
-		const scoped = await permissions.listByScope({ scope: d1Perms.scopes.project.of('set-0') })
+		const scoped = await permissions.listByScope({ scope: d1Perms.scopes.scope.of('set-0') })
 		expect(scoped.items).toHaveLength(2)
 
 		now = expiry
@@ -589,8 +581,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 				{
 					kind: 'set-grant',
 					owner: { kind: 'new-role', ref: 'helper' },
-					definition,
-					pattern: 'example.read',
+					target: { definition, pattern: 'example.read' },
 					effect: 'allow',
 					selector: project.eq('alpha'),
 				},
@@ -835,15 +826,13 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 			{
 				kind: 'set-grant',
 				owner: { kind: 'new-role', ref: 'c' },
-				definition,
-				pattern: 'example.read',
+				target: { definition, pattern: 'example.read' },
 				effect: 'allow',
 			},
 			{
 				kind: 'set-grant',
 				owner: { kind: 'new-role', ref: 'c' },
-				definition,
-				pattern: 'example.admin',
+				target: { definition, pattern: 'example.admin' },
 				effect: 'deny',
 			},
 		],
@@ -891,8 +880,7 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 				{
 					kind: 'set-grant',
 					owner: { kind: 'new-role', ref: 'missing' },
-					definition,
-					pattern: 'example.read',
+					target: { definition, pattern: 'example.read' },
 					effect: 'allow',
 				},
 			],
@@ -929,15 +917,13 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 			{
 				kind: 'set-grant',
 				owner: { kind: 'subject', subjectKey: 'user:00' },
-				definition,
-				pattern: 'example.read',
+				target: { definition, pattern: 'example.read' },
 				effect: 'allow',
 			},
 			{
 				kind: 'set-grant',
 				owner: { kind: 'subject', subjectKey: 'only-grant:1' },
-				definition,
-				pattern: 'example.read',
+				target: { definition, pattern: 'example.read' },
 				effect: 'deny',
 			},
 		],

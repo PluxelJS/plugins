@@ -1,3 +1,4 @@
+import { resolveLocale } from '#i18n'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { formatScopeId } from '@pluxel/services/permissions'
 import { createWorkbenchRenderer, type WorkbenchQueryFamilyResource } from '@pluxel/workbench/react'
@@ -13,6 +14,10 @@ type Input<M extends keyof PermissionsWorkbenchApi> = Parameters<PermissionsWork
 type Refresh = { readonly refresh: number }
 
 export const managerScope = createWorkbenchRenderer(PermissionsWorkbench.manager)
+
+export function usePermissionLocale() {
+	return resolveLocale(managerScope.useWorkbench().host.locale)
+}
 
 export const accessQuery = managerScope.query(({ api }) => ({
 	queryKey: ['permissions', 'access'],
@@ -149,14 +154,19 @@ export const policySubjectsQuery: WorkbenchQueryFamilyResource<
 )
 
 export const candidatesQuery = managerScope.queryFamily(
-	({ api }, input: Input<'searchCandidatesDto'>) => ({
+	(
+		{ api },
+		{ enabled, ...input }: Input<'searchCandidatesDto'> & { readonly enabled?: boolean },
+	) => ({
+		enabled,
 		queryKey: [
 			'permissions',
 			'candidates',
 			input.kind,
-			input.kind === 'scope' ? (input.scopeId ?? formatScopeId(input.definition, input.key)) : null,
+			input.kind === 'scope' ? input.scopeId : null,
 			input.query,
 			input.limit,
+			input.locale ?? null,
 			input.action
 				? [formatPluginDefinitionReference(input.action.definition), input.action.action]
 				: null,
@@ -177,7 +187,7 @@ export const byScopeQuery: WorkbenchQueryFamilyResource<
 			'permissions',
 			'by-scope',
 			refresh,
-			input.scopeId ?? formatScopeId(input.definition, input.key),
+			input.scopeId,
 			input.value,
 			input.cursor ?? null,
 		],

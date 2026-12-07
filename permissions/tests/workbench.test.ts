@@ -4,6 +4,7 @@ import {
 	createContext,
 	definePerm,
 	formatScopeId,
+	parseScopeId,
 	Perm,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
@@ -28,9 +29,9 @@ let translated = 0
 class WorkbenchReports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
 	private readonly registered = this.perm.register(workbenchReportPerms)
-	private readonly targetGuild = this.registered.scopes.guild
-	private readonly targetChannel = this.registered.scopes.channel
-	readonly project = this.registered.scopes.project
+	private readonly targetGuild = this.registered.scopes['discord.guild']
+	private readonly targetChannel = this.registered.scopes['discord.channel']
+	readonly project = this.registered.scopes.scope
 	private readonly actions = this.registered.actions
 
 	event(subjectKey: string) {
@@ -43,19 +44,19 @@ class WorkbenchReports extends BasePlugin {
 	}
 
 	can(context: Perm.Context) {
-		return this.perm.can(this.actions.export, context)
+		return this.perm.can(this.actions['report.export'], context)
 	}
 }
 
 const workbenchReportPerms = definePerm.plugin(WorkbenchReports, {
 	scopes: {
-		guild: { key: 'discord.guild', type: BigInt },
-		channel: { key: 'discord.channel', type: Number },
-		project: { key: 'scope', type: String },
+		'discord.guild': { type: BigInt },
+		'discord.channel': { type: Number },
+		scope: { type: String },
 	},
 	actions: {
-		export: {
-			action: 'report.export',
+		'report.export': {
+			label: (locale) => (locale === 'zh-TW' ? '匯出' : 'Export'),
 			description: (locale?: string) => {
 				translated++
 				if (locale === 'bad') throw new Error('invalid translation')
@@ -64,10 +65,10 @@ const workbenchReportPerms = definePerm.plugin(WorkbenchReports, {
 			},
 			defaultEffect: 'deny',
 		},
-		read: { action: 'report.read', description: 'Read\0summary', defaultEffect: 'allow' },
+		'report.read': { description: 'Read\0summary', defaultEffect: 'allow' },
 	},
 })
-const guild = workbenchReportPerms.scopes.guild
+const guild = workbenchReportPerms.scopes['discord.guild']
 
 @Plugin()
 class AlphaRoomPlugin extends BasePlugin {
@@ -76,10 +77,9 @@ class AlphaRoomPlugin extends BasePlugin {
 }
 
 const alphaRoomPerms = definePerm.plugin(AlphaRoomPlugin, {
-	scopes: { room: { key: 'room', type: String, label: 'Alpha Room' } },
+	scopes: { room: { type: String, label: 'Alpha Room' } },
 	actions: {
-		enter: {
-			action: 'room.enter',
+		'room.enter': {
 			description: 'Enter alpha room',
 			defaultEffect: 'deny',
 			scopes: ['room'],
@@ -94,10 +94,9 @@ class BetaRoomPlugin extends BasePlugin {
 }
 
 const betaRoomPerms = definePerm.plugin(BetaRoomPlugin, {
-	scopes: { room: { key: 'room', type: String, label: 'Beta Room' } },
+	scopes: { room: { type: String, label: 'Beta Room' } },
 	actions: {
-		enter: {
-			action: 'room.enter',
+		'room.enter': {
 			description: 'Enter beta room',
 			defaultEffect: 'deny',
 			scopes: ['room'],
@@ -119,11 +118,8 @@ class WorkbenchCandidateSource extends BasePlugin {
 					return {
 						items: [
 							{
-								kind: 'scope',
-								definition: WorkbenchReports.address(),
-								key: query.key,
-								value: String(bigId),
-								label: 'Guild A',
+								value: query.query === 'noncanonical' ? '07' : String(bigId),
+								label: query.locale === 'zh-TW' ? '公會 A' : 'Guild A',
 							},
 						],
 					}
@@ -132,9 +128,6 @@ class WorkbenchCandidateSource extends BasePlugin {
 					return {
 						items: [
 							{
-								kind: 'scope',
-								definition: AlphaRoomPlugin.address(),
-								key: 'room',
 								value: 'a-1',
 								label: 'Alpha #1',
 							},
@@ -145,9 +138,6 @@ class WorkbenchCandidateSource extends BasePlugin {
 					return {
 						items: [
 							{
-								kind: 'scope',
-								definition: BetaRoomPlugin.address(),
-								key: 'room',
 								value: 'b-1',
 								label: 'Beta #1',
 							},
@@ -159,9 +149,19 @@ class WorkbenchCandidateSource extends BasePlugin {
 			return {
 				items:
 					query.query === 'Alice'
-						? [{ kind: 'subject', subjectKey: 'member:A', label: `Alice · ${principal.subject}` }]
+						? [
+								{
+									subjectKey: 'member:A',
+									label: `${query.locale === 'zh-TW' ? '愛麗絲' : 'Alice'} · ${principal.subject}`,
+								},
+							]
 						: [],
-				hint: query.action?.action === 'report.export' ? 'Choose the exporting subject' : undefined,
+				hint:
+					query.action?.action === 'report.export'
+						? query.locale === 'zh-TW'
+							? '選擇匯出主體'
+							: 'Choose the exporting subject'
+						: undefined,
 			}
 		})
 	}
@@ -170,25 +170,23 @@ class WorkbenchCandidateSource extends BasePlugin {
 @Plugin()
 class BulkCatalogPlugin extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly registered = this.perm.registerActions(bulkActions)
+	private readonly registered = this.perm.register(bulkPerms).actions
 	get count() {
 		return Object.keys(this.registered).length
 	}
 }
 
-const bulkActions = definePerm.actions(
-	BulkCatalogPlugin,
-	Object.fromEntries(
+const bulkPerms = definePerm.plugin(BulkCatalogPlugin, {
+	actions: Object.fromEntries(
 		Array.from({ length: 65 }, (_, i) => [
-			`a${i}`,
+			`bulk.act${String(i).padStart(2, '0')}`,
 			{
-				action: `bulk.act${String(i).padStart(2, '0')}`,
 				description: `Bulk action ${i}`,
 				defaultEffect: 'deny' as const,
 			},
 		]),
 	),
-)
+})
 
 function openPermissions(host: TestHost<true>, principal: WorkbenchPrincipal = writer) {
 	return host.workbench.open({
@@ -237,30 +235,47 @@ it('searches authenticated candidates and applies their canonical subject and re
 		items: [{ label: 'Alice · reader' }],
 		hint: 'Choose the exporting subject',
 	})
+	await expect(reading.api.searchCandidatesDto({ ...search, locale: '\0' })).rejects.toThrow(
+		/locale/,
+	)
+	await expect(reading.api.searchCandidatesDto({ ...search, locale: 'zh-TW' })).resolves.toEqual({
+		items: [{ kind: 'subject', subjectKey: 'member:A', label: '愛麗絲 · reader' }],
+		hint: '選擇匯出主體',
+	})
 	const scope = await editing.api.searchCandidatesDto({
 		kind: 'scope',
 		scopeId: guild.scopeId,
 		query: '',
 		limit: 10,
+		locale: 'zh-TW',
 	})
+	await expect(
+		editing.api.searchCandidatesDto({
+			kind: 'scope',
+			scopeId: guild.scopeId,
+			query: 'noncanonical',
+			limit: 10,
+		}),
+	).rejects.toThrow(/canonical decimal/)
 	const [subject] = found.items
 	const [guildCandidate] = scope.items
 	if (subject?.kind !== 'subject' || guildCandidate?.kind !== 'scope')
 		throw new Error('Expected candidates')
 	expect(guildCandidate.value).toBe(String(bigId))
+	expect(guildCandidate.label).toBe('公會 A')
+	expect(guildCandidate.scopeId).toBe(guild.scopeId)
+	const dimension = parseScopeId(guildCandidate.scopeId)
 	const edit = {
 		expectedRevision: permissions.status().policyRevision,
 		changes: [
 			{
 				kind: 'set-grant',
 				owner: { kind: 'subject', subjectKey: subject.subjectKey },
-				definition: address.definition,
-				pattern: address.action,
+				target: { definition: address.definition, pattern: address.action },
 				effect: 'allow',
 				selector: [
 					{
-						definition: guildCandidate.definition,
-						key: guildCandidate.key,
+						...dimension,
 						values: [guildCandidate.value],
 					},
 				],
@@ -271,6 +286,12 @@ it('searches authenticated candidates and applies their canonical subject and re
 		ok: false,
 		error: { code: 'FORBIDDEN' },
 	})
+	await expect(
+		editing.api.applyChangesDto({
+			...edit,
+			changes: [{ ...edit.changes[0], target: address }],
+		} as unknown as Parameters<typeof editing.api.applyChangesDto>[0]),
+	).rejects.toThrow(/grant target field: action/)
 	saved(await editing.api.applyChangesDto(edit))
 	const request = { ...address, subjectKey: subject.subjectKey }
 	await expect(
@@ -278,8 +299,7 @@ it('searches authenticated candidates and applies their canonical subject and re
 			...request,
 			scopes: [
 				{
-					definition: guildCandidate.definition,
-					key: guildCandidate.key,
+					...dimension,
 					value: guildCandidate.value,
 				},
 			],
@@ -288,7 +308,7 @@ it('searches authenticated candidates and applies their canonical subject and re
 	await expect(
 		reading.api.explainDto({
 			...request,
-			scopes: [{ definition: guildCandidate.definition, key: guildCandidate.key, value: '88' }],
+			scopes: [{ ...dimension, value: '88' }],
 		}),
 	).resolves.toMatchObject({ allowed: false })
 	await host.stop(WorkbenchCandidateSource.nodeAddress())
@@ -387,8 +407,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 				{
 					kind: 'set-grant',
 					owner,
-					definition,
-					pattern: 'report.*',
+					target: { definition, pattern: 'report.*' },
 					effect: 'allow',
 					selector: [selector[1]!],
 				},
@@ -428,13 +447,19 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	const effective = await permissions.effectivePermissions({ context: rawContext, locale: 'zh-TW' })
 	expect(effective).toEqual(
 		expect.arrayContaining([
-			expect.objectContaining({ action: 'report.export', description: '匯出報表' }),
+			expect.objectContaining({ action: 'report.export', label: '匯出', description: '匯出報表' }),
 			expect.objectContaining({ action: 'report.read', description: 'Read\0summary' }),
 		]),
 	)
 	await expect(read.listActionsDto({ locale: 'zh-TW' })).resolves.toMatchObject({
 		items: [
-			{ action: 'report.export', description: '匯出報表' },
+			{ action: 'report.export', label: '匯出', description: '匯出報表' },
+			{ action: 'report.read', description: 'Read\0summary' },
+		],
+	})
+	await expect(read.listActionsDto({ locale: 'en' })).resolves.toMatchObject({
+		items: [
+			{ action: 'report.export', label: 'Export', description: 'Export reports' },
 			{ action: 'report.read', description: 'Read\0summary' },
 		],
 	})
@@ -442,11 +467,11 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	await expect(read.listActionsDto({ locale: 'malformed' })).rejects.toThrow(
 		/report\.export.*"malformed"/,
 	)
-	expect(
-		await read.listByScopeDto({ definition, key: 'discord.guild', value: String(bigId) }),
-	).toMatchObject({
-		items: [{ kind: 'membership', membership: { membershipId, selector: [selector[0]!] } }],
-	})
+	expect(await read.listByScopeDto({ scopeId: guild.scopeId, value: String(bigId) })).toMatchObject(
+		{
+			items: [{ kind: 'membership', membership: { membershipId, selector: [selector[0]!] } }],
+		},
+	)
 	expect(await read.listGrantsDto({ owner })).toMatchObject({ items: [{ grantId }] })
 
 	const expiresAt = Date.now() + 30_000
@@ -457,8 +482,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: input.subjectKey },
-					definition,
-					pattern: 'report.export',
+					target: { definition, pattern: 'report.export' },
 					effect: 'deny',
 					selector,
 					expiresAt,
@@ -483,8 +507,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	)
 	saved(
 		await api.clearScopePolicyDto({
-			definition,
-			key: 'discord.guild',
+			scopeId: guild.scopeId,
 			value: String(bigId),
 			expectedRevision: policyRevision,
 		}),
@@ -532,8 +555,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 	const grant = {
 		kind: 'set-grant',
 		owner: { kind: 'subject', subjectKey },
-		definition,
-		pattern: action,
+		target: { definition, pattern: action },
 		effect: 'deny',
 	} as const
 	const status = permissions.status()
@@ -626,8 +648,7 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 				{
 					kind: 'set-grant',
 					owner: { kind: 'new-role', ref: 'helper' },
-					definition,
-					pattern: 'report.export',
+					target: { definition, pattern: 'report.export' },
 					effect: 'allow',
 				},
 				{
@@ -638,8 +659,7 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: 'member:alice' },
-					definition,
-					pattern: 'report.read',
+					target: { definition, pattern: 'report.read' },
 					effect: 'deny',
 				},
 			],
@@ -785,7 +805,7 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	using editing = await openPermissions(host)
 	const api = editing.api
 
-	// Search by scopeId and by definition + key produce separate candidates for Alpha vs Beta.
+	// The canonical scope IDs distinguish the two plugins' local room keys.
 	const alphaScopeId = formatScopeId(AlphaRoomPlugin.address(), 'room')
 	const betaScopeId = formatScopeId(BetaRoomPlugin.address(), 'room')
 	const alphaById = await api.searchCandidatesDto({
@@ -797,24 +817,21 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	expect(alphaById.items).toEqual([
 		{
 			kind: 'scope',
-			definition: AlphaRoomPlugin.address(),
-			key: 'room',
+			scopeId: alphaScopeId,
 			value: 'a-1',
 			label: 'Alpha #1',
 		},
 	])
-	const betaByDefKey = await api.searchCandidatesDto({
+	const betaById = await api.searchCandidatesDto({
 		kind: 'scope',
-		definition: BetaRoomPlugin.address(),
-		key: 'room',
+		scopeId: betaScopeId,
 		query: '',
 		limit: 10,
 	})
-	expect(betaByDefKey.items).toEqual([
+	expect(betaById.items).toEqual([
 		{
 			kind: 'scope',
-			definition: BetaRoomPlugin.address(),
-			key: 'room',
+			scopeId: betaScopeId,
 			value: 'b-1',
 			label: 'Beta #1',
 		},
@@ -828,16 +845,14 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: 'user:1' },
-					definition: AlphaRoomPlugin.address(),
-					pattern: 'room.enter',
+					target: { definition: AlphaRoomPlugin.address(), pattern: 'room.enter' },
 					effect: 'allow',
 					selector: [{ definition: AlphaRoomPlugin.address(), key: 'room', values: ['a-1'] }],
 				},
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: 'user:1' },
-					definition: BetaRoomPlugin.address(),
-					pattern: 'room.enter',
+					target: { definition: BetaRoomPlugin.address(), pattern: 'room.enter' },
 					effect: 'allow',
 					selector: [{ definition: BetaRoomPlugin.address(), key: 'room', values: ['a-1'] }],
 				},
@@ -846,8 +861,7 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	)
 	const alphaScopeRows = await api.listByScopeDto({ scopeId: alphaScopeId, value: 'a-1' })
 	const betaScopeRows = await api.listByScopeDto({
-		definition: BetaRoomPlugin.address(),
-		key: 'room',
+		scopeId: betaScopeId,
 		value: 'a-1',
 	})
 	expect(alphaScopeRows.items).toHaveLength(1)

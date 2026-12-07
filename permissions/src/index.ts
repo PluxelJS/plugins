@@ -8,10 +8,8 @@ import { PermissionsConfig } from './config.ts'
 import {
 	type PermissionAction,
 	type PermissionActionQuery,
-	type PermissionActionTarget,
 	type PermissionAddress,
 	type PermissionApplyReceipt,
-	type PermissionBatchExplainInput,
 	type PermissionBatchExplainResult,
 	type PermissionCandidateSource,
 	type PermissionCatalogPage,
@@ -51,18 +49,17 @@ import {
 import { PermissionsDatabase } from './database.ts'
 import {
 	compareText,
-	decisionContextDto,
+	contextKeys,
+	decisionContext,
 	definitionKey,
 	effect,
 	fields,
 	integer,
 	InvalidPolicy,
-	isNativeContext,
 	permissionOwner,
 	rank as rankValue,
 	requestKeys,
-	resolveActionTarget,
-	resolveBatchActionTarget,
+	resolveActionAddress,
 	resolveScopeFilter,
 	revision as expectedPolicyRevision,
 	roleId,
@@ -205,9 +202,7 @@ export class Permissions extends BasePlugin {
 	): Promise<boolean> {
 		try {
 			const { decisions, runtime } = generation(this.ctx.pluginInfo)
-			const event = isNativeContext(context)
-				? context
-				: decisionContextDto(runtime.catalog.scopes, context)
+			const event = decisionContext(runtime.catalog.scopes, context)
 			const pending = decisions.can(address, event)
 			if (runtime.isReady) return pending
 			return pending.then((allowed) => {
@@ -225,42 +220,40 @@ export class Permissions extends BasePlugin {
 	): Promise<Perm.Access<PermissionAddress>> {
 		try {
 			const { decisions, runtime } = generation(this.ctx.pluginInfo)
-			const event = isNativeContext(context)
-				? context
-				: decisionContextDto(runtime.catalog.scopes, context)
+			const event = decisionContext(runtime.catalog.scopes, context)
 			return decisions.access(event)
 		} catch (error) {
 			return Promise.reject(error)
 		}
 	}
 
-	explain(input: PermissionActionTarget & PermissionRequest): Promise<PermissionExplanation> {
-		fields(input, ' definition action subjectKey scopes context signal ')
-		const { definition, action, ...request } = input
-		const target = resolveActionTarget({ definition, action })
+	explain(
+		address: PermissionAddress,
+		context: Perm.Context | PermissionSubjectRequest,
+	): Promise<PermissionExplanation> {
+		const target = resolveActionAddress(address)
 		const runtime = generation(this.ctx.pluginInfo).runtime
+		const scopes = runtime.catalog.scopes
 		return explain(
 			runtime,
 			target.definitionKey,
 			target.name,
-			requestKeys(runtime.catalog.scopes, request as PermissionRequest),
+			contextKeys(scopes, decisionContext(scopes, context)),
 		)
 	}
 
-	batchExplain(input: PermissionBatchExplainInput): Promise<PermissionBatchExplainResult> {
-		fields(input, ' subjectKey scopes context signal actions ')
-		const { actions, ...request } = input
-		if (!Array.isArray(actions)) throw new TypeError('actions must be an array')
-		if (actions.length > MAX_BATCH_EXPLAIN) {
+	batchExplain(
+		addresses: readonly PermissionAddress[],
+		context: Perm.Context | PermissionSubjectRequest,
+	): Promise<PermissionBatchExplainResult> {
+		if (!Array.isArray(addresses)) throw new TypeError('addresses must be an array')
+		if (addresses.length > MAX_BATCH_EXPLAIN) {
 			throw new TypeError(`batchExplain supports at most ${MAX_BATCH_EXPLAIN} actions`)
 		}
-		const targets = actions.map(resolveBatchActionTarget)
+		const targets = Array.from(addresses, resolveActionAddress)
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		return batchExplain(
-			runtime,
-			targets,
-			requestKeys(runtime.catalog.scopes, request as PermissionRequest),
-		)
+		const scopes = runtime.catalog.scopes
+		return batchExplain(runtime, targets, contextKeys(scopes, decisionContext(scopes, context)))
 	}
 
 	async effectivePermissions(
@@ -491,10 +484,10 @@ export class Permissions extends BasePlugin {
 	listByScope(
 		input: PermissionScopeFilter & Paged,
 	): Promise<PermissionPolicyPage<PermissionScopeEntry>> {
-		fields(input, ' scope scopeId definition key value cursor ')
-		const { cursor: token, ...filter } = input
+		fields(input, ' scope scopeId value cursor ')
+		const token = input.cursor
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const resource = resolveScopeFilter(runtime.catalog.scopes, filter as PermissionScopeFilter)
+		const resource = resolveScopeFilter(runtime.catalog.scopes, input)
 		const query = this.query('by-scope', resource)
 		const start = cursor(token, query, (value) => {
 			const [kind, id] = tuple(value, 2)
@@ -568,16 +561,13 @@ export class Permissions extends BasePlugin {
 	}
 
 	setGrant(input: PermissionVersionedEdit & PermissionGrantInput): Promise<PermissionEditResult> {
-		fields(
-			input,
-			' owner target definition pattern selector effect expiresAt expectedRevision allowInactive ',
-		)
+		fields(input, ' owner target selector effect expiresAt expectedRevision allowInactive ')
 		const { expectedRevision, ...grant } = input
 		return this.applyChanges({ expectedRevision, changes: [{ kind: 'set-grant', ...grant }] })
 	}
 
 	revokeGrant(input: PermissionVersionedEdit & GrantTarget): Promise<PermissionEditResult> {
-		fields(input, ' grantId owner target definition pattern selector expectedRevision ')
+		fields(input, ' grantId owner target selector expectedRevision ')
 		const { expectedRevision, ...target } = input
 		const change: PolicyChange =
 			'grantId' in target
@@ -734,11 +724,10 @@ export class Permissions extends BasePlugin {
 	clearScopePolicy(
 		input: PermissionVersionedEdit & PermissionScopeFilter,
 	): Promise<PermissionEditResult> {
-		fields(input, ' scope scopeId definition key value expectedRevision ')
-		const { expectedRevision, ...filter } = input
+		fields(input, ' scope scopeId value expectedRevision ')
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const resource = resolveScopeFilter(runtime.catalog.scopes, filter as PermissionScopeFilter)
-		return runtime.mutate(expectedPolicyRevision(expectedRevision), async (snapshot) => {
+		const resource = resolveScopeFilter(runtime.catalog.scopes, input)
+		return runtime.mutate(expectedPolicyRevision(input.expectedRevision), async (snapshot) => {
 			const result = await runtime.store.clearScopePolicy(resource, snapshot.revision)
 			return { receipt: { policyRevision: result.revision }, affected: result.affected }
 		})

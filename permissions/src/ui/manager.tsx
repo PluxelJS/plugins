@@ -1,3 +1,4 @@
+import { m, resolveLocale } from '#i18n'
 import {
 	ActionIcon,
 	Alert,
@@ -24,6 +25,7 @@ import {
 	type PermissionScope,
 	type SerializedScopeSelector,
 } from '../contracts.ts'
+import { useLocalizedCandidate, type PickedCandidate } from './candidate-input.tsx'
 import { EntityEditor } from './entity-editor.tsx'
 import { ExplainDrawer } from './explain-drawer.tsx'
 import { MaintenanceDrawer } from './maintenance-drawer.tsx'
@@ -73,13 +75,16 @@ function PermissionsManager() {
 	const { api, host } = managerScope.useWorkbench()
 	const access = accessQuery.useQuery()
 	const writable = access.data?.writable === true
-	const locale = host.locale || undefined
+	const requestedLocale = host.locale || undefined
+	const locale = resolveLocale(requestedLocale)
 
 	const [refresh, setRefresh] = useState(0)
 	const [viewMode, setViewMode] = useState<'editor' | 'matrix'>('editor')
 	const [draft, setDraft] = useState<StagingDraft>(createEmptyDraft)
 	const [selection, setSelection] = useState<EntitySelection>()
-	const [subjectLabels, setSubjectLabels] = useState<Readonly<Record<string, string>>>({})
+	const [subjectPicks, setSubjectPicks] = useState<ReadonlyMap<string, PickedCandidate>>(
+		() => new Map(),
+	)
 	const [recentEntities, setRecentEntities] = useState<readonly EntitySelection[]>([])
 	const [recentContexts, setRecentContexts] = useState<readonly RecentContextPreset[]>([])
 
@@ -98,8 +103,8 @@ function PermissionsManager() {
 	}>()
 	const [saveNotice, setSaveNotice] = useState<string>()
 
-	const overviewQuery = workspaceOverviewQuery.useQuery({ refresh, locale })
-	const actionsQuery = allActionsQuery.useQuery({ refresh, locale })
+	const overviewQuery = workspaceOverviewQuery.useQuery({ refresh, locale: requestedLocale })
+	const actionsQuery = allActionsQuery.useQuery({ refresh, locale: requestedLocale })
 
 	const overview = overviewQuery.data
 	const baselineRoles = overview?.roles ?? EMPTY_ROLES
@@ -113,9 +118,10 @@ function PermissionsManager() {
 	)
 	const roleNameMap = useMemo(() => buildRoleNameMap(baselineRoles, draft), [baselineRoles, draft])
 	const pendingCount = useMemo(() => countStagedChanges(draft), [draft])
+	const [draftRevision, setDraftRevision] = useState<number>()
 	const diffItems = useMemo(
-		() => (pendingCount > 0 ? describeStagedChanges(draft, roleNameMap) : []),
-		[draft, roleNameMap, pendingCount],
+		() => (pendingCount > 0 ? describeStagedChanges(draft, roleNameMap, locale) : []),
+		[draft, roleNameMap, pendingCount, locale],
 	)
 	const groupedDiffs = useMemo(() => {
 		const groups = new Map<string, StagedDiffItem[]>()
@@ -140,6 +146,13 @@ function PermissionsManager() {
 		const fallback = topRanked ?? projectedRoles.find((r) => r.isBase) ?? projectedRoles[0]
 		return fallback?.ref
 	}, [selection, projectedRoles])
+	const subjectCandidate = useLocalizedCandidate(
+		activeSelection?.kind === 'subject' ? subjectPicks.get(activeSelection.subjectKey) : undefined,
+	)
+	const subjectLabels =
+		subjectCandidate?.kind === 'subject'
+			? { [subjectCandidate.subjectKey]: subjectCandidate.label }
+			: {}
 
 	const selectEntity = useCallback((next: EntitySelection) => {
 		setSelection(next)
@@ -159,7 +172,7 @@ function PermissionsManager() {
 			const normalized = normalizeSelector(selector)
 			if (normalized.length === 0) return
 			const key = selectorKey(normalized)
-			const cleanLabel = label.trim() || scopeText(normalized, scopeMap)
+			const cleanLabel = label.trim() || scopeText(normalized, scopeMap, locale)
 			setRecentContexts((prev) =>
 				[
 					{ label: cleanLabel, selector: normalized },
@@ -167,7 +180,7 @@ function PermissionsManager() {
 				].slice(0, MAX_RECENT_CONTEXTS),
 			)
 		},
-		[scopeMap],
+		[scopeMap, locale],
 	)
 
 	// Sync Workbench document dirty indicator
@@ -177,6 +190,16 @@ function PermissionsManager() {
 	}, [host.document, pendingCount])
 
 	const triggerRefresh = () => setRefresh((value) => value + 1)
+
+	const changeDraft = useCallback(
+		(next: StagingDraft) => {
+			setDraftRevision((current) =>
+				countStagedChanges(next) === 0 ? undefined : (current ?? policyRevision),
+			)
+			setDraft(next)
+		},
+		[policyRevision],
+	)
 
 	function toggleDiffGroup(targetLabel: string) {
 		setCollapsedDiffGroups((prev) => {
@@ -188,14 +211,14 @@ function PermissionsManager() {
 	}
 
 	function undoEntityChanges(items: readonly StagedDiffItem[]) {
-		setDraft((cur) => items.reduce((acc, item) => item.undo(acc), cur))
+		changeDraft(items.reduce((acc, item) => item.undo(acc), draft))
 	}
 
 	async function handleSave() {
 		if (!overview || saving) return
 		const changes = compileStagedChanges(draft, baselineRoles)
 		if (changes.length === 0) {
-			setDraft(createEmptyDraft())
+			changeDraft(createEmptyDraft())
 			return
 		}
 		setSaving(true)
@@ -203,7 +226,7 @@ function PermissionsManager() {
 		setSaveNotice(undefined)
 		try {
 			const result = await api.applyChangesDto({
-				expectedRevision: overview.status.policyRevision,
+				expectedRevision: draftRevision ?? overview.status.policyRevision,
 				changes,
 			})
 			if (result.ok) {
@@ -233,10 +256,13 @@ function PermissionsManager() {
 					}
 					return mapped
 				})
-				setDraft(createEmptyDraft())
+				changeDraft(createEmptyDraft())
 				setDiffOpen(false)
 				setCollapsedDiffGroups(new Set())
-				const message = `已保存 ${changes.length} 项变更（策略版本 v${result.value.policyRevision}）。`
+				const message = m.changes_saved(
+					{ length: changes.length, policyRevision: result.value.policyRevision },
+					{ locale },
+				)
 				setSaveNotice(message)
 				host.notify?.({ tone: 'success', message })
 				triggerRefresh()
@@ -247,18 +273,21 @@ function PermissionsManager() {
 				case 'REVISION_CONFLICT':
 					setSaveError({
 						conflict: true,
-						message: `策略已更新到版本 v${failure.currentRevision}，已保留你的草稿。请刷新基准数据后核对再保存。`,
+						message: m.revision_conflict({ currentRevision: failure.currentRevision }, { locale }),
 					})
 					break
 				case 'INVALID_POLICY':
 					setSaveError({
-						message: `策略校验失败（${failure.field}）：${failure.message}。已保留草稿，请修正后重试。`,
+						message: m.policy_validation_failed(
+							{ field: failure.field, message: failure.message },
+							{ locale },
+						),
 					})
 					break
 				case 'COMMIT_UNKNOWN':
 					setSaveError({
 						conflict: true,
-						message: '提交结果未知，已保留草稿。请先刷新核对哪些变更已经生效。',
+						message: m.save_result_unknown({}, { locale }),
 					})
 					break
 				case 'FORBIDDEN':
@@ -268,7 +297,7 @@ function PermissionsManager() {
 		} catch (caught) {
 			setSaveError({
 				conflict: true,
-				message: `${errorMessage(caught)}（已保留草稿）`,
+				message: m.error_draft_kept({ value1: errorMessage(caught, locale) }, { locale }),
 			})
 		} finally {
 			setSaving(false)
@@ -276,7 +305,7 @@ function PermissionsManager() {
 	}
 
 	function discardAll() {
-		setDraft(createEmptyDraft())
+		changeDraft(createEmptyDraft())
 		setDiffOpen(false)
 		setCollapsedDiffGroups(new Set())
 		setSaveError(undefined)
@@ -298,7 +327,7 @@ function PermissionsManager() {
 					style={{ flexShrink: 0 }}
 				>
 					<Group gap="xs" align="center" wrap="wrap">
-						<Title order={4}>权限</Title>
+						<Title order={4}>{m.permissions({}, { locale })}</Title>
 						{overview && (
 							<>
 								<Badge size="sm" variant="light" color="gray">
@@ -309,13 +338,15 @@ function PermissionsManager() {
 									variant="light"
 									color={overview.status.enforce ? 'green' : 'yellow'}
 								>
-									{overview.status.enforce ? '生效中' : '预演模式'}
+									{overview.status.enforce
+										? m.enforcing({}, { locale })
+										: m.preview_mode({}, { locale })}
 								</Badge>
 							</>
 						)}
 						{access.data && !writable && (
 							<Badge size="sm" variant="outline" color="gray">
-								当前会话只读
+								{m.session_read_only({}, { locale })}
 							</Badge>
 						)}
 					</Group>
@@ -327,8 +358,8 @@ function PermissionsManager() {
 								value={viewMode}
 								onChange={(val) => setViewMode(val === 'matrix' ? 'matrix' : 'editor')}
 								data={[
-									{ label: '编辑器', value: 'editor' },
-									{ label: '多组矩阵', value: 'matrix' },
+									{ label: m.editor({}, { locale }), value: 'editor' },
+									{ label: m.role_matrix({}, { locale }), value: 'matrix' },
 								]}
 							/>
 						)}
@@ -351,17 +382,21 @@ function PermissionsManager() {
 											color="orange"
 											onClick={() => setDiffOpen((v) => !v)}
 										>
-											{pendingCount} 项未保存更改
+											{pendingCount}
+											{' ' + m.unsaved_changes_suffix({}, { locale })}
 										</Button>
 									</Popover.Target>
 									<Popover.Dropdown>
 										<Stack gap="xs">
 											<Group justify="space-between" align="center">
 												<Text size="xs" fw={700}>
-													暂存变更预览 ({pendingCount} 项 · {groupedDiffs.length} 个对象)
+													{m.staged_change_preview(
+														{ changes: pendingCount, entities: groupedDiffs.length },
+														{ locale },
+													)}
 												</Text>
 												<Button size="compact-xs" variant="subtle" color="red" onClick={discardAll}>
-													放弃全部
+													{m.discard_all({}, { locale })}
 												</Button>
 											</Group>
 											<Divider />
@@ -403,7 +438,7 @@ function PermissionsManager() {
 																			color="gray"
 																			onClick={() => undoEntityChanges(items)}
 																		>
-																			撤销此对象
+																			{m.undo_entity_changes({}, { locale })}
 																		</Button>
 																	</Group>
 																	{!collapsed && (
@@ -435,10 +470,10 @@ function PermissionsManager() {
 																							style={{ flexShrink: 0 }}
 																						>
 																							{item.kind === 'add'
-																								? '新增'
+																								? m.added({}, { locale })
 																								: item.kind === 'remove'
-																									? '删除'
-																									: '修改'}
+																									? m.delete({}, { locale })
+																									: m.edit({}, { locale })}
 																						</Badge>
 																						<Text size="xs" c="dimmed" style={{ minWidth: 0 }}>
 																							{item.summary}
@@ -448,9 +483,12 @@ function PermissionsManager() {
 																						size="xs"
 																						variant="subtle"
 																						color="gray"
-																						title="撤销此项"
-																						aria-label={`撤销 ${item.summary}`}
-																						onClick={() => setDraft((cur) => item.undo(cur))}
+																						title={m.undo_change({}, { locale })}
+																						aria-label={m.undo_summary(
+																							{ summary: item.summary },
+																							{ locale },
+																						)}
+												onClick={() => changeDraft(item.undo(draft))}
 																					>
 																						<IconUndo size={12} />
 																					</ActionIcon>
@@ -475,7 +513,7 @@ function PermissionsManager() {
 									disabled={!overview}
 									onClick={() => void handleSave()}
 								>
-									保存变更
+									{m.save_changes({}, { locale })}
 								</Button>
 							</Group>
 						)}
@@ -493,7 +531,7 @@ function PermissionsManager() {
 										setExplainOpen(true)
 									}}
 								>
-									模拟测试
+									{m.simulate({}, { locale })}
 								</Button>
 								<Button
 									size="xs"
@@ -501,7 +539,7 @@ function PermissionsManager() {
 									leftSection={<IconTools size={13} />}
 									onClick={() => setMaintenanceOpen(true)}
 								>
-									范围与维护
+									{m.scope_maintenance({}, { locale })}
 								</Button>
 								<Button
 									size="xs"
@@ -512,7 +550,7 @@ function PermissionsManager() {
 										void access.refetch().catch(() => undefined)
 									}}
 								>
-									刷新
+									{m.refresh({}, { locale })}
 								</Button>
 							</>
 						)}
@@ -541,7 +579,7 @@ function PermissionsManager() {
 										triggerRefresh()
 									}}
 								>
-									刷新基准数据
+									{m.refresh_baseline({}, { locale })}
 								</Button>
 							)}
 						</Group>
@@ -589,10 +627,14 @@ function PermissionsManager() {
 										selectEntity(next)
 										setViewMode('editor')
 									}}
-									onDraftChange={setDraft}
-									onSubjectLabel={(key, label) =>
-										setSubjectLabels((prev) => ({ ...prev, [key]: label }))
-									}
+									onDraftChange={changeDraft}
+									onSubjectPick={(picked) => {
+										const { candidate } = picked
+										if (candidate.kind === 'subject')
+											setSubjectPicks((previous) =>
+												new Map(previous).set(candidate.subjectKey, picked),
+											)
+									}}
 								/>
 
 								{activeSelection ? (
@@ -610,7 +652,7 @@ function PermissionsManager() {
 										subjectLabels={subjectLabels}
 										recentContexts={recentContexts}
 										onUseContext={handleUseContext}
-										onDraftChange={setDraft}
+										onDraftChange={changeDraft}
 										onSelect={selectEntity}
 										onRefresh={triggerRefresh}
 										onOpenExplain={(subjectKey) => {
@@ -621,7 +663,7 @@ function PermissionsManager() {
 								) : (
 									<Paper withBorder p="lg" style={{ flex: 1 }}>
 										<Text size="sm" c="dimmed">
-											从左侧选择一个角色或主体开始编辑权限策略。
+											{m.select_entity_prompt({}, { locale })}
 										</Text>
 									</Paper>
 								)}
@@ -637,7 +679,7 @@ function PermissionsManager() {
 								refresh={refresh}
 								recentContexts={recentContexts}
 								onUseContext={handleUseContext}
-								onDraftChange={setDraft}
+							onDraftChange={changeDraft}
 							/>
 						)}
 

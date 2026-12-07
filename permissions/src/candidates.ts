@@ -1,12 +1,14 @@
 import { parsePluginDefinitionAddress, type Context } from '@pluxel/core'
-import { formatScopeId, parseScopeId, type PermissionEngine } from '@pluxel/services/permissions'
+import type { PermissionEngine, ScopeCatalogEntry } from '@pluxel/services/permissions'
 import { parseAction } from './catalog.ts'
 import type {
 	PermissionCandidate,
 	PermissionCandidateQuery,
 	PermissionCandidates,
-	PermissionCandidateSearchInput,
 	PermissionCandidateSource,
+	PermissionCandidateSourceResult,
+	PermissionScopeCandidate,
+	PermissionSubjectCandidate,
 } from './contracts.ts'
 import { fields, integer, textKey } from './input.ts'
 
@@ -21,7 +23,7 @@ interface Registration {
 }
 
 function candidateQuery(
-	input: PermissionCandidateSearchInput,
+	input: PermissionCandidateQuery,
 	scopes: PermissionEngine.Scopes,
 ): PermissionCandidateQuery {
 	if (input?.kind !== 'subject' && input?.kind !== 'scope')
@@ -29,8 +31,8 @@ function candidateQuery(
 	fields(
 		input,
 		input.kind === 'scope'
-			? ' kind scopeId definition key query limit action scopes '
-			: ' kind query limit action scopes ',
+			? ' kind scopeId query limit action scopes locale '
+			: ' kind query limit action scopes locale ',
 		'permission candidate search',
 	)
 	const { query } = input
@@ -42,47 +44,27 @@ function candidateQuery(
 	const action = input.action
 	if (action !== undefined) fields(action, ' definition action ', 'permission candidate action')
 	if (input.scopes !== undefined) scopes.contextFromDto('workbench', input.scopes)
+	const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
 	const options = {
 		query: query.trim(),
 		limit,
+		...(locale !== undefined ? { locale } : {}),
 		action: action && {
 			definition: parsePluginDefinitionAddress(action.definition),
 			action: parseAction(action.action),
 		},
 		scopes: input.scopes,
 	}
-	if (input.kind === 'subject') return { kind: 'subject', ...options }
-	const hasScopeId = 'scopeId' in input && input.scopeId !== undefined
-	let targetScopeId: string
-	if (hasScopeId) {
-		if ('definition' in input || 'key' in input) {
-			throw new TypeError('scopeId cannot be combined with definition or key')
-		}
-		const parsed = parseScopeId(input.scopeId)
-		targetScopeId = formatScopeId(parsed.definition, parsed.key)
-	} else {
-		if ('scopeId' in input) {
-			throw new TypeError('scopeId must be defined when provided')
-		}
-		const key = textKey(input.key, 'scope key')
-		targetScopeId = formatScopeId(input.definition, key)
-	}
-	const entry = scopes.scope(targetScopeId)
-	if (!entry) throw new TypeError(`Unknown permission scope: ${targetScopeId}`)
-	return {
-		kind: 'scope',
-		scopeId: entry.scopeId,
-		...(entry.definition !== undefined ? { definition: entry.definition } : {}),
-		key: entry.key,
-		...options,
-	}
+	return input.kind === 'subject'
+		? { kind: 'subject', ...options }
+		: { kind: 'scope', scopeId: textKey(input.scopeId, 'scopeId'), ...options }
 }
 
 async function readSource(
 	registration: Registration,
 	query: PermissionCandidateQuery,
 	context: SearchContext,
-): Promise<PermissionCandidates | undefined> {
+): Promise<PermissionCandidateSourceResult | undefined> {
 	const signal = AbortSignal.any([context.signal, registration.signal])
 	if (signal.aborted) return undefined
 	try {
@@ -90,31 +72,40 @@ async function readSource(
 			principal: context.principal,
 			signal,
 		})
-		return signal.aborted ? undefined : result
+		if (signal.aborted) return undefined
+		fields(result, ' items hint ', 'permission candidate result')
+		if (!Array.isArray(result.items)) throw new TypeError('Candidate items must be an array')
+		return result
 	} catch (error) {
 		if (!signal.aborted) throw error
 		return undefined
 	}
 }
 
-function candidateIdentity(
-	item: PermissionCandidate,
-	query: PermissionCandidateQuery,
-	scopes: PermissionEngine.Scopes,
-): string {
-	if (query.kind === 'subject' && item.kind === 'subject')
-		return textKey(item.subjectKey, 'candidate subject key')
-	if (query.kind === 'scope' && item.kind === 'scope') {
-		const itemScopeId = formatScopeId(item.definition, item.key)
-		if (itemScopeId === query.scopeId) {
-			return scopes.resource(
-				item.definition !== undefined
-					? { definition: item.definition, key: item.key, value: item.value }
-					: { key: item.key, value: item.value },
-			).value
-		}
+function readCandidate(
+	item: PermissionSubjectCandidate | PermissionScopeCandidate,
+	scope: ScopeCatalogEntry | undefined,
+): PermissionCandidate {
+	fields(
+		item,
+		scope ? ' value label description ' : ' subjectKey label description ',
+		'permission candidate',
+	)
+	const label = textKey(item.label, 'candidate label')
+	const display =
+		item.description === undefined
+			? { label }
+			: { label, description: textKey(item.description, 'candidate description') }
+	if (scope) {
+		const value = textKey(item.value, 'candidate scope value')
+		scope.codec.decodeText(value)
+		return { kind: 'scope', scopeId: scope.scopeId, value, ...display }
 	}
-	throw new TypeError('Permission candidate does not match the requested dimension')
+	return {
+		kind: 'subject',
+		subjectKey: textKey(item.subjectKey, 'candidate subject key'),
+		...display,
+	}
 }
 
 /** Registrations belong to one Permissions generation and their registering callers. */
@@ -146,11 +137,15 @@ export class CandidateDirectory {
 	}
 
 	async search(
-		input: PermissionCandidateSearchInput,
+		input: PermissionCandidateQuery,
 		context: SearchContext,
 		scopes: PermissionEngine.Scopes,
 	): Promise<PermissionCandidates> {
 		const query = candidateQuery(input, scopes)
+		const scope = query.kind === 'scope' ? scopes.scope(query.scopeId) : undefined
+		if (query.kind === 'scope' && !scope) {
+			throw new TypeError(`Unknown permission scope: ${query.scopeId}`)
+		}
 		const sources = [...this.sources]
 		const found = await Promise.all(
 			sources.map((registration) => readSource(registration, query, context)),
@@ -166,26 +161,11 @@ export class CandidateDirectory {
 				hint = textKey(result.hint, 'candidate hint')
 			for (const item of result.items.slice(0, query.limit)) {
 				if (items.length >= query.limit) break
-				const identity = candidateIdentity(item, query, scopes)
+				const candidate = readCandidate(item, scope)
+				const identity = candidate.kind === 'subject' ? candidate.subjectKey : candidate.value
 				if (identities.has(identity)) continue
 				identities.add(identity)
-				const display = {
-					label: textKey(item.label, 'candidate label'),
-					...(item.description !== undefined && {
-						description: textKey(item.description, 'candidate description'),
-					}),
-				}
-				items.push(
-					item.kind === 'subject' || query.kind === 'subject'
-						? { kind: 'subject', subjectKey: identity, ...display }
-						: {
-								kind: 'scope',
-								...(query.definition !== undefined ? { definition: query.definition } : {}),
-								key: query.key,
-								value: identity,
-								...display,
-							},
-				)
+				items.push(candidate)
 			}
 		}
 		return { items, ...(hint !== undefined && { hint }) }

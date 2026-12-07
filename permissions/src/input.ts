@@ -2,14 +2,14 @@ import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@
 import {
 	createContext,
 	parseScopeId,
-	type ActionDef,
-	type ActionPatternDef,
 	type Perm,
 	type PermissionEngine,
 } from '@pluxel/services/permissions'
 import { parseAction, parsePattern } from './catalog.ts'
 import type {
+	PermissionAddress,
 	PermissionEffect,
+	PermissionGrantTarget,
 	PermissionOwner,
 	PermissionRequest,
 	PermissionScopeFilter,
@@ -131,125 +131,64 @@ export function resolveScopeFilter(
 	scopes: PermissionEngine.Scopes,
 	input: PermissionScopeFilter,
 ): PermissionScopeResource {
-	const hasScope = 'scope' in input && input.scope !== undefined
-	const hasScopeId = 'scopeId' in input && input.scopeId !== undefined
-	if (hasScope) {
-		if ('scopeId' in input || 'definition' in input || 'key' in input || 'value' in input) {
-			throw new TypeError('scope cannot be combined with scopeId, definition, key, or value')
+	if ('scope' in input) {
+		if ('scopeId' in input || 'value' in input) {
+			throw new TypeError('scope cannot be combined with scopeId or value')
 		}
 		const probe = createContext('scope', { scopes: [input.scope] })
 		scopes.contextValues(probe)
-		const [resource] = probe.toScopes()
-		return scopes.resource(resource!)
+		return scopes.resource(probe.toScopes()[0]!)
 	}
-	if (hasScopeId) {
-		if ('scope' in input || 'definition' in input || 'key' in input) {
-			throw new TypeError('scopeId cannot be combined with scope, definition, or key')
-		}
-		const parsed = parseScopeId(input.scopeId)
-		return scopes.resource(
-			parsed.definition !== undefined
-				? { definition: parsed.definition, key: parsed.key, value: input.value }
-				: { key: parsed.key, value: input.value },
-		)
-	}
-	if ('scope' in input || 'scopeId' in input) {
-		throw new TypeError('scope or scopeId must be defined when provided')
-	}
+	const { definition, key } = parseScopeId(input.scopeId)
 	return scopes.resource(
-		input.definition !== undefined
-			? { definition: input.definition, key: input.key, value: input.value }
-			: { key: input.key, value: input.value },
+		definition !== undefined
+			? { definition, key, value: input.value }
+			: { key, value: input.value },
 	)
 }
 
-export function parseActionDef(value: unknown): {
+export function resolveActionAddress({ definition, action }: PermissionAddress): {
 	readonly definitionKey: string
 	readonly name: string
 } {
-	fields(value, ' definition action description defaultEffect scopes ', 'permission action')
-	const def = value as ActionDef
 	return {
-		definitionKey: definitionKey(def.definition),
-		name: parseAction(def.action),
+		definitionKey: definitionKey(definition),
+		name: parseAction(action),
 	}
 }
 
-export function parseGrantTargetDef(target: unknown): {
+export function parseGrantTarget(target: PermissionGrantTarget): {
 	readonly definitionKey: string
 	readonly pattern: string
 } {
 	if (!target || typeof target !== 'object') {
-		throw new TypeError('Grant target must be an ActionDef or ActionPatternDef')
+		throw new TypeError('Grant target must be an action declaration or a pattern address')
 	}
 	if ('pattern' in target && !('action' in target)) {
 		fields(target, ' definition pattern ', 'grant target')
-		const def = target as ActionPatternDef
 		return {
-			definitionKey: definitionKey(def.definition),
-			pattern: parsePattern(def.pattern),
+			definitionKey: definitionKey(target.definition),
+			pattern: parsePattern(target.pattern),
 		}
 	}
 	if ('action' in target && !('pattern' in target)) {
-		const { definitionKey: defKey, name } = parseActionDef(target)
+		fields(
+			target,
+			' definition action label description defaultEffect scopes ',
+			'permission action',
+		)
+		const { definitionKey: defKey, name } = resolveActionAddress(target)
 		return { definitionKey: defKey, pattern: name }
 	}
-	throw new TypeError('Grant target must be an ActionDef or ActionPatternDef')
+	throw new TypeError('Grant target must be an action declaration or a pattern address')
 }
 
-export function resolveActionTarget(input: {
-	readonly definition?: unknown
-	readonly action?: unknown
-}): { readonly definitionKey: string; readonly name: string } {
-	if (typeof input.action === 'object' && input.action !== null) {
-		if ('definition' in input && input.definition !== undefined) {
-			throw new TypeError('definition cannot be combined with an ActionDef target')
-		}
-		return parseActionDef(input.action)
-	}
-	return {
-		definitionKey: definitionKey(input.definition),
-		name: parseAction(input.action),
-	}
-}
-
-export function resolveBatchActionTarget(entry: unknown): {
-	readonly definitionKey: string
-	readonly name: string
-} {
-	if (!entry || typeof entry !== 'object') {
-		throw new TypeError('permission address must be an object')
-	}
-	if (
-		'action' in entry &&
-		typeof (entry as { action?: unknown }).action === 'object' &&
-		(entry as { action?: unknown }).action !== null
-	) {
-		fields(entry, ' action ', 'permission address')
-		return parseActionDef((entry as { action: unknown }).action)
-	}
-	if ('description' in entry || 'defaultEffect' in entry || 'scopes' in entry) {
-		return parseActionDef(entry)
-	}
-	fields(entry, ' definition action ', 'permission address')
-	const address = entry as { definition: unknown; action: unknown }
-	return {
-		definitionKey: definitionKey(address.definition),
-		name: parseAction(address.action),
-	}
-}
-
-export function decisionContextDto(
+export function decisionContext(
 	scopes: PermissionEngine.Scopes,
-	input: PermissionSubjectRequest,
+	input: Perm.Context | PermissionSubjectRequest,
 ): Perm.Context {
-	requirePlainObject(input, 'request')
-	const keys = Reflect.ownKeys(input)
-	for (let i = 0; i < keys.length; i++) {
-		const key = keys[i]
-		if (key !== 'subjectKey' && key !== 'scopes' && key !== 'signal')
-			throw new TypeError(`Unexpected request field: ${String(key)}`)
-	}
+	if (isNativeContext(input)) return input
+	fields(input, ' subjectKey scopes signal ')
 	const resources = normalizeScopeInputs(scopes, input.subjectKey, input.scopes)
 	return scopes.contextFromDto(input.subjectKey, resources, input.signal)
 }
@@ -264,8 +203,7 @@ export function requestKeys(
 			throw new TypeError('context cannot be combined with subjectKey, scopes or signal')
 		return contextKeys(scopes, input.context!)
 	}
-	const resources = normalizeScopeInputs(scopes, input.subjectKey, input.scopes)
-	return contextKeys(scopes, scopes.contextFromDto(input.subjectKey, resources, input.signal))
+	return contextKeys(scopes, decisionContext(scopes, input))
 }
 
 export function compareText(a: string, b: string): number {

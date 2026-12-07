@@ -6,15 +6,15 @@ import type {
 	PermissionApplyReceipt,
 	PermissionBatchExplainResult,
 	PermissionCandidates,
-	PermissionCandidateSearchInput,
+	PermissionCandidateQuery,
 	PermissionCatalogPage,
 	PermissionEditError,
 	PermissionEditReceipt,
 	PermissionExplanation,
 	PermissionGrant,
-	PermissionGrantTargetDef,
 	PermissionMembership,
 	PermissionOwnerPolicy,
+	PermissionPatternAddress,
 	PermissionPolicyPage,
 	PermissionPolicySubject,
 	PermissionRole,
@@ -42,11 +42,9 @@ type Input<M extends keyof Permissions> = NonNullable<
 type ScopeDto<T> = T extends { readonly selector?: unknown }
 	? Omit<T, 'selector'> & { readonly selector?: SerializedScopeSelector }
 	: T
-type WirePolicyChange<T> = T extends { readonly target: PermissionGrantTargetDef }
-	? never
-	: T extends { readonly selector?: unknown }
-		? Omit<T, 'selector' | 'target'> & { readonly selector?: SerializedScopeSelector }
-		: T
+type WirePolicyChange<T> = T extends { readonly target: unknown }
+	? Omit<ScopeDto<T>, 'target'> & { readonly target: PermissionPatternAddress }
+	: ScopeDto<T>
 export type PolicyChangeDto = WirePolicyChange<PolicyChange>
 export type PermissionTestInput = PermissionAddress & PermissionWireRequest
 export type PermissionBatchTestInput = PermissionWireRequest & {
@@ -59,7 +57,7 @@ export type PermissionClearScopeDtoInput = PermissionScopeWireFilter & {
 
 export interface PermissionsWorkbenchApi extends RpcTarget {
 	accessDto(): Readonly<{ writable: boolean; candidates?: true }>
-	searchCandidatesDto(input: PermissionCandidateSearchInput): Promise<PermissionCandidates>
+	searchCandidatesDto(input: PermissionCandidateQuery): Promise<PermissionCandidates>
 	workspaceOverviewDto(input?: Input<'getWorkspaceOverview'>): Promise<PermissionWorkspaceOverview>
 	ownerPolicyDto(input: Input<'getOwnerPolicy'>): Promise<PermissionOwnerPolicy>
 	listPolicySubjectsDto(

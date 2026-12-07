@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	ActionIcon,
 	Alert,
@@ -22,7 +23,6 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import type {
 	PermissionAction,
-	PermissionCandidate,
 	PermissionMembership,
 	PermissionOwnerPolicy,
 	PermissionRoleOverview,
@@ -33,7 +33,12 @@ import type {
 import { CandidateInput } from './candidate-input.tsx'
 import { ExpiryBadgePicker, ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
 import { ClientPaginationBar, GrantTable } from './grant-table.tsx'
-import { managerScope, ownerPolicyQuery, roleMembersQuery } from './manager.scope.ts'
+import {
+	usePermissionLocale,
+	managerScope,
+	ownerPolicyQuery,
+	roleMembersQuery,
+} from './manager.scope.ts'
 import { QuickAddBar } from './quick-add-bar.tsx'
 import { ContextChipsEditor, ScopeInput, type RecentContextPreset } from './scope-input.tsx'
 import {
@@ -120,13 +125,14 @@ export function EntityEditor({
 	onRefresh(): void
 	onOpenExplain(subjectKey: string): void
 }) {
+	const locale = usePermissionLocale()
 	if (selection.kind === 'new-role') {
 		const role = roles.find((r) => r.refId === selection.ref)
 		if (!role) {
 			return (
 				<Paper withBorder p="lg" style={{ flex: 1 }}>
 					<Text size="sm" c="dimmed">
-						未找到该新建角色，请从左侧选择其他实体。
+						{m.draft_role_missing({}, { locale })}
 					</Text>
 				</Paper>
 			)
@@ -213,6 +219,7 @@ function ExistingEntityEditor({
 	onRefresh(): void
 	onOpenExplain(subjectKey: string): void
 }) {
+	const locale = usePermissionLocale()
 	const policyQuery = ownerPolicyQuery.useQuery({ refresh, owner: selection })
 
 	if (selection.kind === 'role') {
@@ -222,7 +229,7 @@ function ExistingEntityEditor({
 			return (
 				<Paper withBorder p="lg" style={{ flex: 1 }}>
 					<Text size="sm" c="dimmed">
-						未找到角色 #{selection.roleId}。
+						{m.role_not_found({ roleId: selection.roleId }, { locale })}
 					</Text>
 				</Paper>
 			)
@@ -308,6 +315,7 @@ function RoleWorkspace({
 	onDraftChange(next: StagingDraft): void
 	onSelect(selection: EntitySelection): void
 }) {
+	const locale = usePermissionLocale()
 	const [subTab, setSubTab] = useState<'grants' | 'members'>('grants')
 	const [copyOpen, setCopyOpen] = useState(false)
 	const [copyTargetKey, setCopyTargetKey] = useState<string | null>(null)
@@ -427,7 +435,7 @@ function RoleWorkspace({
 					{isRemoved && role.roleId !== null && (
 						<Alert color="red" py={6} px="xs">
 							<Group justify="space-between" align="center">
-								<Text size="xs">此角色已标记为待删除，保存后将移除其所有规则和成员绑定。</Text>
+								<Text size="xs">{m.role_pending_deletion({}, { locale })}</Text>
 								<Button
 									size="compact-xs"
 									variant="light"
@@ -435,7 +443,7 @@ function RoleWorkspace({
 									leftSection={<IconUndo size={12} />}
 									onClick={() => onDraftChange(undoDeleteRole(draft, role.roleId!))}
 								>
-									撤销删除
+									{m.undo_delete({}, { locale })}
 								</Button>
 							</Group>
 						</Alert>
@@ -445,7 +453,7 @@ function RoleWorkspace({
 						<Group align="end" gap="xs" wrap="wrap" style={{ flex: 1, minWidth: 220 }}>
 							<TextInput
 								size="xs"
-								label="角色名称"
+								label={m.role_name({}, { locale })}
 								value={role.name}
 								readOnly={!canEdit}
 								onChange={({ currentTarget }) => updateRoleFields({ name: currentTarget.value })}
@@ -453,19 +461,19 @@ function RoleWorkspace({
 							/>
 							{role.isBase ? (
 								<Badge size="md" variant="outline" color="gray" mb={5}>
-									常驻基础组（Rank 锁定为空）
+									{m.base_role_rank({}, { locale })}
 								</Badge>
 							) : (
 								<Group align="end" gap={6} wrap="nowrap">
 									<NumberInput
 										size="xs"
-										label="职级 Rank"
+										label={m.role_rank({}, { locale })}
 										w={78}
 										min={0}
 										allowDecimal={false}
 										disabled={!canEdit || role.rank === null}
 										value={role.rank ?? ''}
-										placeholder="无"
+										placeholder={m.none({}, { locale })}
 										onChange={(val) => {
 											if (typeof val === 'number' && Number.isSafeInteger(val) && val >= 0) {
 												updateRoleFields({ rank: val })
@@ -475,7 +483,7 @@ function RoleWorkspace({
 									<Checkbox
 										size="xs"
 										mb={6}
-										label="无职级"
+										label={m.unranked({}, { locale })}
 										disabled={!canEdit}
 										checked={role.rank === null}
 										onChange={({ currentTarget }) =>
@@ -486,8 +494,8 @@ function RoleWorkspace({
 							)}
 							<TextInput
 								size="xs"
-								label="备注"
-								placeholder="角色用途说明（可选）"
+								label={m.note({}, { locale })}
+								placeholder={m.role_purpose_placeholder({}, { locale })}
 								value={role.description ?? ''}
 								readOnly={!canEdit}
 								onChange={({ currentTarget }) =>
@@ -512,21 +520,21 @@ function RoleWorkspace({
 											<Button
 												size="xs"
 												variant="default"
-												title="复制全部直接规则到另一个角色"
+												title={m.copy_all_direct_rules({}, { locale })}
 												leftSection={<IconCopy size={12} />}
 												onClick={() => setCopyOpen((v) => !v)}
 											>
-												复制权限
+												{m.copy_permissions({}, { locale })}
 											</Button>
 										</Popover.Target>
 										<Popover.Dropdown>
 											<Stack gap="xs">
 												<Text size="xs" fw={600}>
-													复制全部直接规则到目标角色
+													{m.copy_direct_rules_to_role({}, { locale })}
 												</Text>
 												<Select
 													size="xs"
-													placeholder="选择目标角色"
+													placeholder={m.select_target_role({}, { locale })}
 													searchable
 													comboboxProps={{ withinPortal: false }}
 													data={copyTargets}
@@ -539,14 +547,14 @@ function RoleWorkspace({
 														variant="default"
 														onClick={() => setCopyOpen(false)}
 													>
-														取消
+														{m.cancel({}, { locale })}
 													</Button>
 													<Button
 														size="compact-xs"
 														disabled={!copyTargetKey}
 														onClick={() => copyTargetKey && copyAllGrantsTo(copyTargetKey)}
 													>
-														复制
+														{m.copy({}, { locale })}
 													</Button>
 												</Group>
 											</Stack>
@@ -568,7 +576,7 @@ function RoleWorkspace({
 											}
 										}}
 									>
-										删除角色
+										{m.delete_role({}, { locale })}
 									</Button>
 								)}
 							</Group>
@@ -580,11 +588,11 @@ function RoleWorkspace({
 						<Group gap="md" align="center" wrap="wrap">
 							<Group gap={6} align="center" wrap="wrap" style={{ flex: 1, minWidth: 220 }}>
 								<Text size="xs" c="dimmed" fw={500}>
-									继承自:
+									{m.inherits_from_label({}, { locale })}
 								</Text>
 								{role.parents.length === 0 ? (
 									<Text size="xs" c="dimmed">
-										无
+										{m.none({}, { locale })}
 									</Text>
 								) : (
 									<Group
@@ -600,7 +608,9 @@ function RoleWorkspace({
 											const parentRole = roles.find((r) => r.key === pk)
 											const label =
 												roleNameMap.get(pk) ??
-												(parentRef.kind === 'role' ? `角色 #${parentRef.roleId}` : parentRef.ref)
+												(parentRef.kind === 'role'
+													? m.role_number({ roleId: parentRef.roleId }, { locale })
+													: parentRef.ref)
 											return (
 												<Badge
 													key={pk}
@@ -615,7 +625,7 @@ function RoleWorkspace({
 																size={14}
 																variant="transparent"
 																color="indigo"
-																aria-label={`移除父角色 ${label}`}
+																aria-label={m.remove_parent_role({ label }, { locale })}
 																onClick={(event) => {
 																	event.stopPropagation()
 																	setParents(role.parents.filter((p) => roleRefKey(p) !== pk))
@@ -639,8 +649,8 @@ function RoleWorkspace({
 									<Select
 										size="xs"
 										w={165}
-										placeholder="+ 添加父角色"
-										aria-label="添加继承父角色"
+										placeholder={m.add_parent_role({}, { locale })}
+										aria-label={m.add_inherited_role({}, { locale })}
 										searchable
 										limit={50}
 										data={addableParentOptions}
@@ -657,7 +667,7 @@ function RoleWorkspace({
 							{childRoles.length > 0 && (
 								<Group gap={6} align="center" wrap="wrap">
 									<Text size="xs" c="dimmed" fw={500}>
-										被继承于:
+										{m.inherited_by_label({}, { locale })}
 									</Text>
 									{childRoles.length <= 4 ? (
 										childRoles.map((child) => (
@@ -689,13 +699,16 @@ function RoleWorkspace({
 													style={{ textTransform: 'none', cursor: 'pointer' }}
 													onClick={() => setChildrenPopoverOpen((v) => !v)}
 												>
-													被 {childRoles.length} 个角色继承 ▾
+													{m.inherited_by_count({ count: childRoles.length }, { locale })}
 												</Badge>
 											</Popover.Target>
 											<Popover.Dropdown>
 												<Stack gap={6}>
 													<Text size="xs" fw={600}>
-														继承自「{role.name}」的子角色 ({childRoles.length})
+														{m.child_roles_heading(
+															{ name: role.name, count: childRoles.length },
+															{ locale },
+														)}
 													</Text>
 													<ScrollArea.Autosize mah={220}>
 														<Group gap={4} wrap="wrap">
@@ -731,9 +744,14 @@ function RoleWorkspace({
 						<Alert color="yellow" py={5} px="xs">
 							<Group justify="space-between" align="center" gap="xs" wrap="wrap">
 								<Text size="xs">
-									父组「{rankWarning.parentName}」的 Rank ({rankWarning.maxParentRank})
-									高于或等于当前角色（{role.rank === null ? '无职级' : `R${role.rank}`}
-									），裁决时父组规则会覆盖当前角色。
+									{m.parent_role_priority(
+										{
+											parent: rankWarning.parentName,
+											parentRank: rankWarning.maxParentRank,
+											rank: role.rank === null ? m.unranked({}, { locale }) : `R${role.rank}`,
+										},
+										{ locale },
+									)}
 								</Text>
 								{canEdit && (
 									<Button
@@ -742,7 +760,8 @@ function RoleWorkspace({
 										color="yellow"
 										onClick={() => updateRoleFields({ rank: rankWarning.suggestedRank })}
 									>
-										提升 Rank 至 {rankWarning.suggestedRank}
+										{m.raise_rank_to({}, { locale }) + ' '}
+										{rankWarning.suggestedRank}
 									</Button>
 								)}
 							</Group>
@@ -756,13 +775,22 @@ function RoleWorkspace({
 								value={subTab}
 								onChange={(v) => setSubTab(v === 'members' ? 'members' : 'grants')}
 								data={[
-									{ label: `权限规则 (${projected.directGrants.length})`, value: 'grants' },
-									{ label: `成员绑定 (${projected.memberships.length})`, value: 'members' },
+									{
+										label: m.rule_count_tab({ length: projected.directGrants.length }, { locale }),
+										value: 'grants',
+									},
+									{
+										label: m.membership_count_tab(
+											{ length: projected.memberships.length },
+											{ locale },
+										),
+										value: 'members',
+									},
 								]}
 							/>
 							{baselinePolicy?.truncated && (
 								<Badge size="xs" color="yellow" variant="light">
-									部分结果已截断
+									{m.results_truncated({}, { locale })}
 								</Badge>
 							)}
 						</Group>
@@ -852,6 +880,7 @@ function RoleMembersSection({
 	onDraftChange(next: StagingDraft): void
 	onSelectSubject(subjectKey: string): void
 }) {
+	const locale = usePermissionLocale()
 	const [subjectKey, setSubjectKey] = useState('')
 	const [selector, setSelector] = useState<SerializedScopeSelector>([])
 	const [expiryPreset, setExpiryPreset] = useState('permanent')
@@ -865,7 +894,7 @@ function RoleMembersSection({
 
 	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
 
-	const hasTemporary = memberships.some((m) => m.expiresAt !== null)
+	const hasTemporary = memberships.some((membership) => membership.expiresAt !== null)
 	useEffect(() => {
 		if (!hasTemporary) return
 		const timer = setInterval(() => setNow(Date.now()), 5_000)
@@ -884,7 +913,7 @@ function RoleMembersSection({
 			return row.selector.some(
 				(t) =>
 					t.key.toLowerCase().includes(needle) ||
-					scopeText([t], scopeMap).toLowerCase().includes(needle) ||
+					scopeText([t], scopeMap, locale).toLowerCase().includes(needle) ||
 					t.values.some((v) => v.toLowerCase().includes(needle)),
 			)
 		})
@@ -903,7 +932,7 @@ function RoleMembersSection({
 		const trimmed = subjectKey.trim()
 		if (!trimmed) return
 		try {
-			const expiresAt = resolveExpirySelection(expiryPreset, customMinutes)
+			const expiresAt = resolveExpirySelection(expiryPreset, customMinutes, locale)
 			onDraftChange(
 				stageAddMembership(draft, {
 					subjectKey: trimmed,
@@ -915,7 +944,7 @@ function RoleMembersSection({
 			setSubjectKey('')
 			setSelector([])
 		} catch (caught) {
-			setError(errorMessage(caught))
+			setError(errorMessage(caught, locale))
 		}
 	}
 
@@ -948,14 +977,16 @@ function RoleMembersSection({
 				<Alert color="yellow" py={6} px="xs">
 					<Stack gap={6}>
 						<Group justify="space-between" align="center" gap="xs" wrap="wrap">
-							<Text size="xs">该角色成员数量超过单次快照上限，部分成员未载入本地列表。</Text>
+							<Text size="xs">{m.members_snapshot_truncated({}, { locale })}</Text>
 							<Button
 								size="compact-xs"
 								variant={serverMembersOpen ? 'filled' : 'light'}
 								color="yellow"
 								onClick={() => setServerMembersOpen((v) => !v)}
 							>
-								{serverMembersOpen ? '收起服务端分页' : '服务端分页浏览'}
+								{serverMembersOpen
+									? m.close_server_pagination({}, { locale })
+									: m.server_pagination({}, { locale })}
 							</Button>
 						</Group>
 						{serverMembersOpen && (
@@ -977,18 +1008,18 @@ function RoleMembersSection({
 				<Paper withBorder p="xs" radius="sm">
 					<Stack gap="xs">
 						<Text size="xs" fw={600}>
-							添加成员到此角色
+							{m.add_members_to_role({}, { locale })}
 						</Text>
 						<Group align="start" gap="xs" wrap="wrap">
 							<Box style={{ flex: 1, minWidth: 220 }}>
 								<CandidateInput
 									size="xs"
-									placeholder="输入或搜索主体键..."
+									placeholder={m.search_subject_key({}, { locale })}
 									required={false}
 									value={subjectKey}
 									filter={{ kind: 'subject' }}
 									onChange={setSubjectKey}
-									onPick={(c: PermissionCandidate) => {
+									onPick={({ candidate: c }) => {
 										if (c.kind === 'subject') setSubjectKey(c.subjectKey)
 									}}
 								/>
@@ -1005,12 +1036,12 @@ function RoleMembersSection({
 								disabled={!subjectKey.trim()}
 								onClick={addMember}
 							>
-								绑定成员
+								{m.bind_member({}, { locale })}
 							</Button>
 						</Group>
 						<Group gap="xs" align="center">
 							<Text size="xs" c="dimmed">
-								限定情境:
+								{m.restrict_context({}, { locale })}
 							</Text>
 							<ContextChipsEditor
 								value={selector}
@@ -1034,15 +1065,15 @@ function RoleMembersSection({
 				<TextInput
 					size="xs"
 					type="search"
-					placeholder="按主体键或情境筛选..."
+					placeholder={m.filter_subject_or_context({}, { locale })}
 					leftSection={<IconSearch size={13} />}
 					value={search}
 					onChange={({ currentTarget }) => setSearch(currentTarget.value)}
 					style={{ flex: 1, minWidth: 200, maxWidth: 320 }}
 				/>
 				<Text size="xs" c="dimmed">
-					共 {filteredMemberships.length} 条绑定
-					{needle ? `（全部 ${memberships.length} 条）` : ''}
+					{m.membership_result_count({ count: filteredMemberships.length }, { locale })}
+					{needle ? m.total_unfiltered_bindings({ length: memberships.length }, { locale }) : ''}
 				</Text>
 			</Group>
 
@@ -1050,11 +1081,11 @@ function RoleMembersSection({
 				<Table verticalSpacing={6} horizontalSpacing="xs" highlightOnHover>
 					<Table.Thead>
 						<Table.Tr>
-							<Table.Th>主体</Table.Th>
-							<Table.Th>情境</Table.Th>
-							<Table.Th w={130}>有效期</Table.Th>
+							<Table.Th>{m.subject({}, { locale })}</Table.Th>
+							<Table.Th>{m.context({}, { locale })}</Table.Th>
+							<Table.Th w={130}>{m.expiration({}, { locale })}</Table.Th>
 							<Table.Th w={90} ta="right">
-								操作
+								{m.actions({}, { locale })}
 							</Table.Th>
 						</Table.Tr>
 					</Table.Thead>
@@ -1063,7 +1094,9 @@ function RoleMembersSection({
 							<Table.Tr>
 								<Table.Td colSpan={4}>
 									<Text size="sm" c="dimmed" ta="center" py="md">
-										{memberships.length === 0 ? '暂无显式成员绑定。' : '没有匹配的成员绑定。'}
+										{memberships.length === 0
+											? m.no_explicit_memberships({}, { locale })
+											: m.no_matching_memberships({}, { locale })}
 									</Text>
 								</Table.Td>
 							</Table.Tr>
@@ -1095,17 +1128,17 @@ function RoleMembersSection({
 												</Button>
 												{row.status === 'added' && (
 													<Badge size="xs" color="green" variant="filled">
-														新增
+														{m.added({}, { locale })}
 													</Badge>
 												)}
 												{row.status === 'modified' && (
 													<Badge size="xs" color="orange" variant="filled">
-														已改
+														{m.modified({}, { locale })}
 													</Badge>
 												)}
 												{row.status === 'removed' && (
 													<Badge size="xs" color="red" variant="filled">
-														待撤
+														{m.pending_revocation({}, { locale })}
 													</Badge>
 												)}
 											</Group>
@@ -1137,8 +1170,8 @@ function RoleMembersSection({
 															size="xs"
 															variant="subtle"
 															color="orange"
-															title="还原绑定修改"
-															aria-label="还原绑定修改"
+															title={m.undo_membership_edit({}, { locale })}
+															aria-label={m.undo_membership_edit({}, { locale })}
 															onClick={() =>
 																onDraftChange(undoMembershipChange(draft, row.membershipId!))
 															}
@@ -1150,8 +1183,16 @@ function RoleMembersSection({
 														size="xs"
 														variant="subtle"
 														color={isRemoved ? 'blue' : 'red'}
-														title={isRemoved ? '恢复绑定' : '撤销绑定'}
-														aria-label={isRemoved ? '恢复绑定' : '撤销绑定'}
+														title={
+															isRemoved
+																? m.restore_membership({}, { locale })
+																: m.revoke_membership({}, { locale })
+														}
+														aria-label={
+															isRemoved
+																? m.restore_membership({}, { locale })
+																: m.revoke_membership({}, { locale })
+														}
 														onClick={() => revokeOrUndo(row)}
 													>
 														{isRemoved ? <IconUndo size={12} /> : <IconTrash size={12} />}
@@ -1167,7 +1208,7 @@ function RoleMembersSection({
 							<Table.Tr bg="var(--mantine-color-default-hover)">
 								<Table.Td colSpan={4}>
 									<ClientPaginationBar
-										label="成员绑定"
+										label={m.memberships({}, { locale })}
 										page={safePage}
 										totalPages={totalPages}
 										totalItems={filteredMemberships.length}
@@ -1203,6 +1244,7 @@ function TruncatedRoleMembersBrowser({
 	onDraftChange(next: StagingDraft): void
 	onSelectSubject(subjectKey: string): void
 }) {
+	const locale = usePermissionLocale()
 	const page = usePageCursor(`role-members:${roleId}:${refresh}`)
 	const query = roleMembersQuery.useQuery({
 		refresh,
@@ -1227,14 +1269,14 @@ function TruncatedRoleMembersBrowser({
 					<Stack gap={4}>
 						{query.data.items.length === 0 ? (
 							<Text size="xs" c="dimmed">
-								服务端暂无成员绑定记录。
+								{m.no_server_memberships({}, { locale })}
 							</Text>
 						) : (
-							query.data.items.map((m) => {
-								const revoked = m.membershipId in draft.revokedMemberships
+							query.data.items.map((membership) => {
+								const revoked = membership.membershipId in draft.revokedMemberships
 								return (
 									<Group
-										key={m.membershipId}
+										key={membership.membershipId}
 										justify="space-between"
 										align="center"
 										gap="xs"
@@ -1246,12 +1288,13 @@ function TruncatedRoleMembersBrowser({
 												variant="subtle"
 												px={4}
 												td={revoked ? 'line-through' : undefined}
-												onClick={() => onSelectSubject(m.subjectKey)}
+												onClick={() => onSelectSubject(membership.subjectKey)}
 											>
-												{m.subjectKey}
+												{membership.subjectKey}
 											</Button>
 											<Text size="xs" c="dimmed" truncate>
-												{scopeText(m.selector, scopeMap)} · {expiryText(m.expiresAt)}
+												{scopeText(membership.selector, scopeMap, locale)} ·{' '}
+												{expiryText(membership.expiresAt, locale)}
 											</Text>
 										</Group>
 										{writable && (
@@ -1259,9 +1302,11 @@ function TruncatedRoleMembersBrowser({
 												size="compact-xs"
 												variant="subtle"
 												color={revoked ? 'blue' : 'red'}
-												onClick={() => toggleRevoke(m)}
+												onClick={() => toggleRevoke(membership)}
 											>
-												{revoked ? '恢复绑定' : '标记撤销'}
+												{revoked
+													? m.restore_membership({}, { locale })
+													: m.mark_for_revocation({}, { locale })}
 											</Button>
 										)}
 									</Group>
@@ -1315,6 +1360,7 @@ function SubjectWorkspace({
 	onRefresh(): void
 	onOpenExplain(subjectKey: string): void
 }) {
+	const locale = usePermissionLocale()
 	const { api, host } = managerScope.useWorkbench()
 	const edit = usePolicyEdit(onRefresh)
 	const [clearError, setClearError] = useState<string>()
@@ -1339,7 +1385,7 @@ function SubjectWorkspace({
 		[subjectKey, baselinePolicy, draft],
 	)
 
-	const hasTemporary = projected.memberships.some((m) => m.expiresAt !== null)
+	const hasTemporary = projected.memberships.some((membership) => membership.expiresAt !== null)
 	useEffect(() => {
 		if (!hasTemporary) return
 		const timer = setInterval(() => setNow(Date.now()), 5_000)
@@ -1364,7 +1410,7 @@ function SubjectWorkspace({
 		() =>
 			actions.map((a) => ({
 				value: actionLookupKey(a.definition, a.action),
-				label: `${a.action} · ${a.description} (${shortDefinitionLabel(a.definition)})`,
+				label: `${a.label ?? a.action} · ${a.description} (${shortDefinitionLabel(a.definition)})`,
 			})),
 		[actions],
 	)
@@ -1373,7 +1419,7 @@ function SubjectWorkspace({
 		if (!bindRoleKey) return
 		const target = roles.find((r) => r.key === bindRoleKey)
 		if (!target) return
-		const expiresAt = resolveExpirySelection(bindExpiryPreset, bindCustomMinutes)
+		const expiresAt = resolveExpirySelection(bindExpiryPreset, bindCustomMinutes, locale)
 		onDraftChange(
 			stageAddMembership(draft, {
 				subjectKey,
@@ -1412,9 +1458,9 @@ function SubjectWorkspace({
 		setClearError(undefined)
 		if (
 			await host.confirm({
-				title: `清理主体 ${subjectKey}？`,
-				message: '删除此主体所有范围内的直接授权和显式角色绑定。此操作立即提交到服务端。',
-				confirmLabel: '清理主体策略',
+				title: m.clear_subject_confirm({ subjectKey }, { locale }),
+				message: m.clear_subject_explanation({}, { locale }),
+				confirmLabel: m.clear_subject_policy({}, { locale }),
 				tone: 'danger',
 			})
 		) {
@@ -1437,7 +1483,7 @@ function SubjectWorkspace({
 							<Code fz="xs">{subjectKey}</Code>
 							{baselinePolicy?.isSuperSubject && (
 								<Badge size="sm" color="violet" variant="filled">
-									超级主体
+									{m.super_subject({}, { locale })}
 								</Badge>
 							)}
 						</Group>
@@ -1449,7 +1495,7 @@ function SubjectWorkspace({
 								leftSection={<IconFlask size={13} />}
 								onClick={() => onOpenExplain(subjectKey)}
 							>
-								模拟测试
+								{m.simulate({}, { locale })}
 							</Button>
 
 							{writable && (
@@ -1469,18 +1515,18 @@ function SubjectWorkspace({
 												color="orange"
 												onClick={() => setMuteOpen((v) => !v)}
 											>
-												临时禁言
+												{m.temporary_mute({}, { locale })}
 											</Button>
 										</Popover.Target>
 										<Popover.Dropdown>
 											<Stack gap="xs">
 												<Text size="xs" fw={600}>
-													为主体添加临时拒绝规则
+													{m.temporary_deny_description({}, { locale })}
 												</Text>
 												<Select
 													size="xs"
-													label="目标动作"
-													placeholder="搜索并选择要禁止的动作"
+													label={m.target_action({}, { locale })}
+													placeholder={m.search_action_to_deny({}, { locale })}
 													searchable
 													comboboxProps={{ withinPortal: false }}
 													data={muteActionOptions}
@@ -1489,7 +1535,7 @@ function SubjectWorkspace({
 												/>
 												<NumberInput
 													size="xs"
-													label="时长（分钟）"
+													label={m.duration_minutes({}, { locale })}
 													min={1}
 													allowDecimal={false}
 													value={muteMinutes}
@@ -1510,7 +1556,7 @@ function SubjectWorkspace({
 														variant="default"
 														onClick={() => setMuteOpen(false)}
 													>
-														取消
+														{m.cancel({}, { locale })}
 													</Button>
 													<Button
 														size="compact-xs"
@@ -1518,7 +1564,7 @@ function SubjectWorkspace({
 														disabled={!muteActionKey}
 														onClick={submitTempMute}
 													>
-														加入拒绝规则
+														{m.add_deny_rule({}, { locale })}
 													</Button>
 												</Group>
 											</Stack>
@@ -1532,11 +1578,11 @@ function SubjectWorkspace({
 										loading={edit.pending}
 										onClick={() =>
 											void clearSubject().catch((caught: unknown) =>
-												setClearError(errorMessage(caught)),
+												setClearError(errorMessage(caught, locale)),
 											)
 										}
 									>
-										清理主体策略
+										{m.clear_subject_policy({}, { locale })}
 									</Button>
 								</>
 							)}
@@ -1548,17 +1594,17 @@ function SubjectWorkspace({
 					{/* Role Memberships Chips */}
 					<Group gap={6} align="center" wrap="wrap">
 						<Text size="xs" c="dimmed" fw={500}>
-							角色绑定:
+							{m.role_membership_label({}, { locale })}
 						</Text>
 						{projected.memberships.length === 0 ? (
 							<Text size="xs" c="dimmed">
-								仅继承基础组 @everyone
+								{m.only_everyone({}, { locale })}
 							</Text>
 						) : (
-							projected.memberships.map((m) => (
+							projected.memberships.map((membership) => (
 								<SubjectMembershipChip
-									key={m.rowKey}
-									membership={m}
+									key={membership.rowKey}
+									membership={membership}
 									roleNameMap={roleNameMap}
 									scopes={scopes}
 									scopeMap={scopeMap}
@@ -1568,7 +1614,7 @@ function SubjectWorkspace({
 									recentContexts={recentContexts}
 									onUseContext={onUseContext}
 									onDraftChange={onDraftChange}
-									onJumpToRole={() => onSelect(m.role)}
+									onJumpToRole={() => onSelect(membership.role)}
 								/>
 							))
 						)}
@@ -1589,18 +1635,18 @@ function SubjectWorkspace({
 										leftSection={<IconPlus size={11} />}
 										onClick={() => setBindOpen((v) => !v)}
 									>
-										绑定角色
+										{m.bind_role({}, { locale })}
 									</Button>
 								</Popover.Target>
 								<Popover.Dropdown>
 									<Stack gap="xs">
 										<Text size="xs" fw={600}>
-											为主体绑定角色
+											{m.assign_role_to_subject({}, { locale })}
 										</Text>
 										<Select
 											size="xs"
-											label="角色"
-											placeholder="按名称选择角色"
+											label={m.role({}, { locale })}
+											placeholder={m.select_role_by_name({}, { locale })}
 											searchable
 											comboboxProps={{ withinPortal: false }}
 											data={bindableRoles}
@@ -1618,7 +1664,7 @@ function SubjectWorkspace({
 										/>
 										<Group gap="xs" align="center">
 											<Text size="xs" c="dimmed">
-												有效期:
+												{m.expiration_label({}, { locale })}
 											</Text>
 											<ExpirySelectControl
 												preset={bindExpiryPreset}
@@ -1634,10 +1680,10 @@ function SubjectWorkspace({
 												variant="default"
 												onClick={() => setBindOpen(false)}
 											>
-												取消
+												{m.cancel({}, { locale })}
 											</Button>
 											<Button size="compact-xs" disabled={!bindRoleKey} onClick={submitBindRole}>
-												添加绑定
+												{m.add_membership({}, { locale })}
 											</Button>
 										</Group>
 									</Stack>
@@ -1717,16 +1763,19 @@ function SubjectMembershipChip({
 	onDraftChange(next: StagingDraft): void
 	onJumpToRole(): void
 }) {
+	const locale = usePermissionLocale()
 	const [opened, setOpened] = useState(false)
 	const rk = roleRefKey(membership.role)
 	const roleName =
 		roleNameMap.get(rk) ??
-		(membership.role.kind === 'role' ? `角色 #${membership.role.roleId}` : membership.role.ref)
+		(membership.role.kind === 'role'
+			? m.role_number({ roleId: membership.role.roleId }, { locale })
+			: membership.role.ref)
 	const isRemoved = membership.status === 'removed'
 	const scopeSummary =
-		membership.selector.length > 0 ? ` · ${scopeText(membership.selector, scopeMap)}` : ''
+		membership.selector.length > 0 ? ` · ${scopeText(membership.selector, scopeMap, locale)}` : ''
 	const expirySummary =
-		membership.expiresAt !== null ? ` · ${formatRemaining(membership.expiresAt, now)}` : ''
+		membership.expiresAt !== null ? ` · ${formatRemaining(membership.expiresAt, now, locale)}` : ''
 
 	const color =
 		membership.status === 'added'
@@ -1770,7 +1819,7 @@ function SubjectMembershipChip({
 				cursor: 'pointer',
 				textDecoration: isRemoved ? 'line-through' : undefined,
 			}}
-			title={`${roleName}${scopeSummary} · ${expiryText(membership.expiresAt)}`}
+			title={`${roleName}${scopeSummary} · ${expiryText(membership.expiresAt, locale)}`}
 			onClick={() => setOpened((v) => !v)}
 			rightSection={
 				writable ? (
@@ -1778,8 +1827,14 @@ function SubjectMembershipChip({
 						size={14}
 						variant="transparent"
 						color={color}
-						title={isRemoved ? '恢复绑定' : '撤销绑定'}
-						aria-label={isRemoved ? `恢复角色 ${roleName}` : `撤销角色 ${roleName}`}
+						title={
+							isRemoved ? m.restore_membership({}, { locale }) : m.revoke_membership({}, { locale })
+						}
+						aria-label={
+							isRemoved
+								? m.restore_role_membership({ roleName }, { locale })
+								: m.revoke_role_membership({ roleName }, { locale })
+						}
 						onClick={(e) => {
 							e.stopPropagation()
 							removeOrUndo()
@@ -1845,6 +1900,7 @@ function SubjectMembershipPopoverBody({
 	onClose(): void
 	onJumpToRole(): void
 }) {
+	const locale = usePermissionLocale()
 	const [selectorDraft, setSelectorDraft] = useState<SerializedScopeSelector>(membership.selector)
 	const [expiryPreset, setExpiryPreset] = useState(
 		membership.expiresAt === null ? 'permanent' : 'keep',
@@ -1855,12 +1911,12 @@ function SubjectMembershipPopoverBody({
 	function apply() {
 		const nextSelector = normalizeSelector(selectorDraft)
 		if (nextSelector.length > 0) {
-			onUseContext?.(nextSelector, scopeText(nextSelector, scopeMap))
+			onUseContext?.(nextSelector, scopeText(nextSelector, scopeMap, locale))
 		}
 		const nextExpiry =
 			expiryPreset === 'keep'
 				? membership.expiresAt
-				: resolveExpirySelection(expiryPreset, customMinutes)
+				: resolveExpirySelection(expiryPreset, customMinutes, locale)
 		onUpdate({ selector: nextSelector, expiresAt: nextExpiry })
 		onClose()
 	}
@@ -1869,10 +1925,11 @@ function SubjectMembershipPopoverBody({
 		<Stack gap="xs">
 			<Group justify="space-between" align="center">
 				<Text size="xs" fw={600}>
-					角色绑定：{roleName}
+					{m.role_membership_heading({}, { locale })}
+					{roleName}
 				</Text>
 				<Button size="compact-xs" variant="subtle" onClick={onJumpToRole}>
-					前往编辑角色
+					{m.open_role_editor({}, { locale })}
 				</Button>
 			</Group>
 			{writable ? (
@@ -1888,17 +1945,17 @@ function SubjectMembershipPopoverBody({
 					/>
 					<Group gap="xs" align="center">
 						<Text size="xs" c="dimmed">
-							有效期:
+							{m.expiration_label({}, { locale })}
 						</Text>
 						{expiryPreset === 'keep' ? (
 							<Group gap={4}>
-								<Text size="xs">{expiryText(membership.expiresAt)}</Text>
+								<Text size="xs">{expiryText(membership.expiresAt, locale)}</Text>
 								<Button
 									size="compact-xs"
 									variant="subtle"
 									onClick={() => setExpiryPreset('permanent')}
 								>
-									修改
+									{m.edit({}, { locale })}
 								</Button>
 							</Group>
 						) : (
@@ -1913,16 +1970,17 @@ function SubjectMembershipPopoverBody({
 					</Group>
 					<Group justify="flex-end" gap="xs">
 						<Button size="compact-xs" variant="default" onClick={onClose}>
-							取消
+							{m.cancel({}, { locale })}
 						</Button>
 						<Button size="compact-xs" onClick={apply}>
-							应用
+							{m.apply({}, { locale })}
 						</Button>
 					</Group>
 				</>
 			) : (
 				<Text size="xs" c="dimmed">
-					到期：{expiryText(membership.expiresAt)}
+					{m.expires_label({}, { locale })}
+					{expiryText(membership.expiresAt, locale)}
 				</Text>
 			)}
 		</Stack>

@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	Alert,
 	Badge,
@@ -13,7 +14,7 @@ import {
 import { useMemo, useState, type FormEvent } from 'react'
 import type { PermissionOwner, PermissionScope } from '../contracts.ts'
 import { CandidateInput } from './candidate-input.tsx'
-import { byScopeQuery, managerScope } from './manager.scope.ts'
+import { usePermissionLocale, byScopeQuery, managerScope } from './manager.scope.ts'
 import { groupAvailableScopes } from './scope-input.tsx'
 import {
 	EditStatus,
@@ -59,11 +60,15 @@ export function MaintenanceDrawer({
 	onJumpToOwner(owner: PermissionOwner): void
 	readonly withinPortal?: boolean
 }) {
+	const locale = usePermissionLocale()
 	const [scopeId, setScopeId] = useState('')
 	const [value, setValue] = useState('')
 	const [resource, setResource] = useState<SelectedScopeResource>()
 
-	const groupedScopes = useMemo(() => groupAvailableScopes(scopes, EMPTY_RECOMMENDED), [scopes])
+	const groupedScopes = useMemo(
+		() => groupAvailableScopes(scopes, EMPTY_RECOMMENDED, locale),
+		[scopes, locale],
+	)
 
 	function submit(event: FormEvent) {
 		event.preventDefault()
@@ -77,20 +82,20 @@ export function MaintenanceDrawer({
 			onClose={onClose}
 			position="right"
 			size="lg"
-			title="范围与维护"
+			title={m.scope_maintenance({}, { locale })}
 			withinPortal={withinPortal}
 		>
 			<Stack gap="md">
 				<Stack gap="xs">
 					<Text size="sm" fw={600}>
-						按精确范围查看与清理
+						{m.maintain_exact_scope({}, { locale })}
 					</Text>
 					<form onSubmit={submit}>
 						<Group align="end" gap="xs" wrap="wrap">
 							<Select
 								size="xs"
-								label="作用域维度"
-								placeholder="选择作用域维度"
+								label={m.scope_dimension({}, { locale })}
+								placeholder={m.select_scope_dimension({}, { locale })}
 								searchable
 								data={groupedScopes}
 								value={scopeId || null}
@@ -103,7 +108,7 @@ export function MaintenanceDrawer({
 							/>
 							<CandidateInput
 								size="xs"
-								label="资源值"
+								label={m.resource_value({}, { locale })}
 								value={value}
 								onChange={setValue}
 								filter={
@@ -113,7 +118,7 @@ export function MaintenanceDrawer({
 								}
 							/>
 							<Button type="submit" size="xs">
-								查看范围
+								{m.view_scope({}, { locale })}
 							</Button>
 						</Group>
 					</form>
@@ -162,6 +167,7 @@ function ScopeResourceEntries({
 	onRefresh(): void
 	onJumpToOwner(owner: PermissionOwner): void
 }) {
+	const locale = usePermissionLocale()
 	const { api, host } = managerScope.useWorkbench()
 	const edit = usePolicyEdit(onRefresh)
 	const page = usePageCursor(`${resource.scopeId}\u0000${resource.value}:${refresh}`)
@@ -175,15 +181,15 @@ function ScopeResourceEntries({
 	const [error, setError] = useState<string>()
 	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
 	const meta = scopeMap.get(resource.scopeId)
-	const displayScope = scopeDisplayLabel(resource.scopeId, scopeMap)
+	const displayScope = scopeDisplayLabel(resource.scopeId, scopeMap, locale)
 
 	async function clear(expectedRevision: number) {
 		setError(undefined)
 		if (
 			await host.confirm({
-				title: `清理 ${displayScope} = ${resource.value}？`,
-				message: '删除这个精确范围下的所有授权和成员绑定。复合范围和多候选范围需逐条管理。',
-				confirmLabel: '清理此范围',
+				title: m.clear_scope_confirm({ displayScope, value: resource.value }, { locale }),
+				message: m.clear_scope_explanation({}, { locale }),
+				confirmLabel: m.clear_scope({}, { locale }),
 				tone: 'danger',
 			})
 		) {
@@ -213,11 +219,11 @@ function ScopeResourceEntries({
 						disabled={data.items.length === 0}
 						onClick={() =>
 							void clear(data.policyRevision).catch((caught: unknown) =>
-								setError(errorMessage(caught)),
+								setError(errorMessage(caught, locale)),
 							)
 						}
 					>
-						清理此范围
+						{m.clear_scope({}, { locale })}
 					</Button>
 				)}
 			</Group>
@@ -232,17 +238,17 @@ function ScopeResourceEntries({
 				<>
 					{data.items.length === 0 ? (
 						<Text c="dimmed" size="sm">
-							此精确范围暂无记录。
+							{m.no_exact_scope_records({}, { locale })}
 						</Text>
 					) : (
 						<Table.ScrollContainer minWidth={470}>
 							<Table verticalSpacing={6} horizontalSpacing="xs">
 								<Table.Thead>
 									<Table.Tr>
-										<Table.Th>类型</Table.Th>
-										<Table.Th>归属</Table.Th>
-										<Table.Th>详情</Table.Th>
-										<Table.Th>到期</Table.Th>
+										<Table.Th>{m.type({}, { locale })}</Table.Th>
+										<Table.Th>{m.owner({}, { locale })}</Table.Th>
+										<Table.Th>{m.details({}, { locale })}</Table.Th>
+										<Table.Th>{m.expires({}, { locale })}</Table.Th>
 									</Table.Tr>
 								</Table.Thead>
 								<Table.Tbody>
@@ -255,7 +261,9 @@ function ScopeResourceEntries({
 														variant="light"
 														color={entry.grant.effect === 'allow' ? 'green' : 'red'}
 													>
-														{entry.grant.effect === 'allow' ? '允许规则' : '拒绝规则'}
+														{entry.grant.effect === 'allow'
+															? m.allow_rule({}, { locale })
+															: m.deny_rule({}, { locale })}
 													</Badge>
 												</Table.Td>
 												<Table.Td>
@@ -265,19 +273,19 @@ function ScopeResourceEntries({
 														px={4}
 														onClick={() => onJumpToOwner(entry.grant.owner)}
 													>
-														{ownerText(entry.grant.owner, roleNameMap)}
+														{ownerText(entry.grant.owner, roleNameMap, locale)}
 													</Button>
 												</Table.Td>
 												<Table.Td>
 													<GrantAddress rule={entry.grant} />
 												</Table.Td>
-												<Table.Td>{expiryText(entry.grant.expiresAt)}</Table.Td>
+												<Table.Td>{expiryText(entry.grant.expiresAt, locale)}</Table.Td>
 											</Table.Tr>
 										) : (
 											<Table.Tr key={`membership:${entry.membership.membershipId}`}>
 												<Table.Td>
 													<Badge size="xs" variant="light" color="indigo">
-														成员绑定
+														{m.memberships({}, { locale })}
 													</Badge>
 												</Table.Td>
 												<Table.Td>
@@ -305,10 +313,10 @@ function ScopeResourceEntries({
 														}
 													>
 														{roleNameMap.get(`role:${entry.membership.roleId}`) ??
-															`角色 #${entry.membership.roleId}`}
+															m.role_number({ roleId: entry.membership.roleId }, { locale })}
 													</Button>
 												</Table.Td>
-												<Table.Td>{expiryText(entry.membership.expiresAt)}</Table.Td>
+												<Table.Td>{expiryText(entry.membership.expiresAt, locale)}</Table.Td>
 											</Table.Tr>
 										),
 									)}
@@ -330,6 +338,7 @@ function PruneExpiredSection({
 	readonly policyRevision: number
 	onRefresh(): void
 }) {
+	const locale = usePermissionLocale()
 	const { api, host } = managerScope.useWorkbench()
 	const edit = usePolicyEdit(onRefresh)
 	const [error, setError] = useState<string>()
@@ -338,9 +347,9 @@ function PruneExpiredSection({
 		setError(undefined)
 		if (
 			await host.confirm({
-				title: '清理整个策略域的过期记录？',
-				message: '已过期的授权和成员绑定将从历史列表删除。',
-				confirmLabel: '清理过期记录',
+				title: m.prune_expired_confirm({}, { locale }),
+				message: m.prune_expired_explanation({}, { locale }),
+				confirmLabel: m.prune_expired({}, { locale }),
 				tone: 'danger',
 			})
 		) {
@@ -351,10 +360,10 @@ function PruneExpiredSection({
 	return (
 		<Stack gap="xs">
 			<Text size="sm" fw={600}>
-				全域维护
+				{m.policy_maintenance({}, { locale })}
 			</Text>
 			<Text size="xs" c="dimmed">
-				已过期的授权和成员绑定不会参与裁决，但仍保留在历史列表中。可按需批量清理。
+				{m.expired_record_retention({}, { locale })}
 			</Text>
 			<Button
 				w="fit-content"
@@ -362,9 +371,11 @@ function PruneExpiredSection({
 				variant="light"
 				color="red"
 				loading={edit.pending}
-				onClick={() => void prune().catch((caught: unknown) => setError(errorMessage(caught)))}
+				onClick={() =>
+					void prune().catch((caught: unknown) => setError(errorMessage(caught, locale)))
+				}
 			>
-				清理全域过期记录
+				{m.prune_policy_expired({}, { locale })}
 			</Button>
 			{error && (
 				<Alert role="alert" color="red">

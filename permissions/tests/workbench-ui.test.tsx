@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
 	BASE_ROLE_ID,
 	type PermissionAction,
+	type PermissionCandidateQuery,
 	type PermissionGrant,
 	type PermissionMembership,
 	type PermissionOwnerPolicy,
@@ -44,6 +45,7 @@ const actions: readonly PermissionAction[] = [
 		definition: reportDef,
 		action: 'report.export',
 		defaultEffect: 'deny',
+		label: '导出',
 		description: '导出报表明细',
 		scopes: [guildScopeId],
 	},
@@ -163,6 +165,8 @@ const modPolicy: PermissionOwnerPolicy = {
 
 let mockWritable = false
 let hasCandidates = false
+let mockLocale = 'zh-CN'
+const candidateSearches: PermissionCandidateQuery[] = []
 
 vi.mock('@pluxel/workbench/react', () => ({
 	createWorkbenchRenderer: () => ({
@@ -171,7 +175,7 @@ vi.mock('@pluxel/workbench/react', () => ({
 			api: {},
 			host: {
 				colorScheme: 'dark',
-				locale: 'zh-CN',
+				locale: mockLocale,
 				document: null,
 				notify: () => {},
 				confirm: async () => false,
@@ -189,6 +193,23 @@ vi.mock('@pluxel/workbench/react', () => ({
 			useQuery: (arg: unknown) => {
 				const key = factory({ api: {} }, arg).queryKey
 				const tag = key[1]
+				if (tag === 'candidates') {
+					const input = arg as PermissionCandidateQuery & { enabled?: boolean }
+					if (input.enabled === false)
+						return { status: 'pending', isPending: true, isFetching: false }
+					candidateSearches.push(input)
+					return {
+						status: 'success',
+						isPending: false,
+						isFetching: false,
+						data: {
+							items: [
+								{ kind: 'subject', subjectKey: 'member:B', label: 'Other Alice' },
+								{ kind: 'subject', subjectKey: 'member:A', label: 'Alice in English' },
+							],
+						},
+					}
+				}
 				if (tag === 'workspace-overview') {
 					return { status: 'success', isPending: false, isFetching: false, data: overview }
 				}
@@ -229,6 +250,7 @@ vi.mock('@pluxel/workbench/react', () => ({
 	}),
 }))
 
+import { useLocalizedCandidate, type PickedCandidate } from '../src/ui/candidate-input.tsx'
 import { EntityEditor } from '../src/ui/entity-editor.tsx'
 import { ExpiryBadgePicker } from '../src/ui/expiry-picker.tsx'
 import { ExplainDrawer } from '../src/ui/explain-drawer.tsx'
@@ -272,6 +294,39 @@ import {
 	wouldCreateCycle,
 } from '../src/ui/staging.ts'
 import { scopeDisplayLabel, scopeLabelMap } from '../src/ui/support.tsx'
+
+it('looks up an existing pick in the new Workbench language by the original search and retains its canonical key', () => {
+	const existing: PickedCandidate = {
+		candidate: { kind: 'subject', subjectKey: 'member:A', label: '愛麗絲' },
+		search: { kind: 'subject', query: 'Alice', limit: 20, locale: 'zh-CN' },
+	}
+	function PickedSubject() {
+		return (
+			<output>
+				{useLocalizedCandidate(existing)?.label} (
+				{existing.candidate.kind === 'subject' && existing.candidate.subjectKey})
+			</output>
+		)
+	}
+	hasCandidates = true
+	try {
+		expect(renderToStaticMarkup(<PickedSubject />)).toContain('愛麗絲 (member:A)')
+		expect(candidateSearches).toEqual([])
+
+		mockLocale = 'en-US'
+		expect(renderToStaticMarkup(<PickedSubject />)).toContain('Alice in English (member:A)')
+		expect(candidateSearches).toEqual([
+			{ kind: 'subject', query: 'Alice', limit: 20, locale: 'en-US', enabled: true },
+		])
+		const page = renderToStaticMarkup(<PermissionsManager />)
+		expect(page).toContain('This session is read-only')
+		expect(page).toContain('Role matrix')
+	} finally {
+		mockLocale = 'zh-CN'
+		hasCandidates = false
+		candidateSearches.length = 0
+	}
+})
 
 describe('staging engine', () => {
 	it('compiles multi-op atomic batches with create-role, new-role parents, grants, and memberships in valid order', () => {
@@ -330,7 +385,7 @@ describe('staging engine', () => {
 		expect(changes[3]).toMatchObject({
 			kind: 'set-grant',
 			owner: { kind: 'new-role', ref: createdB.ref },
-			pattern: 'report.view',
+		target: { definition: reportDef, pattern: 'report.view' },
 			effect: 'allow',
 		})
 		expect(changes[4]).toMatchObject({
@@ -605,7 +660,7 @@ describe('Workbench Master-Detail UI SSR', () => {
 						initialTab="subjects"
 						onSelect={() => {}}
 						onDraftChange={() => {}}
-						onSubjectLabel={() => {}}
+						onSubjectPick={() => {}}
 					/>
 				</MantineProvider>,
 			)
@@ -855,7 +910,7 @@ describe('Workbench Master-Detail UI SSR', () => {
 		expect(reportGroup.items.map((i) => i.label)).toEqual([
 			'* — 通配全部 2 个动作',
 			'report.* — 通配 2 个动作',
-			'report.export — 导出报表明细',
+			'导出 — 导出报表明细',
 			'report.view — 查看报表总览',
 		])
 		expect(entryMap.get(`${formatPluginDefinitionReference(reportDef)}|report.*`)?.pattern).toBe(

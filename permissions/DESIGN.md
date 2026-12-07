@@ -60,7 +60,9 @@ Owner 以全局永久、单键永久、带锚点的复合或临时记录、全�
 
 ## Workbench 管理面
 
-Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限，事件与 selector DTO 由同一管理入口解码。
+Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限，事件与 selector DTO 由同一管理入口解码。动作解释和批量解释调用本地地址入口，授权写入通过 `target: { definition, pattern }` 指定目标，精确范围通过 `{ scopeId, value }` 指定。
+
+页面文案由包内的 inlang 词条生成。动作、维度与候选查询透传会话语言，候选源自行选择本地词条。作用域候选源在查询指定的 `scopeId` 内返回资源值，由目录校验和附加身份。切换语言时，已选候选用原查询重新读取展示文本并按规范身份匹配，表单和草稿继续使用原主体键或资源值。
 
 前端（[src/ui/](src/ui)）采用主从暂存编辑器架构：
 

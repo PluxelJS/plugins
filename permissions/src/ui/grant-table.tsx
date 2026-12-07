@@ -1,11 +1,10 @@
 import { m } from '#i18n'
 import {
-	ActionIcon,
 	Alert,
 	Badge,
+	Box,
 	Button,
 	Checkbox,
-	Code,
 	Group,
 	Paper,
 	Popover,
@@ -16,27 +15,31 @@ import {
 	Table,
 	Text,
 	TextInput,
-	UnstyledButton,
 } from '@mantine/core'
-import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { formatPluginDefinitionReference } from '@pluxel/core'
+import { useEffect, useMemo, useState } from 'react'
 import type {
 	PermissionAction,
 	PermissionChangeOwner,
 	PermissionEffect,
-	PermissionGrant,
 	PermissionInheritedGrant,
-	PermissionOwner,
 	PermissionScope,
 	SerializedScopeSelector,
 } from '../contracts.ts'
-import { ExpiryBadgePicker, ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
-import { usePermissionLocale, grantsQuery } from './manager.scope.ts'
-import { ContextChipsEditor, ScopeInput, type RecentContextPreset } from './scope-input.tsx'
+import { ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
+import { DirectGrantRow, GrantPluginGroupRows, InheritedGrantRow } from './grant-table/rows.tsx'
+import {
+	CLIENT_PAGE_SIZE,
+	ClientPaginationBar,
+	TruncatedServerGrantsLookup,
+} from './grant-table/server-lookup.tsx'
+import { usePermissionLocale } from './manager.scope.ts'
+import { ScopeInput, type RecentContextPreset } from './scope-input.tsx'
 import {
 	mergeSelectorTerms,
 	normalizeSelector,
 	ownerRefKey,
+	selectorsEqual,
 	stageAddGrant,
 	stageRemoveAddedGrant,
 	stageRevokeGrant,
@@ -51,26 +54,79 @@ import {
 import {
 	actionLookupKey,
 	buildActionLookup,
-	IconChevronDown,
-	IconChevronRight,
-	IconCopy,
+	compareNatural,
+	comparePermissionPattern,
 	IconSearch,
-	IconTrash,
-	IconUndo,
-	PageNavigation,
-	PageStatus,
 	patternMatchesCatalog,
 	scopeDisplayLabel,
 	scopeLabelMap,
 	scopeText,
 	shortDefinitionLabel,
 	termScopeId,
-	usePageCursor,
 } from './support.tsx'
 
-const CLIENT_PAGE_SIZE = 50
+export { ClientPaginationBar } from './grant-table/server-lookup.tsx'
+
 const SMART_INHERITED_THRESHOLD = 40
 const GLOBAL_SCOPE_FILTER = '__global__'
+
+function patternCoversPattern(covering: string, covered: string): boolean {
+	if (covering === covered || covering === '*') return true
+	if (covering.endsWith('.*')) {
+		return covered.startsWith(covering.slice(0, -1))
+	}
+	return false
+}
+
+function canDirectGrantOverrideInherited(
+	direct: ProjectedGrantRow,
+	entry: PermissionInheritedGrant,
+	owner: PermissionChangeOwner,
+	rolesById: ReadonlyMap<number, ProjectedRole>,
+	ownerRole: ProjectedRole | undefined,
+	now: number,
+): boolean {
+	if (direct.status === 'removed') return false
+	if (direct.expiresAt !== null && direct.expiresAt <= now) return false
+	if (
+		formatPluginDefinitionReference(direct.definition) !==
+		formatPluginDefinitionReference(entry.grant.definition)
+	) {
+		return false
+	}
+	if (!patternCoversPattern(direct.pattern, entry.grant.pattern)) return false
+	if (direct.selector.length > 0 && !selectorsEqual(direct.selector, entry.grant.selector)) {
+		return false
+	}
+	if (owner.kind === 'subject') return true
+	const fromRole = rolesById.get(entry.fromRoleId)
+	if (fromRole?.isBase) return true
+	const ownerRank = ownerRole?.rank ?? 0
+	const fromRank = fromRole?.rank ?? 0
+	if (ownerRank > fromRank) return true
+	if (ownerRank === fromRank) {
+		return direct.effect === 'deny' || direct.effect === entry.grant.effect
+	}
+	return false
+}
+
+function inheritedEntryKey(entry: PermissionInheritedGrant): string {
+	return `inherited:${entry.fromRoleId}:${entry.grant.grantId}`
+}
+
+type UnifiedGrantItem =
+	| {
+			readonly kind: 'direct'
+			readonly key: string
+			readonly row: ProjectedGrantRow
+			readonly overridesInherited: boolean
+	  }
+	| {
+			readonly kind: 'inherited'
+			readonly key: string
+			readonly entry: PermissionInheritedGrant
+			readonly overriddenBy: ProjectedGrantRow | undefined
+	  }
 
 export function GrantTable({
 	owner,
@@ -118,12 +174,18 @@ export function GrantTable({
 	const [collapsedPlugins, setCollapsedPlugins] = useState<ReadonlySet<string>>(new Set())
 	const [showInheritedOverride, setShowInheritedOverride] = useState<boolean | null>(null)
 	const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(new Set())
+	const [now, setNow] = useState(Date.now)
+
+	const hasTemporaryDirect = directGrants.some((row) => row.expiresAt !== null)
+	useEffect(() => {
+		if (!hasTemporaryDirect) return
+		const timer = setInterval(() => setNow(Date.now()), 5_000)
+		return () => clearInterval(timer)
+	}, [hasTemporaryDirect])
 
 	// Client pagination
-	const [directPage, setDirectPage] = useState(1)
-	const [showAllDirect, setShowAllDirect] = useState(false)
-	const [inheritedPage, setInheritedPage] = useState(1)
-	const [showAllInherited, setShowAllInherited] = useState(false)
+	const [page, setPage] = useState(1)
+	const [showAll, setShowAll] = useState(false)
 
 	// Server fallback search when truncated
 	const [serverLookupOpen, setServerLookupOpen] = useState(false)
@@ -141,10 +203,8 @@ export function GrantTable({
 	useEffect(() => {
 		setShowInheritedOverride(null)
 		setSelectedKeys(new Set())
-		setDirectPage(1)
-		setShowAllDirect(false)
-		setInheritedPage(1)
-		setShowAllInherited(false)
+		setPage(1)
+		setShowAll(false)
 		setServerLookupOpen(false)
 	}, [currentOwnerKey])
 
@@ -174,7 +234,7 @@ export function GrantTable({
 			seen.set(defKey, shortDefinitionLabel(ig.grant.definition))
 		}
 		return [...seen.entries()]
-			.sort(([, a], [, b]) => a.localeCompare(b))
+			.sort(([, a], [, b]) => compareNatural(a, b))
 			.map(([value, label]) => ({ value, label }))
 	}, [directGrants, inheritedGrants])
 
@@ -189,7 +249,8 @@ export function GrantTable({
 		const items: { value: string; label: string }[] = [
 			{ value: GLOBAL_SCOPE_FILTER, label: m.global_only({}, { locale }) },
 		]
-		for (const scopeId of [...presentIds].sort()) {
+		const scopedItems: { value: string; label: string }[] = []
+		for (const scopeId of presentIds) {
 			const meta = scopeMap.get(scopeId)
 			const display = scopeDisplayLabel(scopeId, scopeMap, locale)
 			const optionLabel = meta
@@ -197,8 +258,10 @@ export function GrantTable({
 					? `${meta.label} (${meta.key})`
 					: display
 				: scopeId
-			items.push({ value: scopeId, label: optionLabel })
+			scopedItems.push({ value: scopeId, label: optionLabel })
 		}
+		scopedItems.sort((a, b) => compareNatural(a.label, b.label) || compareNatural(a.value, b.value))
+		items.push(...scopedItems)
 		return items
 	}, [directGrants, inheritedGrants, scopeMap, locale])
 
@@ -206,9 +269,8 @@ export function GrantTable({
 
 	// Reset page numbers whenever filter inputs change
 	useEffect(() => {
-		setDirectPage(1)
-		setInheritedPage(1)
-	}, [needle, pluginFilter, scopeFilter, effectFilter, stagedOnly])
+		setPage(1)
+	}, [needle, pluginFilter, scopeFilter, effectFilter, stagedOnly, showInherited])
 
 	const matchesScopeFilter = (selector: SerializedScopeSelector) => {
 		if (!scopeFilter) return true
@@ -216,38 +278,41 @@ export function GrantTable({
 		return selector.some((t) => termScopeId(t) === scopeFilter)
 	}
 
-	const filteredDirect = useMemo(() => {
-		return directGrants.filter((row) => {
-			if (stagedOnly && row.status === 'clean') return false
-			const defKey = formatPluginDefinitionReference(row.definition)
-			if (pluginFilter && defKey !== pluginFilter) return false
-			if (effectFilter !== 'all' && row.effect !== effectFilter) return false
-			if (!matchesScopeFilter(row.selector)) return false
-			if (!needle) return true
-			const meta = actionMap.get(actionLookupKey(row.definition, row.pattern))
-			return (
-				row.pattern.toLowerCase().includes(needle) ||
-				defKey.toLowerCase().includes(needle) ||
-				(meta?.description.toLowerCase().includes(needle) ?? false) ||
-				(meta?.label?.toLowerCase().includes(needle) ?? false) ||
-				row.selector.some(
-					(t) =>
-						t.key.toLowerCase().includes(needle) ||
-						scopeDisplayLabel(termScopeId(t), scopeMap, locale).toLowerCase().includes(needle) ||
-						t.values.some((v) => v.toLowerCase().includes(needle)),
+	const filteredDirect = useMemo(
+		() =>
+			directGrants.filter((row) => {
+				if (stagedOnly && row.status === 'clean') return false
+				const defKey = formatPluginDefinitionReference(row.definition)
+				if (pluginFilter && defKey !== pluginFilter) return false
+				if (effectFilter !== 'all' && row.effect !== effectFilter) return false
+				if (!matchesScopeFilter(row.selector)) return false
+				if (!needle) return true
+				const meta = actionMap.get(actionLookupKey(row.definition, row.pattern))
+				return (
+					row.pattern.toLowerCase().includes(needle) ||
+					defKey.toLowerCase().includes(needle) ||
+					(meta?.description.toLowerCase().includes(needle) ?? false) ||
+					(meta?.label?.toLowerCase().includes(needle) ?? false) ||
+					row.selector.some(
+						(t) =>
+							t.key.toLowerCase().includes(needle) ||
+							scopeDisplayLabel(termScopeId(t), scopeMap, locale).toLowerCase().includes(needle) ||
+							t.values.some((v) => v.toLowerCase().includes(needle)),
+					)
 				)
-			)
-		})
-	}, [
-		directGrants,
-		stagedOnly,
-		pluginFilter,
-		effectFilter,
-		scopeFilter,
-		needle,
-		actionMap,
-		scopeMap,
-	])
+			}),
+		[
+			directGrants,
+			stagedOnly,
+			pluginFilter,
+			effectFilter,
+			scopeFilter,
+			needle,
+			actionMap,
+			scopeMap,
+			locale,
+		],
+	)
 
 	const filteredInherited = useMemo(() => {
 		if (!showInherited || stagedOnly) return []
@@ -280,37 +345,157 @@ export function GrantTable({
 		roleNameMap,
 	])
 
-	// Client pagination slices
-	const totalDirectPages = Math.max(1, Math.ceil(filteredDirect.length / CLIENT_PAGE_SIZE))
-	const safeDirectPage = Math.min(directPage, totalDirectPages)
-	const visibleDirect = useMemo(() => {
-		if (showAllDirect || filteredDirect.length <= CLIENT_PAGE_SIZE) return filteredDirect
-		const start = (safeDirectPage - 1) * CLIENT_PAGE_SIZE
-		return filteredDirect.slice(start, start + CLIENT_PAGE_SIZE)
-	}, [filteredDirect, showAllDirect, safeDirectPage])
+	const rolesById = useMemo(() => {
+		const map = new Map<number, ProjectedRole>()
+		for (const role of roles) {
+			if (role.roleId !== null) map.set(role.roleId, role)
+		}
+		return map
+	}, [roles])
 
-	const totalInheritedPages = Math.max(1, Math.ceil(filteredInherited.length / CLIENT_PAGE_SIZE))
-	const safeInheritedPage = Math.min(inheritedPage, totalInheritedPages)
-	const visibleInherited = useMemo(() => {
-		if (showAllInherited || filteredInherited.length <= CLIENT_PAGE_SIZE) return filteredInherited
-		const start = (safeInheritedPage - 1) * CLIENT_PAGE_SIZE
-		return filteredInherited.slice(start, start + CLIENT_PAGE_SIZE)
-	}, [filteredInherited, showAllInherited, safeInheritedPage])
+	const ownerRole = useMemo(() => {
+		if (owner.kind === 'role') return rolesById.get(owner.roleId)
+		if (owner.kind === 'new-role') return roles.find((r) => r.refId === owner.ref)
+		return undefined
+	}, [owner, rolesById, roles])
 
-	const groupedVisibleDirect = useMemo(() => {
+	// Map each inherited grant to the highest-specificity direct grant overriding it,
+	// and track which direct grants actively override at least one inherited rule.
+	const { overriddenInheritedMap, overridingDirectKeys } = useMemo(() => {
+		const overriddenMap = new Map<string, ProjectedGrantRow>()
+		const overridingKeys = new Set<string>()
+		for (const entry of inheritedGrants) {
+			let winner: ProjectedGrantRow | undefined
+			let winnerIsExact = false
+			for (const direct of directGrants) {
+				if (!canDirectGrantOverrideInherited(direct, entry, owner, rolesById, ownerRole, now)) {
+					continue
+				}
+				const isExact =
+					direct.pattern === entry.grant.pattern &&
+					selectorsEqual(direct.selector, entry.grant.selector)
+				if (!winner || (isExact && !winnerIsExact)) {
+					winner = direct
+					winnerIsExact = isExact
+				}
+			}
+			if (winner) {
+				overriddenMap.set(inheritedEntryKey(entry), winner)
+				overridingKeys.add(winner.rowKey)
+			}
+		}
+		return { overriddenInheritedMap: overriddenMap, overridingDirectKeys: overridingKeys }
+	}, [directGrants, inheritedGrants, owner, rolesById, ownerRole, now])
+
+	// Merge direct and inherited rows into a single sorted list so overrides sit immediately above
+	// the inherited rule they supersede.
+	const unifiedEntries = useMemo<readonly UnifiedGrantItem[]>(() => {
+		const items: UnifiedGrantItem[] = [
+			...filteredDirect.map((row): UnifiedGrantItem => ({
+				kind: 'direct',
+				key: row.rowKey,
+				row,
+				overridesInherited: overridingDirectKeys.has(row.rowKey),
+			})),
+			...filteredInherited.map((entry): UnifiedGrantItem => {
+				const key = inheritedEntryKey(entry)
+				return {
+					kind: 'inherited',
+					key,
+					entry,
+					overriddenBy: overriddenInheritedMap.get(key),
+				}
+			}),
+		]
+		const entryMeta = (item: UnifiedGrantItem) => {
+			if (item.kind === 'direct') {
+				return {
+					definition: item.row.definition,
+					pattern: item.row.pattern,
+					selector: item.row.selector,
+					effect: item.row.effect,
+				}
+			}
+			return {
+				definition: item.entry.grant.definition,
+				pattern: item.entry.grant.pattern,
+				selector: item.entry.grant.selector,
+				effect: item.entry.grant.effect,
+			}
+		}
+		return items.sort((a, b) => {
+			const ma = entryMeta(a)
+			const mb = entryMeta(b)
+			const pluginDiff = compareNatural(
+				shortDefinitionLabel(ma.definition),
+				shortDefinitionLabel(mb.definition),
+			)
+			if (pluginDiff !== 0) return pluginDiff
+			const refDiff = compareNatural(
+				formatPluginDefinitionReference(ma.definition),
+				formatPluginDefinitionReference(mb.definition),
+			)
+			if (refDiff !== 0) return refDiff
+			const patternDiff = comparePermissionPattern(ma.pattern, mb.pattern)
+			if (patternDiff !== 0) return patternDiff
+			const scopedDiff = (ma.selector.length > 0 ? 1 : 0) - (mb.selector.length > 0 ? 1 : 0)
+			if (scopedDiff !== 0) return scopedDiff
+			const scopeDiff = compareNatural(
+				scopeText(ma.selector, scopeMap, locale),
+				scopeText(mb.selector, scopeMap, locale),
+			)
+			if (scopeDiff !== 0) return scopeDiff
+			// Direct rules always sit immediately before inherited rules for the same node + context
+			if (a.kind !== b.kind) return a.kind === 'direct' ? -1 : 1
+			if (a.kind === 'direct' && b.kind === 'direct') {
+				if (ma.effect !== mb.effect) return ma.effect === 'allow' ? -1 : 1
+				return compareNatural(a.key, b.key)
+			}
+			if (a.kind === 'inherited' && b.kind === 'inherited') {
+				const fromDiff = compareNatural(
+					roleNameMap.get(`role:${a.entry.fromRoleId}`) ?? String(a.entry.fromRoleId),
+					roleNameMap.get(`role:${b.entry.fromRoleId}`) ?? String(b.entry.fromRoleId),
+				)
+				if (fromDiff !== 0) return fromDiff
+				if (ma.effect !== mb.effect) return ma.effect === 'allow' ? -1 : 1
+				return a.entry.grant.grantId - b.entry.grant.grantId
+			}
+			return compareNatural(a.key, b.key)
+		})
+	}, [
+		filteredDirect,
+		filteredInherited,
+		overriddenInheritedMap,
+		overridingDirectKeys,
+		scopeMap,
+		locale,
+		roleNameMap,
+	])
+
+	// Client pagination slice over the unified list
+	const totalPages = Math.max(1, Math.ceil(unifiedEntries.length / CLIENT_PAGE_SIZE))
+	const safePage = Math.min(page, totalPages)
+	const visibleEntries = useMemo(() => {
+		if (showAll || unifiedEntries.length <= CLIENT_PAGE_SIZE) return unifiedEntries
+		const start = (safePage - 1) * CLIENT_PAGE_SIZE
+		return unifiedEntries.slice(start, start + CLIENT_PAGE_SIZE)
+	}, [unifiedEntries, showAll, safePage])
+
+	const groupedVisibleEntries = useMemo(() => {
 		if (!groupByPlugin) return null
-		const groups = new Map<string, { label: string; rows: ProjectedGrantRow[] }>()
-		for (const row of visibleDirect) {
-			const defKey = formatPluginDefinitionReference(row.definition)
+		const groups = new Map<string, { label: string; items: UnifiedGrantItem[] }>()
+		for (const item of visibleEntries) {
+			const definition = item.kind === 'direct' ? item.row.definition : item.entry.grant.definition
+			const defKey = formatPluginDefinitionReference(definition)
 			let group = groups.get(defKey)
 			if (!group) {
-				group = { label: shortDefinitionLabel(row.definition), rows: [] }
+				group = { label: shortDefinitionLabel(definition), items: [] }
 				groups.set(defKey, group)
 			}
-			group.rows.push(row)
+			group.items.push(item)
 		}
-		return [...groups.entries()].sort(([, a], [, b]) => a.label.localeCompare(b.label))
-	}, [groupByPlugin, visibleDirect])
+		return [...groups.entries()].sort(([, a], [, b]) => compareNatural(a.label, b.label))
+	}, [groupByPlugin, visibleEntries])
 
 	const selectableRows = filteredDirect.filter((r) => r.status !== 'removed')
 	const activeSelectedRows = selectableRows.filter((r) => selectedKeys.has(r.rowKey))
@@ -392,6 +577,27 @@ export function GrantTable({
 	}
 
 	function overrideInherited(entry: PermissionInheritedGrant, effect: PermissionEffect) {
+		const targetDefKey = formatPluginDefinitionReference(entry.grant.definition)
+		const exactDirect = directGrants.find(
+			(row) =>
+				formatPluginDefinitionReference(row.definition) === targetDefKey &&
+				row.pattern === entry.grant.pattern &&
+				selectorsEqual(row.selector, entry.grant.selector),
+		)
+		if (exactDirect) {
+			if (exactDirect.localId) {
+				onDraftChange(stageUpdateAddedGrant(draft, exactDirect.localId, { effect }))
+				return
+			}
+			if (exactDirect.baseline) {
+				const restored =
+					exactDirect.status === 'removed'
+						? undoGrantChange(draft, exactDirect.baseline.grantId)
+						: draft
+				onDraftChange(stageUpdateGrant(restored, exactDirect.baseline, { effect }))
+				return
+			}
+		}
 		onDraftChange(
 			stageAddGrant(draft, {
 				owner,
@@ -408,180 +614,62 @@ export function GrantTable({
 		.filter((r) => r.status !== 'removed')
 		.map((r) => ({ value: r.key, label: r.rank !== null ? `${r.name} (R${r.rank})` : r.name }))
 
-	function renderDirectRow(row: ProjectedGrantRow) {
-		const meta = actionMap.get(actionLookupKey(row.definition, row.pattern))
-		const isOffline =
-			actions.length > 0 && !patternMatchesCatalog(row.definition, row.pattern, actions)
-		const isRemoved = row.status === 'removed'
-		const rowBg =
-			row.status === 'added'
-				? 'var(--mantine-color-green-light)'
-				: row.status === 'modified'
-					? 'var(--mantine-color-orange-light)'
-					: row.status === 'removed'
-						? 'var(--mantine-color-red-light)'
-						: undefined
+	function renderGrantItem(item: UnifiedGrantItem) {
+		if (item.kind === 'direct') {
+			const { row, overridesInherited } = item
+			const meta = actionMap.get(actionLookupKey(row.definition, row.pattern))
+			const isOffline =
+				actions.length > 0 && !patternMatchesCatalog(row.definition, row.pattern, actions)
+			return (
+				<DirectGrantRow
+					key={row.rowKey}
+					row={row}
+					meta={meta}
+					isOffline={isOffline}
+					overridesInherited={overridesInherited}
+					writable={writable}
+					selected={selectedKeys.has(row.rowKey)}
+					groupByPlugin={groupByPlugin}
+					scopes={scopes}
+					recentContexts={recentContexts}
+					onUseContext={onUseContext}
+					onToggleSelect={() => toggleSelectRow(row.rowKey)}
+					onUpdate={(patch) => updateRow(row, patch)}
+					onUndoEdit={() =>
+						row.grantId !== null && onDraftChange(undoGrantChange(draft, row.grantId))
+					}
+					onDuplicate={() => duplicateRow(row)}
+					onRevokeOrUndo={() => revokeOrUndoRow(row)}
+				/>
+			)
+		}
+		const { entry, overriddenBy } = item
+		const g = entry.grant
+		const meta = actionMap.get(actionLookupKey(g.definition, g.pattern))
+		const fromName =
+			roleNameMap.get(`role:${entry.fromRoleId}`) ??
+			m.source_role_number({ fromRoleId: entry.fromRoleId }, { locale })
 		return (
-			<Table.Tr
-				key={row.rowKey}
-				style={{
-					background: rowBg,
-					opacity: isRemoved ? 0.6 : 1,
-				}}
-			>
-				{writable && (
-					<Table.Td>
-						<Checkbox
-							size="xs"
-							aria-label={m.select_pattern({ pattern: row.pattern }, { locale })}
-							disabled={isRemoved}
-							checked={!isRemoved && selectedKeys.has(row.rowKey)}
-							onChange={() => toggleSelectRow(row.rowKey)}
-						/>
-					</Table.Td>
-				)}
-				<Table.Td>
-					<Stack gap={2}>
-						<Group gap={5} wrap="wrap" align="center">
-							<Code
-								fz="xs"
-								td={isRemoved ? 'line-through' : undefined}
-								style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
-							>
-								{row.pattern}
-							</Code>
-							{!groupByPlugin && (
-								<Badge size="xs" variant="light" color="gray" style={{ textTransform: 'none' }}>
-									{shortDefinitionLabel(row.definition)}
-								</Badge>
-							)}
-							{isOffline && (
-								<Badge size="xs" variant="outline" color="yellow">
-									{m.offline({}, { locale })}
-								</Badge>
-							)}
-							{row.status === 'added' && (
-								<Badge size="xs" color="green" variant="filled">
-									{m.added({}, { locale })}
-								</Badge>
-							)}
-							{row.status === 'modified' && (
-								<Badge size="xs" color="orange" variant="filled">
-									{m.modified({}, { locale })}
-								</Badge>
-							)}
-							{row.status === 'removed' && (
-								<Badge size="xs" color="red" variant="filled">
-									{m.pending_revocation({}, { locale })}
-								</Badge>
-							)}
-						</Group>
-						{meta?.label && (
-							<Text size="xs" fw={600}>
-								{meta.label}
-							</Text>
-						)}
-						{meta?.description && (
-							<Text size="xs" c="dimmed" lineClamp={1}>
-								{meta.description}
-							</Text>
-						)}
-					</Stack>
-				</Table.Td>
-				<Table.Td>
-					<Badge
-						size="sm"
-						variant="light"
-						color={row.effect === 'allow' ? 'green' : 'red'}
-						title={writable && !isRemoved ? m.toggle_allow_or_deny({}, { locale }) : undefined}
-						style={{
-							cursor: writable && !isRemoved ? 'pointer' : undefined,
-						}}
-						onClick={() => {
-							if (!writable || isRemoved) return
-							updateRow(row, { effect: row.effect === 'allow' ? 'deny' : 'allow' })
-						}}
-					>
-						{row.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })}
-					</Badge>
-				</Table.Td>
-				<Table.Td>
-					<ContextChipsEditor
-						value={row.selector}
-						scopes={scopes}
-						writable={writable && !isRemoved}
-						maxVisibleChips={2}
-						recommendedScopes={meta?.scopes}
-						recentContexts={recentContexts}
-						onUseContext={onUseContext}
-						action={meta ? { definition: meta.definition, action: meta.action } : undefined}
-						onChange={(selector) => updateRow(row, { selector })}
-					/>
-				</Table.Td>
-				<Table.Td>
-					<ExpiryBadgePicker
-						expiresAt={row.expiresAt}
-						writable={writable && !isRemoved}
-						onChange={(expiresAt) => updateRow(row, { expiresAt })}
-					/>
-				</Table.Td>
-				<Table.Td ta="right">
-					{writable && (
-						<Group gap={4} justify="flex-end" wrap="nowrap">
-							{row.status === 'modified' && row.grantId !== null && (
-								<ActionIcon
-									size="xs"
-									variant="subtle"
-									color="orange"
-									title={m.revert_rule_edit({}, { locale })}
-									aria-label={m.revert_edit({}, { locale })}
-									onClick={() => onDraftChange(undoGrantChange(draft, row.grantId!))}
-								>
-									<IconUndo size={12} />
-								</ActionIcon>
-							)}
-							{!isRemoved && (
-								<ActionIcon
-									size="xs"
-									variant="subtle"
-									color="gray"
-									title={m.copy_one_rule({}, { locale })}
-									aria-label={m.copy_rule({}, { locale })}
-									onClick={() => duplicateRow(row)}
-								>
-									<IconCopy size={12} />
-								</ActionIcon>
-							)}
-							<ActionIcon
-								size="xs"
-								variant="subtle"
-								color={isRemoved ? 'blue' : 'red'}
-								title={
-									isRemoved
-										? m.restore_single_rule({}, { locale })
-										: row.localId
-											? m.remove_staged_rule({}, { locale })
-											: m.mark_for_revocation({}, { locale })
-								}
-								aria-label={
-									isRemoved ? m.restore_rule({}, { locale }) : m.revoke_rule({}, { locale })
-								}
-								onClick={() => revokeOrUndoRow(row)}
-							>
-								{isRemoved ? <IconUndo size={12} /> : <IconTrash size={12} />}
-							</ActionIcon>
-						</Group>
-					)}
-				</Table.Td>
-			</Table.Tr>
+			<InheritedGrantRow
+				key={item.key}
+				entry={entry}
+				meta={meta}
+				fromName={fromName}
+				scopes={scopes}
+				writable={writable}
+				groupByPlugin={groupByPlugin}
+				overriddenBy={overriddenBy}
+				onJumpToRole={onJumpToRole}
+				onOverride={(effect) => overrideInherited(entry, effect)}
+			/>
 		)
 	}
 
 	return (
-		<Stack gap="xs" style={{ flex: 1, minHeight: 0 }}>
+		<Stack gap="xs" style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
 			{/* Truncated Server-Search Fallback */}
 			{truncated && owner.kind !== 'new-role' && (
-				<Alert color="yellow" py={6} px="xs">
+				<Alert color="yellow" py={6} px="xs" style={{ flexShrink: 0 }}>
 					<Stack gap={6}>
 						<Group justify="space-between" align="center" gap="xs" wrap="wrap">
 							<Text size="xs">{m.rule_snapshot_truncated({}, { locale })}</Text>
@@ -612,7 +700,13 @@ export function GrantTable({
 			)}
 
 			{/* Filter Bar */}
-			<Group justify="space-between" gap="xs" wrap="wrap">
+			<Group
+				justify="space-between"
+				gap="xs"
+				wrap="wrap"
+				data-testid="grant-filter-bar"
+				style={{ flexShrink: 0 }}
+			>
 				<Group gap="xs" wrap="wrap" style={{ flex: 1, minWidth: 220 }}>
 					<TextInput
 						size="xs"
@@ -686,7 +780,13 @@ export function GrantTable({
 
 			{/* Bulk Action Toolbar */}
 			{writable && activeSelectedRows.length > 0 && (
-				<Paper withBorder px="sm" py={6} bg="var(--mantine-color-blue-light)">
+				<Paper
+					withBorder
+					px="sm"
+					py={6}
+					bg="var(--mantine-color-blue-light)"
+					style={{ flexShrink: 0 }}
+				>
 					<Group justify="space-between" gap="xs" wrap="wrap">
 						<Group gap="xs" wrap="wrap">
 							<Text size="xs" fw={600}>
@@ -966,9 +1066,30 @@ export function GrantTable({
 			)}
 
 			{/* Grants Table */}
-			<Table.ScrollContainer minWidth={660}>
-				<Table verticalSpacing={6} horizontalSpacing="xs" highlightOnHover>
-					<Table.Thead>
+			<Box
+				data-testid="grant-table-scroll"
+				style={{
+					flex: 1,
+					minHeight: 0,
+					overflow: 'auto',
+					border: '1px solid var(--mantine-color-default-border)',
+					borderRadius: 'var(--mantine-radius-sm)',
+				}}
+			>
+				<Table
+					verticalSpacing={6}
+					horizontalSpacing="xs"
+					highlightOnHover
+					style={{ minWidth: 660, borderCollapse: 'separate', borderSpacing: 0 }}
+				>
+					<Table.Thead
+						style={{
+							position: 'sticky',
+							top: 0,
+							zIndex: 2,
+							background: 'var(--mantine-color-body)',
+						}}
+					>
 						<Table.Tr>
 							{writable && (
 								<Table.Th w={32}>
@@ -995,7 +1116,7 @@ export function GrantTable({
 						</Table.Tr>
 					</Table.Thead>
 					<Table.Tbody>
-						{filteredDirect.length === 0 && filteredInherited.length === 0 && (
+						{unifiedEntries.length === 0 && (
 							<Table.Tr>
 								<Table.Td colSpan={writable ? 6 : 5}>
 									<Text size="sm" c="dimmed" ta="center" py="md">
@@ -1007,428 +1128,48 @@ export function GrantTable({
 							</Table.Tr>
 						)}
 
-						{groupedVisibleDirect
-							? groupedVisibleDirect.map(([defKey, group]) => {
+						{groupedVisibleEntries
+							? groupedVisibleEntries.map(([defKey, group]) => {
 									const collapsed = collapsedPlugins.has(defKey)
 									return (
 										<GrantPluginGroupRows
 											key={defKey}
 											label={group.label}
-											count={group.rows.length}
+											count={group.items.length}
 											collapsed={collapsed}
 											colSpan={writable ? 6 : 5}
 											onToggle={() => togglePluginCollapse(defKey)}
 										>
-											{!collapsed && group.rows.map(renderDirectRow)}
+											{!collapsed && group.items.map(renderGrantItem)}
 										</GrantPluginGroupRows>
 									)
 								})
-							: visibleDirect.map(renderDirectRow)}
+							: visibleEntries.map(renderGrantItem)}
 
-						{/* Direct Pagination Row */}
-						{filteredDirect.length > CLIENT_PAGE_SIZE && (
+						{/* Unified Pagination Row */}
+						{unifiedEntries.length > CLIENT_PAGE_SIZE && (
 							<Table.Tr bg="var(--mantine-color-default-hover)">
 								<Table.Td colSpan={writable ? 6 : 5}>
 									<ClientPaginationBar
-										label={m.direct_rules({}, { locale })}
-										page={safeDirectPage}
-										totalPages={totalDirectPages}
-										totalItems={filteredDirect.length}
-										showAll={showAllDirect}
-										onPrev={() => setDirectPage((p) => Math.max(1, p - 1))}
-										onNext={() => setDirectPage((p) => Math.min(totalDirectPages, p + 1))}
-										onToggleShowAll={() => setShowAllDirect((v) => !v)}
-									/>
-								</Table.Td>
-							</Table.Tr>
-						)}
-
-						{/* Inherited Rows */}
-						{visibleInherited.map((entry, idx) => {
-							const g = entry.grant
-							const meta = actionMap.get(actionLookupKey(g.definition, g.pattern))
-							const fromName =
-								roleNameMap.get(`role:${entry.fromRoleId}`) ??
-								m.source_role_number({ fromRoleId: entry.fromRoleId }, { locale })
-							return (
-								<Table.Tr
-									key={`inherited:${entry.fromRoleId}:${g.grantId}:${idx}`}
-									style={{ opacity: 0.72 }}
-								>
-									{writable && <Table.Td />}
-									<Table.Td>
-										<Stack gap={2}>
-											<Group gap={5} wrap="wrap" align="center">
-												<Code fz="xs" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-													{g.pattern}
-												</Code>
-												<Badge
-													size="xs"
-													variant="light"
-													color="gray"
-													style={{ textTransform: 'none' }}
-												>
-													{shortDefinitionLabel(g.definition)}
-												</Badge>
-												<Badge
-													size="xs"
-													variant="outline"
-													color="indigo"
-													style={{ textTransform: 'none', cursor: 'pointer' }}
-													onClick={() => onJumpToRole({ kind: 'role', roleId: entry.fromRoleId })}
-												>
-													{m.from_role({}, { locale }) + ' '}
-													{fromName}
-												</Badge>
-											</Group>
-											{meta?.label && (
-												<Text size="xs" fw={600}>
-													{meta.label}
-												</Text>
-											)}
-											{meta?.description && (
-												<Text size="xs" c="dimmed" lineClamp={1}>
-													{meta.description}
-												</Text>
-											)}
-										</Stack>
-									</Table.Td>
-									<Table.Td>
-										<Badge
-											size="sm"
-											variant="outline"
-											color={g.effect === 'allow' ? 'green' : 'red'}
-										>
-											{g.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })}
-										</Badge>
-									</Table.Td>
-									<Table.Td>
-										<ContextChipsEditor
-											value={g.selector}
-											scopes={scopes}
-											writable={false}
-											maxVisibleChips={2}
-										/>
-									</Table.Td>
-									<Table.Td>
-										<ExpiryBadgePicker expiresAt={g.expiresAt} writable={false} />
-									</Table.Td>
-									<Table.Td ta="right">
-										{writable && (
-											<Group gap={4} justify="flex-end" wrap="nowrap">
-												<Button
-													size="compact-xs"
-													variant="subtle"
-													color="green"
-													onClick={() => overrideInherited(entry, 'allow')}
-												>
-													{m.override_allow({}, { locale })}
-												</Button>
-												<Button
-													size="compact-xs"
-													variant="subtle"
-													color="red"
-													onClick={() => overrideInherited(entry, 'deny')}
-												>
-													{m.override_deny({}, { locale })}
-												</Button>
-											</Group>
-										)}
-									</Table.Td>
-								</Table.Tr>
-							)
-						})}
-
-						{/* Inherited Pagination Row */}
-						{filteredInherited.length > CLIENT_PAGE_SIZE && (
-							<Table.Tr bg="var(--mantine-color-default-hover)">
-								<Table.Td colSpan={writable ? 6 : 5}>
-									<ClientPaginationBar
-										label={m.inherited_rules({}, { locale })}
-										page={safeInheritedPage}
-										totalPages={totalInheritedPages}
-										totalItems={filteredInherited.length}
-										showAll={showAllInherited}
-										onPrev={() => setInheritedPage((p) => Math.max(1, p - 1))}
-										onNext={() => setInheritedPage((p) => Math.min(totalInheritedPages, p + 1))}
-										onToggleShowAll={() => setShowAllInherited((v) => !v)}
+										label={
+											filteredInherited.length > 0
+												? m.permission_node({}, { locale })
+												: m.direct_rules({}, { locale })
+										}
+										page={safePage}
+										totalPages={totalPages}
+										totalItems={unifiedEntries.length}
+										showAll={showAll}
+										onPrev={() => setPage((p) => Math.max(1, p - 1))}
+										onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+										onToggleShowAll={() => setShowAll((v) => !v)}
 									/>
 								</Table.Td>
 							</Table.Tr>
 						)}
 					</Table.Tbody>
 				</Table>
-			</Table.ScrollContainer>
+			</Box>
 		</Stack>
-	)
-}
-
-function GrantPluginGroupRows({
-	label,
-	count,
-	collapsed,
-	colSpan,
-	onToggle,
-	children,
-}: {
-	readonly label: string
-	readonly count: number
-	readonly collapsed: boolean
-	readonly colSpan: number
-	onToggle(): void
-	readonly children: React.ReactNode
-}) {
-	return (
-		<>
-			<Table.Tr bg="var(--mantine-color-default-hover)">
-				<Table.Td colSpan={colSpan} py={4}>
-					<UnstyledButton
-						type="button"
-						onClick={onToggle}
-						style={{ display: 'inline-flex', alignItems: 'center', gap: 6, width: '100%' }}
-					>
-						{collapsed ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
-						<Text size="xs" fw={700}>
-							{label} ({count})
-						</Text>
-					</UnstyledButton>
-				</Table.Td>
-			</Table.Tr>
-			{children}
-		</>
-	)
-}
-
-export function ClientPaginationBar({
-	label,
-	page,
-	totalPages,
-	totalItems,
-	showAll,
-	onPrev,
-	onNext,
-	onToggleShowAll,
-}: {
-	readonly label?: string
-	readonly page: number
-	readonly totalPages: number
-	readonly totalItems: number
-	readonly showAll: boolean
-	onPrev(): void
-	onNext(): void
-	onToggleShowAll(): void
-}) {
-	const locale = usePermissionLocale()
-	return (
-		<Group justify="space-between" align="center" gap="xs" wrap="wrap">
-			<Text size="xs" c="dimmed">
-				{label ? `${label}：` : ''}
-				{showAll
-					? m.all_rows_shown({ totalItems }, { locale })
-					: m.page_counter({ page, totalPages, totalItems }, { locale })}
-			</Text>
-			<Group gap={6} wrap="nowrap">
-				{!showAll && (
-					<>
-						<Button size="compact-xs" variant="default" disabled={page <= 1} onClick={onPrev}>
-							{m.previous_page({}, { locale })}
-						</Button>
-						<Button
-							size="compact-xs"
-							variant="default"
-							disabled={page >= totalPages}
-							onClick={onNext}
-						>
-							{m.next_page({}, { locale })}
-						</Button>
-					</>
-				)}
-				<Button size="compact-xs" variant="subtle" onClick={onToggleShowAll}>
-					{showAll ? m.show_pages({ CLIENT_PAGE_SIZE }, { locale }) : m.show_all({}, { locale })}
-				</Button>
-			</Group>
-		</Group>
-	)
-}
-
-function TruncatedServerGrantsLookup({
-	owner,
-	actions,
-	scopes,
-	draft,
-	writable,
-	refresh,
-	onDraftChange,
-}: {
-	readonly owner: PermissionOwner
-	readonly actions: readonly PermissionAction[]
-	readonly scopes: readonly PermissionScope[]
-	readonly draft: StagingDraft
-	readonly writable: boolean
-	readonly refresh: number
-	onDraftChange(next: StagingDraft): void
-}) {
-	const locale = usePermissionLocale()
-	const [defInput, setDefInput] = useState<string | null>(null)
-	const [effectInput, setEffectInput] = useState<string | null>(null)
-	const [prefixInput, setPrefixInput] = useState('')
-	const [submitted, setSubmitted] = useState<{
-		readonly definition?: string
-		readonly effect?: PermissionEffect
-		readonly patternPrefix?: string
-	}>({})
-
-	const pluginOptions = useMemo(() => {
-		const seen = new Map<string, string>()
-		for (const action of actions) {
-			const key = formatPluginDefinitionReference(action.definition)
-			seen.set(key, shortDefinitionLabel(action.definition))
-		}
-		return [...seen.entries()]
-			.sort(([, a], [, b]) => a.localeCompare(b))
-			.map(([value, label]) => ({ value, label }))
-	}, [actions])
-
-	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
-	const lookupKey = `${ownerRefKey(owner)}:${submitted.definition ?? ''}:${submitted.effect ?? ''}:${submitted.patternPrefix ?? ''}:${refresh}`
-	const cursorState = usePageCursor(lookupKey)
-
-	const definitionAddr = useMemo(() => {
-		if (!submitted.definition) return undefined
-		try {
-			return parsePluginDefinitionReference(submitted.definition)
-		} catch {
-			return undefined
-		}
-	}, [submitted.definition])
-
-	const query = grantsQuery.useQuery({
-		refresh,
-		owner,
-		...(definitionAddr ? { definition: definitionAddr } : {}),
-		...(submitted.effect ? { effect: submitted.effect } : {}),
-		...(submitted.patternPrefix ? { patternPrefix: submitted.patternPrefix } : {}),
-		...(cursorState.cursor ? { cursor: cursorState.cursor } : {}),
-	})
-
-	function runSearch(event: FormEvent) {
-		event.preventDefault()
-		setSubmitted({
-			...(defInput ? { definition: defInput } : {}),
-			...(effectInput === 'allow' || effectInput === 'deny' ? { effect: effectInput } : {}),
-			...(prefixInput.trim() ? { patternPrefix: prefixInput.trim() } : {}),
-		})
-	}
-
-	function stageRevokeServerGrant(grant: PermissionGrant) {
-		if (grant.grantId in draft.revokedGrants) {
-			onDraftChange(undoGrantChange(draft, grant.grantId))
-		} else {
-			onDraftChange(stageRevokeGrant(draft, grant))
-		}
-	}
-
-	return (
-		<Paper withBorder p="xs" radius="xs">
-			<Stack gap="xs">
-				<form onSubmit={runSearch}>
-					<Group gap="xs" align="end" wrap="wrap">
-						<Select
-							size="xs"
-							placeholder={m.filter_by_plugin({}, { locale })}
-							clearable
-							searchable
-							w={160}
-							data={pluginOptions}
-							value={defInput}
-							onChange={setDefInput}
-						/>
-						<Select
-							size="xs"
-							placeholder={m.effect({}, { locale })}
-							clearable
-							w={96}
-							data={[
-								{ value: 'allow', label: m.allow({}, { locale }) },
-								{ value: 'deny', label: m.deny({}, { locale }) },
-							]}
-							value={effectInput}
-							onChange={setEffectInput}
-						/>
-						<TextInput
-							size="xs"
-							placeholder={m.action_prefix_placeholder({}, { locale })}
-							value={prefixInput}
-							onChange={({ currentTarget }) => setPrefixInput(currentTarget.value)}
-							style={{ flex: 1, minWidth: 160 }}
-						/>
-						<Button type="submit" size="xs" variant="light">
-							{m.query_server_rules({}, { locale })}
-						</Button>
-					</Group>
-				</form>
-				<PageStatus query={query} page={cursorState} />
-				{query.data && (
-					<Stack gap={4}>
-						{query.data.items.length === 0 ? (
-							<Text size="xs" c="dimmed">
-								{m.no_server_rules({}, { locale })}
-							</Text>
-						) : (
-							query.data.items.map((grant) => {
-								const revoked = grant.grantId in draft.revokedGrants
-								return (
-									<Group
-										key={grant.grantId}
-										justify="space-between"
-										align="center"
-										gap="xs"
-										wrap="nowrap"
-									>
-										<Group gap={6} wrap="wrap" style={{ minWidth: 0, flex: 1 }}>
-											<Code fz="xs" td={revoked ? 'line-through' : undefined}>
-												{grant.pattern}
-											</Code>
-											<Badge size="xs" variant="light" color="gray">
-												{shortDefinitionLabel(grant.definition)}
-											</Badge>
-											<Badge
-												size="xs"
-												variant="light"
-												color={grant.effect === 'allow' ? 'green' : 'red'}
-											>
-												{grant.effect === 'allow'
-													? m.allow({}, { locale })
-													: m.deny({}, { locale })}
-											</Badge>
-											<Text size="xs" c="dimmed" truncate>
-												{scopeText(grant.selector, scopeMap, locale)}
-											</Text>
-										</Group>
-										{writable && (
-											<Button
-												size="compact-xs"
-												variant="subtle"
-												color={revoked ? 'blue' : 'red'}
-												onClick={() => stageRevokeServerGrant(grant)}
-											>
-												{revoked
-													? m.undo_pending_deletion({}, { locale })
-													: m.mark_for_revocation({}, { locale })}
-											</Button>
-										)}
-									</Group>
-								)
-							})
-						)}
-						<PageNavigation
-							page={cursorState}
-							next={query.data.nextCursor}
-							busy={query.isFetching}
-						/>
-					</Stack>
-				)}
-			</Stack>
-		</Paper>
 	)
 }

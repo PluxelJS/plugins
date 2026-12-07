@@ -86,7 +86,7 @@ export class ReadQueue {
 		signal?.throwIfAborted()
 		if (this.#closed || this.#queued.length + this.#sharedWaiters >= READ_WAITERS) {
 			// The shared operation can still settle after this subscriber is rejected.
-			void pending.catch(() => undefined)
+			void pending.catch((): undefined => undefined)
 			throw this.#closed ? readsStopped() : readOverloaded()
 		}
 		this.#sharedWaiters++
@@ -305,7 +305,7 @@ export class OwnerCache {
 					for (const [index, { flight }] of batch.entries()) flight.resolve(entries[index]!)
 					return entries
 				},
-				(error: unknown) => {
+				(error: unknown): undefined => {
 					clear()
 					for (const { flight } of batch) flight.reject(error)
 					return undefined

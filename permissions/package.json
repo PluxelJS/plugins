@@ -49,6 +49,7 @@
 	},
 	"dependencies": {
 		"lru-cache": "catalog:prod",
+		"mutative": "catalog:frontend",
 		"valibot": "catalog:validation"
 	},
 	"devDependencies": {

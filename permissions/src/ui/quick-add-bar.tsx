@@ -40,6 +40,8 @@ import { ContextChipsEditor, type RecentContextPreset } from './scope-input.tsx'
 import { stageAddGrant, type StagingDraft } from './staging.ts'
 import {
 	actionLookupKey,
+	compareNatural,
+	comparePermissionPattern,
 	errorMessage,
 	IconListTree,
 	IconPin,
@@ -90,7 +92,9 @@ export function buildPluginCatalogBuckets(
 
 	return [...byPlugin.entries()]
 		.map(([defKey, { definition, actions: pluginActions }]) => {
-			const sortedActions = [...pluginActions].sort((a, b) => a.action.localeCompare(b.action))
+			const sortedActions = [...pluginActions].sort((a, b) =>
+				comparePermissionPattern(a.action, b.action),
+			)
 			const prefixMap = new Map<string, PermissionAction[]>()
 			for (const act of sortedActions) {
 				const dot = act.action.indexOf('.')
@@ -106,7 +110,7 @@ export function buildPluginCatalogBuckets(
 				.sort(([a], [b]) => {
 					if (a === '') return 1
 					if (b === '') return -1
-					return a.localeCompare(b)
+					return compareNatural(a, b)
 				})
 				.map(([prefix, list]) => ({
 					prefix: prefix || null,
@@ -122,7 +126,7 @@ export function buildPluginCatalogBuckets(
 				prefixGroups,
 			}
 		})
-		.sort((a, b) => a.label.localeCompare(b.label))
+		.sort((a, b) => compareNatural(a.label, b.label))
 }
 
 export function buildQuickAddOptions(

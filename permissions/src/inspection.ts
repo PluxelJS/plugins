@@ -1,8 +1,8 @@
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import {
 	PermissionEngineError,
-	type ActionDescription,
 	type PermissionEngine,
+	type PermissionText,
 } from '@pluxel/services/permissions'
 import { patternsOf, type ActionSlot } from './catalog.ts'
 import { expiry, specificity } from './compiler.ts'
@@ -56,7 +56,7 @@ export function publicAction(
 }
 
 function resolveText(
-	value: ActionDescription,
+	value: PermissionText,
 	target: string,
 	kind: 'label' | 'description',
 	locale: string | undefined,
@@ -158,12 +158,19 @@ export async function subjectRoleSummary(
 	comparison: RequestKeys | { readonly rank: number | null } | undefined,
 ): Promise<PermissionSubjectRoleSummary> {
 	for (let attempt = 0; attempt < 3; attempt++) {
-		const [actual, target] = await Promise.all([
-			runtime.bind(request),
-			comparison && 'event' in comparison ? runtime.bind(comparison) : comparison,
-		])
+		const targetPromise:
+			| Promise<AccessView>
+			| AccessView
+			| { readonly rank: number | null }
+			| undefined =
+			comparison === undefined
+				? undefined
+				: 'rank' in comparison
+					? comparison
+					: runtime.bind(comparison)
+		const [actual, target] = await Promise.all([runtime.bind(request), targetPromise])
 		request.signal?.throwIfAborted()
-		if (comparison && 'event' in comparison) comparison.signal?.throwIfAborted()
+		if (comparison !== undefined && !('rank' in comparison)) comparison.signal?.throwIfAborted()
 		const summary = actual.roleSummary(target)
 		if (summary) return summary
 	}
@@ -496,12 +503,12 @@ export function ownerPolicy(
 	runtime: PermissionRuntime,
 	owner: PermissionOwner,
 ): Promise<PermissionOwnerPolicy> {
-	return runtime.stable(async (stamp) => {
+	return runtime.stable<PermissionOwnerPolicy>(async (stamp) => {
 		const { snapshot, policyRevision } = stamp
 		if (owner.kind === 'role') {
 			const role = snapshot.roles.get(owner.roleId)
 			if (!role) {
-				return {
+				const empty: PermissionOwnerPolicy = {
 					policyRevision,
 					owner,
 					directGrants: [],
@@ -510,6 +517,7 @@ export function ownerPolicy(
 					childRoleIds: [],
 					truncated: false,
 				}
+				return empty
 			}
 			const own = await runtime.read(stamp, () =>
 				runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),

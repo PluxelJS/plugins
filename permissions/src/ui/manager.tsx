@@ -53,6 +53,8 @@ import {
 	type StagingDraft,
 } from './staging.ts'
 import {
+	compareNatural,
+	comparePermissionPattern,
 	errorMessage,
 	IconChevronDown,
 	IconChevronRight,
@@ -120,10 +122,17 @@ function PermissionsManager() {
 	const pendingCount = useMemo(() => countStagedChanges(draft), [draft])
 	const [draftRevision, setDraftRevision] = useState<number>()
 	const diffItems = useMemo(
-		() => (pendingCount > 0 ? describeStagedChanges(draft, roleNameMap, locale) : []),
-		[draft, roleNameMap, pendingCount, locale],
+		() =>
+			pendingCount > 0 ? describeStagedChanges(draft, roleNameMap, locale, baselineRoles) : [],
+		[draft, roleNameMap, pendingCount, locale, baselineRoles],
 	)
 	const groupedDiffs = useMemo(() => {
+		const categoryOrder: Record<StagedDiffItem['category'], number> = {
+			role: 0,
+			parents: 1,
+			grant: 2,
+			membership: 3,
+		}
 		const groups = new Map<string, StagedDiffItem[]>()
 		for (const item of diffItems) {
 			let list = groups.get(item.targetLabel)
@@ -134,6 +143,17 @@ function PermissionsManager() {
 			list.push(item)
 		}
 		return [...groups.entries()]
+			.sort(([a], [b]) => compareNatural(a, b))
+			.map(([targetLabel, items]) => {
+				const sorted = [...items].sort(
+					(a, b) =>
+						categoryOrder[a.category] - categoryOrder[b.category] ||
+						compareNatural(a.sortPlugin ?? '', b.sortPlugin ?? '') ||
+						comparePermissionPattern(a.sortPattern ?? '', b.sortPattern ?? '') ||
+						compareNatural(a.summary, b.summary),
+				)
+				return [targetLabel, sorted] as const
+			})
 	}, [diffItems])
 
 	// Default selection to highest ranked role or base role once overview loads
@@ -183,11 +203,15 @@ function PermissionsManager() {
 		[scopeMap, locale],
 	)
 
-	// Sync Workbench document dirty indicator
+	// Sync Workbench document dirty indicator and localized tab title
 	useEffect(() => {
 		host.document?.setDirty(pendingCount > 0)
 		return () => host.document?.setDirty(false)
 	}, [host.document, pendingCount])
+
+	useEffect(() => {
+		host.document?.setTitle({ title: m.permissions({}, { locale }) })
+	}, [host.document, locale])
 
 	const triggerRefresh = () => setRefresh((value) => value + 1)
 
@@ -291,7 +315,7 @@ function PermissionsManager() {
 					})
 					break
 				case 'FORBIDDEN':
-					setSaveError({ message: failure.message })
+					setSaveError({ message: m.session_read_only({}, { locale }) })
 					break
 			}
 		} catch (caught) {
@@ -475,6 +499,16 @@ function PermissionsManager() {
 																									? m.delete({}, { locale })
 																									: m.edit({}, { locale })}
 																						</Badge>
+																						{item.sortPlugin && (
+																							<Badge
+																								size="xs"
+																								variant="light"
+																								color="gray"
+																								style={{ textTransform: 'none', flexShrink: 0 }}
+																							>
+																								{item.sortPlugin}
+																							</Badge>
+																						)}
 																						<Text size="xs" c="dimmed" style={{ minWidth: 0 }}>
 																							{item.summary}
 																						</Text>
@@ -488,7 +522,7 @@ function PermissionsManager() {
 																							{ summary: item.summary },
 																							{ locale },
 																						)}
-												onClick={() => changeDraft(item.undo(draft))}
+																						onClick={() => changeDraft(item.undo(draft))}
 																					>
 																						<IconUndo size={12} />
 																					</ActionIcon>
@@ -679,7 +713,7 @@ function PermissionsManager() {
 								refresh={refresh}
 								recentContexts={recentContexts}
 								onUseContext={handleUseContext}
-							onDraftChange={changeDraft}
+								onDraftChange={changeDraft}
 							/>
 						)}
 

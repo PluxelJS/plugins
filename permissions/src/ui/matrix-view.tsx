@@ -40,6 +40,8 @@ import {
 	type StagingDraft,
 } from './staging.ts'
 import {
+	compareNatural,
+	comparePermissionPattern,
 	IconChevronDown,
 	IconChevronRight,
 	IconSearch,
@@ -96,7 +98,7 @@ export function MatrixView({
 				.filter((r) => r.status !== 'removed')
 				.sort((a, b) => {
 					if (a.isBase !== b.isBase) return a.isBase ? 1 : -1
-					return (b.rank ?? -1) - (a.rank ?? -1) || a.name.localeCompare(b.name)
+					return (b.rank ?? -1) - (a.rank ?? -1) || compareNatural(a.name, b.name)
 				}),
 		[roles],
 	)
@@ -155,7 +157,7 @@ export function MatrixView({
 			seen.set(key, shortDefinitionLabel(action.definition))
 		}
 		return [...seen.entries()]
-			.sort(([, a], [, b]) => a.localeCompare(b))
+			.sort(([, a], [, b]) => compareNatural(a, b))
 			.map(([value, label]) => ({ value, label }))
 	}, [actions])
 
@@ -257,7 +259,20 @@ export function MatrixView({
 			}
 			group.rows.push({ action, cells })
 		}
-		return [...groups.entries()].sort(([, a], [, b]) => a.label.localeCompare(b.label))
+		return [...groups.entries()]
+			.sort(([, a], [, b]) => compareNatural(a.label, b.label))
+			.map(
+				([defKey, group]) =>
+					[
+						defKey,
+						{
+							...group,
+							rows: [...group.rows].sort((a, b) =>
+								comparePermissionPattern(a.action.action, b.action.action),
+							),
+						},
+					] as const,
+			)
 	}, [
 		actions,
 		pluginFilter,

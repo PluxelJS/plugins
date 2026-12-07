@@ -45,7 +45,9 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		candidates: CandidateAccess,
 	) {
 		super()
-		if (access === 'none') throw new Error('当前管理会话无权查看权限策略。')
+		if (access === 'none') {
+			throw new Error('Current management session cannot view permission policies.')
+		}
 		signal.throwIfAborted()
 		this.#permissions = permissions
 		this.#signal = signal
@@ -203,7 +205,10 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 			? await operation().then((value) =>
 					value.isErr() ? { ok: false, error: value.error } : { ok: true, value: value.value },
 				)
-			: { ok: false, error: { code: 'FORBIDDEN', message: '当前管理会话只有查阅权限。' } }
+			: {
+					ok: false,
+					error: { code: 'FORBIDDEN', message: 'Current management session is read-only.' },
+				}
 		assertWorkbenchDto(result, 'Permissions mutation result')
 		return result
 	}

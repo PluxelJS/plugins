@@ -227,7 +227,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		if (this.#opening) return this.#opening
 		const opening = this.store
 			.activate()
-			.then(({ revision, nextRoleId, roles, roleParents }) => {
+			.then(({ revision, nextRoleId, roles, roleParents }): undefined => {
 				if (this.#active)
 					this.#view = createSnapshot(revision, nextRoleId, buildRoleMap(roles, roleParents))
 				return undefined
@@ -487,8 +487,8 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			}
 		})
 		this.#writes = pending.then(
-			() => undefined,
-			() => undefined,
+			(): undefined => undefined,
+			(): undefined => undefined,
 		)
 		try {
 			return await pending
@@ -566,7 +566,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 	): BindingInput | undefined {
 		const subject = this.#cache.get(subjectKey)
 		const base = this.#cachedRole(BASE_ROLE_ID)
-		if (!subject || !base || 'oversized' in subject) return
+		if (!subject || !base || 'oversized' in subject) return undefined
 		let now = this.selectionTime(subject, base)
 		const memberships = activeMemberships(subject, context, now)
 		if (memberships.length === 0)
@@ -583,7 +583,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		const roleIndexes: OwnerIndex[] = []
 		for (const { roleId: id, expiresAt } of memberships) {
 			const index = this.#cachedRole(id)
-			if (!index) return
+			if (!index) return undefined
 			const role = snapshot.roles.get(id)
 			if (!role) throw new Error('Permissions snapshot is missing an active role')
 			roles.push({ role, expiresAt, source: roleIndexes.length })

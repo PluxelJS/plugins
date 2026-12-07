@@ -26,6 +26,8 @@ import { usePermissionLocale, managerScope } from './manager.scope.ts'
 import { ScopeInput, scopeResources, selectedResources } from './scope-input.tsx'
 import {
 	actionLookupKey,
+	compareNatural,
+	comparePermissionPattern,
 	errorMessage,
 	expiryText,
 	ownerText,
@@ -111,7 +113,7 @@ export function ExplainDrawer({
 	}, [actions])
 
 	const groupedActions = useMemo(() => {
-		const groups = new Map<string, { value: string; label: string }[]>()
+		const groups = new Map<string, { value: string; label: string; action: string }[]>()
 		for (const item of actions) {
 			const groupLabel = shortDefinitionLabel(item.definition)
 			let list = groups.get(groupLabel)
@@ -122,11 +124,17 @@ export function ExplainDrawer({
 			list.push({
 				value: actionLookupKey(item.definition, item.action),
 				label: `${item.label ?? item.action} · ${item.description}`,
+				action: item.action,
 			})
 		}
 		return [...groups.entries()]
-			.sort(([a], [b]) => a.localeCompare(b))
-			.map(([group, items]) => ({ group, items }))
+			.sort(([a], [b]) => compareNatural(a, b))
+			.map(([group, items]) => ({
+				group,
+				items: items
+					.sort((a, b) => comparePermissionPattern(a.action, b.action))
+					.map(({ value, label }) => ({ value, label })),
+			}))
 	}, [actions])
 
 	const chosenActionMeta = selectedActionKey ? actionByKey.get(selectedActionKey) : undefined

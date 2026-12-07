@@ -282,12 +282,12 @@ export class Permissions extends BasePlugin {
 		const { outranks, ...request } = input
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		const scopes = runtime.catalog.scopes
-		let comparison
+		let comparison: ReturnType<typeof requestKeys> | { readonly rank: number | null } | undefined
 		if (outranks !== undefined) {
 			if (typeof outranks === 'object' && outranks !== null && 'rank' in outranks) {
 				fields(outranks, ' rank ', 'rank target')
 				comparison = { rank: rankValue(outranks.rank) }
-			} else comparison = requestKeys(scopes, outranks)
+			} else comparison = requestKeys(scopes, outranks as PermissionRequest)
 		}
 		return subjectRoleSummary(runtime, requestKeys(scopes, request), comparison)
 	}

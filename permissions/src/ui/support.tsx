@@ -17,6 +17,34 @@ import type {
 import type { PermissionWriteDto } from '../workbench.ts'
 
 const EMPTY_CURSORS: readonly string[] = []
+const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+export function compareNatural(a: string, b: string): number {
+	return NATURAL_COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0)
+}
+
+/**
+ * Segment-wise natural comparison for permission patterns so `*` comes first,
+ * `prefix.*` sits immediately before `prefix.action`, and numeric segments sort naturally.
+ */
+export function comparePermissionPattern(a: string, b: string): number {
+	if (a === b) return 0
+	if (a === '*') return -1
+	if (b === '*') return 1
+	const aParts = a.split('.')
+	const bParts = b.split('.')
+	const minLen = Math.min(aParts.length, bParts.length)
+	for (let i = 0; i < minLen; i++) {
+		const ap = aParts[i]!
+		const bp = bParts[i]!
+		if (ap === bp) continue
+		if (ap === '*') return -1
+		if (bp === '*') return 1
+		const diff = compareNatural(ap, bp)
+		if (diff !== 0) return diff
+	}
+	return aParts.length - bParts.length || compareNatural(a, b)
+}
 
 export function usePageCursor(key: unknown) {
 	const [state, setState] = useState<{ key: unknown; cursors: readonly string[] }>()
@@ -161,7 +189,7 @@ export function ownerText(
 export function expiryText(expiry: number | null, locale: Locale = baseLocale): string {
 	if (expiry === null) return m.permanent({}, { locale })
 	const date = new Date(expiry)
-	return Number.isNaN(date.getTime()) ? `${expiry} ms` : date.toLocaleString()
+	return Number.isNaN(date.getTime()) ? `${expiry} ms` : date.toLocaleString(locale)
 }
 
 export function formatRemaining(
@@ -307,10 +335,14 @@ export function usePolicyEdit(onRevision: (revision?: number) => void, onUncerta
 					setError(m.edit_result_unknown({}, { locale }))
 					break
 				case 'INVALID_POLICY':
-					setError(`${failure.field}：${failure.message}`)
+					setError(
+						locale.startsWith('zh')
+							? `${failure.field}：${failure.message}`
+							: `${failure.field}: ${failure.message}`,
+					)
 					break
 				case 'FORBIDDEN':
-					setError(failure.message)
+					setError(m.session_read_only({}, { locale }))
 					break
 			}
 		} catch (caught) {

@@ -6,7 +6,7 @@ export class PermissionPageError extends Error {
 }
 
 export function cursor<K>(token: string | undefined, query: string, parse: (value: unknown) => K) {
-	if (token === undefined) return
+	if (token === undefined) return undefined
 	if (typeof token !== 'string') throw new TypeError('cursor must be a string')
 	let parts: unknown
 	try {

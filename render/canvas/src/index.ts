@@ -19,7 +19,7 @@ import {
 	type SvgCanvas,
 } from '@napi-rs/canvas'
 import { FontsPlugin, type DefaultFontSnapshot } from '@pluxel/plugin-fonts'
-import { BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA, BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
 import { CanvasConfig, type CanvasPluginConfig } from './config.ts'
 import {
 	CanvasError,
@@ -58,6 +58,7 @@ type CanvasLease = {
 
 @Plugin()
 export class CanvasPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof CanvasConfig
 	private readonly config = this.configs.use(CanvasConfig)
 	private readonly leases = new Set<CanvasLease>()
 	private readonly leasesByOwner = new WeakMap<Context, CanvasLease>()

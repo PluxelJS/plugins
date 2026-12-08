@@ -37,7 +37,7 @@ fail closed。这样正常 allow 保持与 `limit` 无关的读取量，deny 不
 - `Redis.connection(id)` / `connectionIds()`：有界 named connection catalog；
 - `RedisConnection.client`：原生 node-redis compatible client；
 - `defineRedisScript()` / `RedisConnection.scripts`：typed Lua definition、EVALSHA 与 NOSCRIPT fallback；
-- `RedisPlugin`：credential-free standalone provider；
+- `RedisPlugin`：standalone provider；
 - `RedisCacheBackendPlugin`：内置 `CacheBackend` adapter；
 - `RedisRatesBackendPlugin`：内置四算法 `RatesBackend` adapter；
 - `RedisConfig`：连接与有界 queue 配置；
@@ -62,31 +62,13 @@ connection handle 按 bound caller Context 与 connection ID 缓存，不使用�
 可能随时被清除，lazy EVALSHA fallback 才是持续正确的执行语义。helper 不建立另一套 global registry，也不包装普通
 command。
 
-## Lifecycle
+## 配置与生命周期
 
-`RedisPlugin.init()` 对 1–64 个唯一 ID 并行创建 client，每个资源创建后立即登记幂等 cleanup，再监听 error 并连接。任何
-initial connect 在 `connectTimeoutMs` 内未 ready 或直接失败时，startup signal 会取消 sibling，等待全部 settle 后抛出
-`RedisConnectionError`；plugin 不进入 running，也不会留下部分 catalog。stop/replacement 先撤销 catalog 和 owner handles，再
-graceful close；close 失败才 destroy。
+`RedisConfig.connections` 以稳定 ID 为键，允许单独设置 URL、数据库、timeout 和 queue。URL 不含凭据，密码用可选的 `secret()` 字段。宿主选择部署来源及保存模式。
 
-runtime lookup 使用 `Map<connectionId, state>`，选择为 O(1)。每个 caller Context 只在首次选择时登记一个 effects cleanup，重复选择
-返回稳定 handle；旧 caller facade 仍会在 cleanup 前先由 Core generation gate 拒绝。`RedisNotRunningError` 保护已撤销的 handle，
-不替代 captured node-redis client 自身的 closed-client 错误语义。
+`createKeyedReconciler` 为各 ID 并行建立连接。同一 ID 的重试和变更需要等旧 attempt 退出，连接失败只影响自己的 handle。node-redis 负责临时重连，连接重试期间显示 degraded，认证拒绝或连接终止撤回该项。Workbench 通过同一运行态订阅显示状态，提供显式重试与 PING。
 
-node-redis 负责 established connection 的 reconnect。`disableOfflineQueue` 与 `commandQueueMaxLength` 控制断线和压力
-期间的行为，避免 Redis provider 自己再维护一套 command queue。
-
-`Redis` 是普通 abstract capability token；多 endpoint/database 是 `RedisPlugin` 自己拥有的 bounded domain collection，不产生额外
-Plugin identity、config owner、HMR generation 或 dependency edge。Cache/Rates adapter 通过各自配置的 `connectionId` 选择连接；
-其他 consumer 也把 ID 作为自己的显式领域配置。需要独立故障域的服务由独立部署表达。
-
-## Secret
-
-普通 config 只能保存无 credential endpoint。默认 provider 不读取环境变量，凭据从内建 `ctx.vault` 读取；宿主拥有部署和
-secret policy。需要 secret、Sentinel、Cluster 或平台 binding 时实现另一个 `@Plugin(Redis, ...)` provider，并由该
-provider 使用宿主已经安装的安全能力。
-
-错误日志不记录 config 或 command argument。node-redis error 作为结构化 error 进入 owner logger。
+连接句柄绑定 caller 与 provider 的生命周期。已借出的原生 client 继续遵循 node-redis 的关闭语义，按 ID 借用的句柄在重新连接成功后取得当前 client。
 
 ## Package composition
 

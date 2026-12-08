@@ -1,8 +1,8 @@
 import { parsePluginDefinitionAddress, type Context } from '@pluxel/core'
 import type {
-	Perm,
 	PermissionEngine,
 	ScopeCatalogEntry,
+	ScopeDef,
 	ScopeValue,
 } from '@pluxel/services/permissions'
 import { parseAction } from './catalog.ts'
@@ -44,9 +44,9 @@ interface Registration {
 	dispose(): void
 }
 
-/** Bind a typed scope candidate handler to a static ScopeDef or registered ScopeKey. */
+/** Bind a typed candidate handler to a scope definition. */
 export function scopeCandidates<Value extends ScopeValue>(
-	scope: Perm.ScopeRef<Value>,
+	scope: ScopeDef<Value>,
 	search: PermissionTypedScopeCandidateSource<Value>,
 ): PermissionScopeCandidateRegistration<Value> {
 	if (!scope || typeof scope !== 'object' || !('scopeId' in scope)) {

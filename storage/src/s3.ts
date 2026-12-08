@@ -1,10 +1,16 @@
 import { resolve } from 'node:path'
-import { type Context, type EvtChannel, Plugin, defineServiceRef } from '@pluxel/core'
+import {
+	CONFIG_SCHEMA,
+	createKeyedReconciler,
+	defineServiceRef,
+	Plugin,
+	secret,
+	type Context,
+} from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
-import type { VaultRecordSnapshot } from '@pluxel/core/vault'
-import type { WorkbenchContentActionResult, WorkbenchPrincipal, Workbench } from '@pluxel/workbench'
+import type { Workbench } from '@pluxel/workbench'
 import { S3mini } from 's3mini'
 import {
 	S3,
@@ -15,11 +21,7 @@ import {
 } from './capability.ts'
 import { LocalS3Client } from './local.ts'
 import { isS3BucketId } from './validation.ts'
-import {
-	S3Workbench,
-	type S3CredentialRotationInput,
-	type S3OperationsStatus,
-} from './workbench.ts'
+import { S3Workbench, type S3OperationsStatus } from './workbench.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 const MEBIBYTE = 1024 * 1024
@@ -73,13 +75,6 @@ const LocalBucketName = v.pipe(
 	v.check(isWellFormed, 'bucketName must be well-formed Unicode'),
 )
 
-const VaultReference = v.pipe(
-	v.string(),
-	v.minLength(1),
-	v.maxLength(256),
-	v.check((value) => !value.includes('\0'), 'Vault reference must not contain NUL'),
-)
-
 const LocalBackendConfig = v.object({
 	type: v.literal('local'),
 	rootDir: v.pipe(
@@ -102,23 +97,27 @@ const LocalBackendConfig = v.object({
 	),
 })
 
-const RemoteCredentialsConfig = v.variant('type', [
+const AccessKeyId = v.pipe(
+	v.string(),
+	v.minLength(1),
+	v.maxLength(256),
+	v.check((value) => value.trim().length > 0 && !/[\r\n]/u.test(value)),
+)
+const SecretAccessKey = v.pipe(
+	v.string(),
+	v.minLength(1),
+	v.maxLength(4096),
+	v.check((value) => value.trim().length > 0 && !/[\r\n]/u.test(value)),
+)
+
+const RemoteCredentials = v.variant('type', [
 	v.object({ type: v.literal('anonymous') }),
 	v.object({
-		type: v.literal('vault'),
-		key: v.pipe(
-			v.optional(VaultReference),
-			f.formMeta({
-				title: 'Vault key',
-				description: 'Defaults to s3.credentials for default, or s3.<bucket-id>.credentials.',
-			}),
-		),
-		namespace: v.pipe(
-			v.optional(VaultReference),
-			f.formMeta({
-				title: 'Vault namespace',
-				description: 'When omitted, use this S3Plugin namespace.',
-			}),
+		type: v.literal('accessKey'),
+		accessKeyId: v.pipe(v.optional(secret(AccessKeyId)), f.formMeta({ title: 'Access key ID' })),
+		secretAccessKey: v.pipe(
+			v.optional(secret(SecretAccessKey)),
+			f.formMeta({ title: 'Secret access key' }),
 		),
 	}),
 ])
@@ -129,15 +128,14 @@ const RemoteBackendConfig = v.object({
 		S3Endpoint,
 		f.formMeta({
 			title: 'S3 endpoint',
-			description:
-				'Bucket endpoint in path-style or virtual-hosted-style form. Credentials are separate.',
+			description: 'Bucket endpoint in path-style or virtual-hosted-style form.',
 		}),
 	),
 	region: v.pipe(
 		v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128)), 'auto'),
 		f.formMeta({ title: 'S3 region' }),
 	),
-	credentials: RemoteCredentialsConfig,
+	credentials: RemoteCredentials,
 	requestSizeInBytes: v.pipe(
 		v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)), 8 * MEBIBYTE),
 		f.formMeta({
@@ -165,89 +163,26 @@ const RemoteBackendConfig = v.object({
 })
 
 const S3BucketConfig = v.object({
-	id: v.pipe(S3BucketId, f.formMeta({ title: 'Bucket ID' })),
 	backend: v.variant('type', [LocalBackendConfig, RemoteBackendConfig]),
 })
 
-const S3Buckets = v.pipe(
-	v.array(S3BucketConfig),
-	v.minLength(1, 'At least one S3 bucket is required'),
-	v.maxLength(MAX_BUCKETS, `At most ${MAX_BUCKETS} S3 buckets are allowed`),
-	v.check(
-		(buckets) => new Set(buckets.map((bucket) => bucket.id)).size === buckets.length,
-		'S3 bucket IDs must be unique',
-	),
-)
-
 export const S3Config = v.object({
 	buckets: v.pipe(
-		v.optional(S3Buckets, [
-			{
-				id: 'default',
-				backend: {
-					type: 'local',
-					rootDir: '.pluxel/s3',
-					bucketName: 'local',
-					syncWrites: true,
-				},
+		v.optional(v.record(S3BucketId, S3BucketConfig), {
+			default: {
+				backend: { type: 'local', rootDir: '.pluxel/s3', bucketName: 'local', syncWrites: true },
 			},
-		]),
+		}),
+		v.minEntries(1, 'At least one S3 bucket is required'),
+		v.maxEntries(MAX_BUCKETS, `At most ${MAX_BUCKETS} S3 buckets are allowed`),
 		f.formMeta({ title: 'Buckets', description: 'Bounded named S3 bucket catalog.' }),
-		f.arrayMeta({ layout: 'list', addLabel: 'Add bucket', itemLabel: 'Bucket' }),
+		f.recordMeta({ layout: 'list', key: { label: 'Bucket ID', placeholder: 'bucket' } }),
 	),
 })
 
 export type S3PluginConfig = v.InferOutput<typeof S3Config>
-export type S3BucketConfig = S3PluginConfig['buckets'][number]
-export type S3AccessKeyCredentials = Readonly<{
-	accessKeyId: string
-	secretAccessKey: string
-}>
-
-export const S3VaultSchema = v.record(
-	v.string(),
-	v.object({
-		accessKeyId: v.pipe(
-			v.string(),
-			v.minLength(1),
-			v.maxLength(256),
-			v.check((value) => value.trim().length > 0 && !/[\r\n]/.test(value)),
-		),
-		secretAccessKey: v.pipe(
-			v.string(),
-			v.minLength(1),
-			v.maxLength(4096),
-			v.check((value) => value.trim().length > 0 && !/[\r\n]/.test(value)),
-		),
-	}),
-)
-
-export class S3CredentialsError extends Error {
-	override name = 'S3CredentialsError'
-	readonly code = 'S3_CREDENTIALS_ERROR'
-
-	constructor(
-		readonly reason: 'missing' | 'invalid',
-		readonly bucketId: string,
-		readonly key: string,
-		cause?: unknown,
-	) {
-		super(`S3 credentials for bucket "${bucketId}" at Vault key "${key}" are ${reason}.`, {
-			cause,
-		})
-	}
-}
-
-type RemoteBackend = Extract<S3BucketConfig['backend'], { type: 'remote' }>
-type LocalBackend = Extract<S3BucketConfig['backend'], { type: 'local' }>
-type RemoteCredentials = RemoteBackend['credentials']
-
-type S3BucketState = {
-	readonly config: S3BucketConfig
-	client: S3Client
-	credentialError?: Error
-	credentialWritable?: boolean
-}
+export type S3BucketConfig = S3PluginConfig['buckets'][string]
+type Backend = S3OperationsStatus['buckets'][number]['backend']
 
 type S3OwnerState = {
 	active: boolean
@@ -258,28 +193,67 @@ type S3OwnerState = {
 /** Official bounded S3 bucket catalog with local and remote backends. */
 @Plugin(S3, { displayName: 'S3 Storage' })
 export class S3Plugin extends S3 {
+	declare static readonly [CONFIG_SCHEMA]: typeof S3Config
 	private readonly config = this.configs.use(S3Config)
-	private ids: readonly string[] = Object.freeze([])
-	private readonly states = new Map<string, S3BucketState>()
 	private readonly owners = new WeakMap<Context, S3OwnerState>()
 	private readonly activeOwners = new Set<S3OwnerState>()
-	private credentialMutation?: Promise<void>
 	private active = false
-	private workbenchDataChanged?: EvtChannel<[]>
+	private readonly buckets = createKeyedReconciler<S3BucketConfig, S3Client, NonNullable<Backend>>(
+		this.ctx,
+		{
+			name: 'S3 buckets',
+			run: async (id, { backend }, item) => {
+				if (backend.type === 'local') {
+					const client = new LocalS3Client({
+						rootDir: resolve(process.cwd(), backend.rootDir),
+						bucketName: backend.bucketName ?? id,
+						syncWrites: backend.syncWrites,
+					})
+					item.effects.defer(() => client.dispose(), { tag: 'LocalS3Client' })
+					await client.createBucket()
+					return { state: 'ready', handle: client, summary: 'local' }
+				}
+				const credentials = backend.credentials
+				if (
+					credentials.type === 'accessKey' &&
+					(!credentials.accessKeyId || !credentials.secretAccessKey)
+				)
+					return {
+						state: 'error',
+						code: 'MISSING_CREDENTIAL',
+						message: 'Configure an access key ID and secret access key.',
+					}
+				const client = new S3mini({
+					accessKeyId: credentials.type === 'accessKey' ? credentials.accessKeyId! : '',
+					secretAccessKey: credentials.type === 'accessKey' ? credentials.secretAccessKey! : '',
+					endpoint: backend.endpoint,
+					region: backend.region,
+					requestSizeInBytes: backend.requestSizeInBytes,
+					requestAbortTimeout: backend.requestAbortTimeout,
+					minPartSize: backend.minPartSize,
+					fetch: lifecycleFetch(item.signal),
+				})
+				return {
+					state: 'ready',
+					handle: client,
+					summary: credentials.type === 'accessKey' ? 'remote-access-key' : 'remote-anonymous',
+				}
+			},
+		},
+	)
 
 	override bucket(bucketId = 'default'): S3Bucket {
 		this.assertRunning()
 		const id = normalizeBucketId(bucketId)
-		const state = this.states.get(id)
-		if (!state) throw new S3BucketNotFoundError(id)
-
+		if (!this.buckets.status(id)) throw new S3BucketNotFoundError(id)
+		this.buckets.require(id)
 		const owner = this.owner()
 		const existing = owner.handles.get(id)
 		if (existing) return existing
 		const handle = new S3BucketHandle(id, () => {
-			this.assertActive(owner, state)
-			if (state.credentialError) throw state.credentialError
-			return state.client
+			if (!this.active || !owner.active || this.owners.get(owner.context) !== owner)
+				throw new S3NotRunningError()
+			return this.buckets.require(id)
 		})
 		owner.handles.set(id, handle)
 		return handle
@@ -287,278 +261,60 @@ export class S3Plugin extends S3 {
 
 	override bucketIds(): readonly string[] {
 		this.assertRunning()
-		return this.ids
+		return this.buckets.ids()
 	}
 
 	protected override async init(signal: AbortSignal): Promise<void> {
-		this.ids = Object.freeze(this.config.buckets.map((bucket) => bucket.id))
-		const startup = new AbortController()
-		const startupSignal = AbortSignal.any([signal, startup.signal])
-		const results = await Promise.allSettled(
-			this.config.buckets.map(async (bucket) => {
-				try {
-					await this.startBucket(bucket, startupSignal)
-				} catch (error) {
-					startup.abort(error)
-					throw error
-				}
-			}),
-		)
-		const failed = results.find(
-			(result): result is PromiseRejectedResult => result.status === 'rejected',
-		)
-		if (failed) throw failed.reason
-		signal.throwIfAborted()
-
 		this.active = true
-		try {
-			this.ctx.effects.defer(() => this.deactivate(), {
-				tag: 'S3BucketCatalog',
-				phase: 'shutdown',
-			})
-		} catch (error) {
-			this.deactivate()
-			throw error
+		this.ctx.effects.defer(() => this.deactivate(), { tag: 'S3BucketCatalog', phase: 'shutdown' })
+		const cancel = () => {
+			void this.buckets.reconcile({})
 		}
-		if (!this.ctx.service(WorkbenchRef)) return
-		const dataChanged = this.ctx.events.channel<[]>({ errorPolicy: 'throw' })
-		this.workbenchDataChanged = dataChanged
-		// Workbench accepts any number of concurrent opens.
-		dataChanged.maxListeners = 0
-		this.credentialMutation = Promise.resolve()
+		signal.addEventListener('abort', cancel, { once: true })
+		try {
+			await this.buckets.reconcile(this.config.buckets)
+			signal.throwIfAborted()
+		} finally {
+			signal.removeEventListener('abort', cancel)
+		}
+		this.configs.onUpdate(this.config, async ({ desired }) => {
+			await this.buckets.reconcile(desired.buckets)
+		})
 		this.ctx.service(WorkbenchRef)?.publish(S3Workbench, {
-			buckets: ({ principal, signal: contentSignal }) => ({
-				subscribe: (changed) => dataChanged.on(changed),
+			buckets: ({ signal: contentSignal }) => ({
+				subscribe: (changed) => this.buckets.subscribe(changed),
 				load: () => ({ status: this.workbenchStatus(contentSignal) }),
 				actions: {
-					rotate: (input) => this.rotateCredentials(principal, contentSignal, input),
+					retry: async ({ bucketId }) => {
+						if (contentSignal.aborted || !this.active)
+							return { ok: false, message: 'The S3 provider is no longer running.' }
+						const result = await this.buckets.retry(bucketId)
+						return result?.state === 'ready'
+							? { ok: true, message: 'The bucket client is ready.' }
+							: {
+									ok: false,
+									message:
+										result?.state === 'error' ? result.message : 'The bucket is unavailable.',
+								}
+					},
 				},
 			}),
 		})
-	}
-
-	private async startBucket(config: S3BucketConfig, signal: AbortSignal): Promise<void> {
-		if (config.backend.type === 'local') {
-			await this.startLocal(config, config.backend, signal)
-			return
-		}
-		await this.startRemote(config, config.backend, signal)
-	}
-
-	private async startLocal(
-		config: S3BucketConfig,
-		backend: LocalBackend,
-		signal: AbortSignal,
-	): Promise<void> {
-		signal.throwIfAborted()
-		const client = new LocalS3Client({
-			rootDir: resolve(process.cwd(), backend.rootDir),
-			bucketName: backend.bucketName ?? config.id,
-			syncWrites: backend.syncWrites,
-		})
-		await client.createBucket()
-		if (signal.aborted) {
-			await client.dispose()
-			signal.throwIfAborted()
-		}
-		await this.activate(config, client, () => client.dispose(), `LocalS3Client:${config.id}`)
-	}
-
-	private async startRemote(
-		config: S3BucketConfig,
-		backend: RemoteBackend,
-		signal: AbortSignal,
-	): Promise<void> {
-		signal.throwIfAborted()
-		const lifecycle = new AbortController()
-		const abort = (): void => lifecycle.abort(new S3NotRunningError())
-		signal.addEventListener('abort', abort, { once: true })
-		const createClient = (credentials?: S3AccessKeyCredentials) =>
-			new S3mini({
-				accessKeyId: credentials?.accessKeyId ?? '',
-				secretAccessKey: credentials?.secretAccessKey ?? '',
-				endpoint: backend.endpoint,
-				region: backend.region,
-				requestSizeInBytes: backend.requestSizeInBytes,
-				requestAbortTimeout: backend.requestAbortTimeout,
-				minPartSize: backend.minPartSize,
-				fetch: lifecycleFetch(lifecycle.signal),
-			})
-		let disposeWatch: (() => void) | undefined
-		try {
-			let credentials: S3AccessKeyCredentials | undefined
-			let state: S3BucketState | undefined
-			let snapshot: VaultRecordSnapshot | undefined
-			if (backend.credentials.type === 'vault') {
-				const reference = backend.credentials
-				const key = credentialKey(config.id, reference)
-				const vault = this.ctx.vault
-				const parse = (record: VaultRecordSnapshot): S3AccessKeyCredentials => {
-					if (!record.exists) throw new S3CredentialsError('missing', config.id, key)
-					try {
-						return normalizeCredentials(record.value)
-					} catch (error) {
-						throw new S3CredentialsError('invalid', config.id, key, error)
-					}
-				}
-				const subscription = await vault
-					.kv(reference.namespace ? { namespace: reference.namespace } : undefined)
-					.watch(key, (record) => {
-						snapshot = record
-						if (!state) return
-						state.credentialWritable = record.writable
-						try {
-							state.client = createClient(parse(record))
-							state.credentialError = undefined
-						} catch (error) {
-							state.credentialError =
-								error instanceof Error ? error : new Error('Invalid S3 credentials')
-						}
-						this.workbenchDataChanged?.emit()
-					})
-				disposeWatch = subscription.dispose
-				snapshot ??= subscription.snapshot
-				credentials = parse(snapshot)
-			}
-			signal.throwIfAborted()
-			const initialRevision = snapshot?.revision
-			await this.activate(
-				config,
-				createClient(credentials),
-				() => {
-					disposeWatch?.()
-					signal.removeEventListener('abort', abort)
-					lifecycle.abort(new S3NotRunningError())
-				},
-				`S3miniClient:${config.id}`,
-			)
-			state = this.states.get(config.id)!
-			state.credentialWritable = snapshot?.writable
-			if (snapshot && snapshot.revision !== initialRevision)
-				state.client = createClient(normalizeCredentials(snapshot.value))
-		} catch (error) {
-			disposeWatch?.()
-			signal.removeEventListener('abort', abort)
-			lifecycle.abort(error)
-			throw error
-		}
-	}
-
-	private async activate(
-		config: S3BucketConfig,
-		client: S3Client,
-		disposeClient: () => void | Promise<void>,
-		tag: string,
-	): Promise<void> {
-		const state: S3BucketState = { config, client }
-		let disposed = false
-		const dispose = async (): Promise<void> => {
-			if (disposed) return
-			disposed = true
-			if (this.states.get(config.id) === state) this.states.delete(config.id)
-			await disposeClient()
-		}
-		try {
-			this.ctx.effects.defer(dispose, { tag })
-			this.states.set(config.id, state)
-		} catch (error) {
-			await dispose()
-			throw error
-		}
 	}
 
 	private workbenchStatus(signal: AbortSignal): S3OperationsStatus {
 		if (signal.aborted || !this.active) throw new S3NotRunningError()
 		return {
-			buckets: this.config.buckets.map((config) => {
-				if (!this.states.has(config.id)) throw new S3NotRunningError()
-				const backend = config.backend
-				if (backend.type === 'local') {
-					return {
-						id: config.id,
-						backend: 'local' as const,
-						credentialRotation: 'not-applicable' as const,
-					}
-				}
-				if (backend.credentials.type === 'anonymous') {
-					return {
-						id: config.id,
-						backend: 'remote-anonymous' as const,
-						credentialRotation: 'not-applicable' as const,
-					}
-				}
+			buckets: this.buckets.ids().map((id) => {
+				const status = this.buckets.status(id)!
 				return {
-					id: config.id,
-					backend: 'remote-vault' as const,
-					credentialRotation:
-						this.states.get(config.id)?.credentialWritable === false
-							? ('read-only' as const)
-							: ('available' as const),
+					id,
+					state: status.state,
+					backend: 'summary' in status ? (status.summary ?? null) : null,
+					message: 'message' in status ? status.message : null,
 				}
 			}),
 		}
-	}
-
-	private rotateCredentials(
-		principal: WorkbenchPrincipal,
-		signal: AbortSignal,
-		input: S3CredentialRotationInput,
-	): Promise<WorkbenchContentActionResult> {
-		return this.runCredentialMutation(async () => {
-			if (!credentialRotationAuthorized(principal)) {
-				return Object.freeze({
-					ok: false as const,
-					message: 'Credential rotation requires an authenticated Management principal.',
-				})
-			}
-			if (signal.aborted || !this.active || !this.states.has(input.bucketId)) {
-				return Object.freeze({
-					ok: false as const,
-					message: 'The selected S3 bucket is no longer running.',
-				})
-			}
-			const bucket = this.states.get(input.bucketId)?.config
-			const backend = bucket?.backend
-			if (!backend || backend.type !== 'remote' || backend.credentials.type !== 'vault') {
-				return Object.freeze({
-					ok: false as const,
-					message: 'Credential rotation requires a remote S3 bucket with a Vault reference.',
-				})
-			}
-			let credentials: S3AccessKeyCredentials
-			try {
-				credentials = normalizeCredentials(input)
-			} catch {
-				return Object.freeze({ ok: false as const, message: 'The credentials are invalid.' })
-			}
-			const reference = backend.credentials
-			const key = credentialKey(input.bucketId, reference)
-			try {
-				const vault = this.ctx.vault
-				await vault
-					.kv(reference.namespace ? { namespace: reference.namespace } : undefined)
-					.set(key, credentials)
-			} catch {
-				return Object.freeze({
-					ok: false as const,
-					message: 'The replacement credentials could not be persisted.',
-				})
-			}
-			this.workbenchDataChanged?.emit()
-			return Object.freeze({
-				ok: true as const,
-				message: `Credentials for bucket "${input.bucketId}" were saved. New requests use the updated credentials.`,
-			})
-		})
-	}
-
-	private runCredentialMutation<Result>(operation: () => Promise<Result>): Promise<Result> {
-		const task = (this.credentialMutation ?? Promise.resolve()).then(operation)
-		this.credentialMutation = task.then(
-			(): undefined => undefined,
-			(): undefined => undefined,
-		)
-		return task
 	}
 
 	private owner(): S3OwnerState {
@@ -588,17 +344,6 @@ export class S3Plugin extends S3 {
 		if (!this.active) throw new S3NotRunningError()
 	}
 
-	private assertActive(owner: S3OwnerState, state: S3BucketState): void {
-		if (
-			!this.active ||
-			!owner.active ||
-			this.owners.get(owner.context) !== owner ||
-			this.states.get(state.config.id) !== state
-		) {
-			throw new S3NotRunningError()
-		}
-	}
-
 	private releaseOwner(owner: S3OwnerState): void {
 		if (!owner.active) return
 		owner.active = false
@@ -611,9 +356,6 @@ export class S3Plugin extends S3 {
 		if (!this.active) return
 		this.active = false
 		for (const owner of this.activeOwners) this.releaseOwner(owner)
-		this.workbenchDataChanged?.clear()
-		this.workbenchDataChanged = undefined
-		this.credentialMutation = undefined
 	}
 }
 
@@ -628,22 +370,16 @@ class S3BucketHandle implements S3Bucket {
 	}
 }
 
-function credentialKey(
-	bucketId: string,
-	credentials: Extract<RemoteCredentials, { type: 'vault' }>,
-) {
-	return (
-		credentials.key ?? (bucketId === 'default' ? 's3.credentials' : `s3.${bucketId}.credentials`)
-	)
-}
-
 function lifecycleFetch(lifecycleSignal: AbortSignal): typeof fetch {
 	return ((input, init): Promise<Response> => {
 		const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
 		const signal = requestSignal
 			? AbortSignal.any([lifecycleSignal, requestSignal])
 			: lifecycleSignal
-		return fetch(input, { ...init, signal })
+		return fetch(input, { ...init, signal }).catch((error: unknown) => {
+			if (lifecycleSignal.aborted) throw new S3NotRunningError()
+			throw error
+		})
 	}) as typeof fetch
 }
 
@@ -652,35 +388,4 @@ function normalizeBucketId(value: string): string {
 		throw new TypeError('S3 bucket ID is invalid.')
 	}
 	return value
-}
-
-function normalizeCredentials(value: unknown): S3AccessKeyCredentials {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) {
-		throw new TypeError('Expected an S3 access-key credential object.')
-	}
-	const candidate = value as Record<string, unknown>
-	if (
-		typeof candidate.accessKeyId !== 'string' ||
-		candidate.accessKeyId.trim().length === 0 ||
-		candidate.accessKeyId.length > 256 ||
-		/[\r\n]/.test(candidate.accessKeyId) ||
-		typeof candidate.secretAccessKey !== 'string' ||
-		candidate.secretAccessKey.trim().length === 0 ||
-		candidate.secretAccessKey.length > 4_096 ||
-		/[\r\n]/.test(candidate.secretAccessKey)
-	) {
-		throw new TypeError('Expected valid S3 access-key credentials.')
-	}
-	return Object.freeze({
-		accessKeyId: candidate.accessKeyId,
-		secretAccessKey: candidate.secretAccessKey,
-	})
-}
-
-function credentialRotationAuthorized(principal: WorkbenchPrincipal): boolean {
-	return (
-		principal.provider.length > 0 &&
-		principal.subject.length > 0 &&
-		!(principal.provider === 'local' && principal.subject === 'local')
-	)
 }

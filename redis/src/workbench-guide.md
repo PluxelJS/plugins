@@ -9,3 +9,7 @@ This Content reports the bounded connection catalog owned by the active provider
 Choose a configured connection ID and send a Redis `PING` with an optional short payload. The payload is used only for this request and is not retained in the status snapshot.
 
 ::slot[ping]
+
+## Retry a connection
+
+::slot[retry]

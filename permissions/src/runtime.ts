@@ -520,17 +520,16 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 				signal.removeEventListener('abort', onAbort)
 			}
 			signal.addEventListener('abort', onAbort, { once: true })
-			void pending.then(
-				(value) => {
+			void (async () => {
+				try {
+					const value = await pending
 					cleanup()
 					resolve(value)
-					return undefined
-				},
-				(error) => {
+				} catch (error) {
 					cleanup()
 					reject(error)
-				},
-			)
+				}
+			})()
 		})
 	}
 

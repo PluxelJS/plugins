@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { GlobalFonts, type FontKey } from '@napi-rs/canvas'
 import {
+	CONFIG_SCHEMA,
 	type Context,
 	BasePlugin,
 	Plugin,
@@ -217,6 +218,7 @@ type DefaultFontState = {
 
 @Plugin({ displayName: 'Fonts' })
 export class FontsPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof FontsConfig
 	private readonly config = this.configs.use(FontsConfig)
 	private readonly registrations = new Set<OwnedRegistration>()
 	private readonly registrationsByOwner = new WeakMap<Context, Set<OwnedRegistration>>()

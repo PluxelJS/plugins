@@ -1,10 +1,10 @@
 import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { defineServiceRef } from '@pluxel/core'
-import { defineHostApplication, envBinding, resolveHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
 import { AdminAccess, managementAccess } from '@pluxel/services/management/access'
 import { describe, expect, it } from 'vitest'
-import { AuthConfig, AuthPlugin, AuthVaultSchema } from '../src/index.ts'
+import { AuthPlugin } from '../src/index.ts'
 import { hashPassword } from '../src/password.ts'
 
 const WorkbenchHostRef = defineServiceRef<WorkbenchHost>()
@@ -15,17 +15,11 @@ describe('Auth headless deployment', () => {
 			const recordKey = mode === 'password' ? 'management-account-v1' : 'oidc-client-secret-v1'
 			const application = defineHostApplication(() => ({
 				plugins: [
-					{
-						plugin: AuthPlugin,
+					plugin(AuthPlugin, {
 						autoStart: true,
-						config: { mode: { type: 'password' } },
-						envBindings: [
-							envBinding({
-								config: { schema: AuthConfig, mapping: { mode: 'AUTH_MODE' } },
-								vault: { schema: AuthVaultSchema, mapping: { [recordKey]: 'AUTH_CREDENTIAL' } },
-							}),
-						],
-					},
+						config: [{ mode: { type: 'password' } }, { mode: fromEnv('AUTH_MODE') }],
+						vault: { [recordKey]: fromEnv('AUTH_CREDENTIAL', { format: 'json' }) },
+					}),
 				],
 				services: [managementAccess()],
 				coreConfig: { vault: { backend: 'bindings' } },

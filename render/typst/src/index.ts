@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA, BasePlugin, Plugin } from '@pluxel/core'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { NodeModules, defineNodeModule } from '@pluxel/services/node'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
@@ -30,6 +30,7 @@ type Generation = {
 
 @Plugin()
 export class TypstPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof TypstConfig
 	private readonly config = this.configs.use(TypstConfig)
 	private generation?: Generation
 

@@ -1,4 +1,4 @@
-import { BasePlugin, type Context, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA, BasePlugin, type Context, Plugin } from '@pluxel/core'
 import {
 	chromium,
 	type Browser,
@@ -200,6 +200,7 @@ export abstract class Playwright extends BasePlugin {
 /** Connects to an externally managed browser using a serializable endpoint or Vault preset. */
 @Plugin(Playwright, { displayName: 'Playwright' })
 export class PlaywrightPlugin extends Playwright {
+	declare static readonly [CONFIG_SCHEMA]: typeof PlaywrightConfig
 	private readonly config = this.configs.use(PlaywrightConfig)
 
 	protected override async connect(signal: AbortSignal): Promise<Browser> {

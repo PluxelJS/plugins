@@ -1,10 +1,5 @@
 import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
-import {
-	createContext,
-	parseScopeId,
-	type Perm,
-	type PermissionEngine,
-} from '@pluxel/services/permissions'
+import { parseScopeId, type Perm, type PermissionEngine } from '@pluxel/services/permissions'
 import { parseAction, parsePattern } from './catalog.ts'
 import type {
 	PermissionAddress,
@@ -128,25 +123,17 @@ export function isNativeContext(input: unknown): input is Perm.Context {
 
 function normalizeScopeInputs(
 	scopes: PermissionEngine.Scopes,
-	subjectKey: string,
 	input: readonly PermissionScopeInput[] | undefined,
 ): readonly PermissionScopeResource[] | undefined {
 	if (input === undefined) return undefined
 	if (!Array.isArray(input)) throw new TypeError('Permission scopes must be an array')
-	let hasTuple = false
-	for (let i = 0; i < input.length; i++) {
-		if (Array.isArray(input[i])) {
-			hasTuple = true
-			break
-		}
+	const resources: PermissionScopeResource[] = []
+	for (let index = 0; index < input.length; index++) {
+		const item: PermissionScopeInput = input[index]!
+		// Context construction validates resources against the committed catalog.
+		resources.push(item && typeof item === 'object' && 'key' in item ? item : scopes.resource(item))
 	}
-	if (!hasTuple) return input as readonly PermissionScopeResource[]
-	return input.map((item) => {
-		if (!Array.isArray(item)) return item as PermissionScopeResource
-		const probe = createContext(subjectKey, { scopes: [item as unknown as Perm.ScopeEntry] })
-		scopes.contextValues(probe)
-		return probe.toScopes()[0]!
-	})
+	return resources
 }
 
 export function resolveScopeFilter(
@@ -161,9 +148,7 @@ export function resolveScopeFilter(
 		if (hasScopeId || hasKey || hasDefinition || ('value' in input && input.value !== undefined)) {
 			throw new TypeError('scope cannot be combined with scopeId, definition, key, or value')
 		}
-		const probe = createContext('scope', { scopes: [input.scope!] })
-		scopes.contextValues(probe)
-		return scopes.resource(probe.toScopes()[0]!)
+		return scopes.resource(input.scope!)
 	}
 	if (hasScopeId) {
 		if (hasKey || hasDefinition) {
@@ -236,7 +221,7 @@ export function decisionContext(
 			throw new TypeError(`Unexpected request field: ${String(key)}`)
 		}
 	}
-	const resources = normalizeScopeInputs(scopes, input.subjectKey, input.scopes)
+	const resources = normalizeScopeInputs(scopes, input.scopes)
 	return scopes.contextFromDto(input.subjectKey, resources, input.signal)
 }
 

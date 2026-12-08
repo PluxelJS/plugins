@@ -7,21 +7,18 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { Commands, commands } from '@pluxel/services/commands'
-import { createHost } from '@pluxel/host'
+import { Commands, commands, defineCommandApi } from '@pluxel/commands/pluxel'
+import { plugin, createHost } from '@pluxel/host'
 import { installPluginSources } from '@pluxel/host/internal'
-import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub, type RpcTarget } from 'capnweb'
-import { compileCommandExports } from '@pluxel/commands/capnweb'
+import { newHttpBatchRpcResponse, newHttpBatchRpcSession, RpcStub } from 'capnweb'
+import { createCommandEndpoint, type CapnwebApi } from '@pluxel/commands/capnweb'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { PackageManagerPlugin } from '../src/index.ts'
+import { PackageManagerPlugin, packageManagerCommands } from '../src/index.ts'
 
-interface PackageApi extends RpcTarget {
-	readonly packages: PackageMethods
-}
-interface PackageMethods extends RpcTarget {
-	prepare(input: { specs: string[] }): Promise<{ id: string }>
-	confirm(input: { planId: string }): ReturnType<PackageManagerPlugin['confirmInstall']>
-}
+const appApi = defineCommandApi({
+	packages: { prepare: packageManagerCommands.prepare, confirm: packageManagerCommands.confirm },
+})
+type PackageApi = CapnwebApi<typeof appApi>
 
 it('materializes successive in-memory manifests and preserves publication on native resolution failure', async () => {
 	const root = await mkdtemp(resolve(tmpdir(), 'pluxel-native-materialize-'))
@@ -102,11 +99,10 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		)
 		await using host = await createHost({
 			plugins: [
-				{
-					plugin: PackageManagerPlugin,
+				plugin(PackageManagerPlugin, {
 					autoStart: true,
 					config: { rootDir, minimumReleaseAgeMinutes: 0 },
-				},
+				}),
 			],
 			services: [commands()],
 			document: false,
@@ -122,21 +118,8 @@ it('materializes successive in-memory manifests and preserves publication on nat
 			.plugin(PackageManagerPlugin.nodeAddress())
 			.instance()
 		const catalog = scope.sdk.ctx.service(Commands)
-		const members = () => {
-			const { descriptors } = catalog.snapshot()
-			const prepare = descriptors.find((command) => command.name === 'package.prepare')
-			const confirm = descriptors.find((command) => command.name === 'package.confirm')
-			if (!prepare || !confirm) throw new Error('PackageManager commands are unavailable')
-			return { packages: { prepare, confirm } }
-		}
-
-		const commandPublication = await compileCommandExports(members())
-		using rpc = new RpcStub(
-			commandPublication.openSession(
-				(command, input, { signal }) => catalog.execute(command, input, { signal }),
-				{ current: members },
-			) as unknown as PackageApi,
-		)
+		const commandEndpoint = await createCommandEndpoint(appApi)
+		using rpc = new RpcStub(commandEndpoint.openSession(catalog))
 		using packages = await rpc.packages
 		await expect(
 			packages.prepare({ specs: ['https://example.invalid/plugin.tgz'] }),
@@ -177,16 +160,14 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		expect(await readFile(entry, 'utf8')).toBe(publication)
 		// Lose the HTTP reply after the Host has accepted and committed this confirmation.
 		const rollback = await packages.prepare({ specs: [`${name}@1.0.0`] })
-		const dropped = createServer((req, res) => {
-			const target = commandPublication.openSession(
-				async (command, input, { signal }) => {
-					const outcome = await catalog.execute(command, input, { signal })
-					res.destroy()
-					return outcome
-				},
-				{ current: members },
+		const dropped = createServer(async (req, res) => {
+			const body = Buffer.concat(await Array.fromAsync(req)).toString('utf8')
+			using target = commandEndpoint.openSession(catalog)
+			await newHttpBatchRpcResponse(
+				new Request('http://localhost', { method: 'POST', body }),
+				target,
 			)
-			void nodeHttpBatchRpcResponse(req, res, target)
+			res.destroy()
 		})
 		try {
 			await new Promise<void>((ready) => dropped.listen(0, '127.0.0.1', ready))

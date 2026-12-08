@@ -5,9 +5,8 @@ import { S3Config } from '../src/index.ts'
 describe('S3 capability', () => {
 	it('uses one discriminated config contract and defaults to local storage', () => {
 		expect(v.parse(S3Config, {})).toEqual({
-			buckets: [
-				{
-					id: 'default',
+			buckets: {
+				default: {
 					backend: {
 						type: 'local',
 						rootDir: '.pluxel/s3',
@@ -15,24 +14,20 @@ describe('S3 capability', () => {
 						syncWrites: true,
 					},
 				},
-			],
+			},
 		})
 		expect(
 			v.safeParse(S3Config, {
-				buckets: [
-					{
-						id: 'default',
+				buckets: {
+					default: {
 						backend: { type: 'remote', endpoint: 'https://bucket.example.com' },
 					},
-				],
+				},
 			}).success,
 		).toBe(false)
 		expect(
 			v.safeParse(S3Config, {
-				buckets: [
-					{ id: 'assets', backend: { type: 'local' } },
-					{ id: 'assets', backend: { type: 'local' } },
-				],
+				buckets: { 'invalid ID': { backend: { type: 'local' } } },
 			}).success,
 		).toBe(false)
 	})

@@ -4,7 +4,7 @@
 
 本包为 workspace 内部预览，不是仓库外项目的安装入口。
 
-启动 `PackageManagerPlugin` 需要安装 `commands()` 并声明受管入口目录来源。业务插件可注入实例，受信任的入口也可按节点和成员名调用已发布的命令。先用 `package.prepare` 取得计划，审核后把 `plan.id` 交给同一节点的 `package.confirm`，按回执中的 `succeeded`、`failed`、`published` 和 `withdrawn` 核对结果。
+启动 `PackageManagerPlugin` 需要安装 `commands()` 并声明受管入口目录来源。业务插件可注入实例，受信任的入口也可按定义地址和成员名调用已发布的命令。先用 `prepare` 取得计划，审核后把 `plan.id` 交给同一节点的 `confirm`，按回执中的 `succeeded`、`failed`、`published` 和 `withdrawn` 核对结果。
 
 - [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/package-manager.md)
 - [插件市场设计](https://github.com/PluxelJS/pluxel/blob/main/engineering/PLUGIN_MARKET.md)

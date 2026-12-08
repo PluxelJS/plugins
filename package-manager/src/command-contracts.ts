@@ -1,21 +1,21 @@
-import { obj, Type } from '@pluxel/commands/typebox'
+import { Type } from '@pluxel/commands/typebox'
 
 const text = Type.String()
 const names = Type.Array(text)
 const entrySchema = Type.Union([
-	obj({ kind: Type.Literal('package-root'), packageName: text }),
-	obj({ kind: Type.Literal('package-subpath'), packageName: text, subpath: text }),
-	obj({ kind: Type.Literal('source-entry'), sourceSpace: text, path: text }),
+	Type.Object({ kind: Type.Literal('package-root'), packageName: text }),
+	Type.Object({ kind: Type.Literal('package-subpath'), packageName: text, subpath: text }),
+	Type.Object({ kind: Type.Literal('source-entry'), sourceSpace: text, path: text }),
 ])
-const definitionSchema = obj({ entry: Type.Ref('Entry'), exportName: text })
+const definitionSchema = Type.Object({ entry: Type.Ref('Entry'), exportName: text })
 const definition = Type.Ref('Definition')
 const nodeSchema = Type.Union([
-	obj({ definition, variant: Type.Literal('default') }),
-	obj({ definition, variant: Type.Literal('fork'), forkId: text }),
+	Type.Object({ definition, variant: Type.Literal('default') }),
+	Type.Object({ definition, variant: Type.Literal('fork'), forkId: text }),
 ])
 const node = Type.Ref('Node')
 const definitions = Type.Array(definition)
-const dependencyFacts = obj({
+const dependencyFacts = Type.Object({
 	requires: definitions,
 	optional: definitions,
 	attachments: Type.Optional(definitions),
@@ -24,14 +24,14 @@ const dependencyFacts = obj({
 })
 const kindWithProvider = { requirement: definition, provider: node, message: text }
 const issue = Type.Union([
-	obj({ kind: Type.Literal('consumer_unavailable'), consumer: node, message: text }),
-	obj({
+	Type.Object({ kind: Type.Literal('consumer_unavailable'), consumer: node, message: text }),
+	Type.Object({
 		kind: Type.Literal('requirement_removed'),
 		binding: Type.Literal('dependency-override'),
 		consumer: node,
 		...kindWithProvider,
 	}),
-	obj({
+	Type.Object({
 		kind: Type.Union([
 			Type.Literal('provider_unavailable'),
 			Type.Literal('provider_incompatible'),
@@ -41,15 +41,15 @@ const issue = Type.Union([
 		consumer: Type.Optional(node),
 		...kindWithProvider,
 	}),
-	obj({ kind: Type.Literal('fork_not_allowed'), node, message: text }),
-	obj({
+	Type.Object({ kind: Type.Literal('fork_not_allowed'), node, message: text }),
+	Type.Object({
 		kind: Type.Union([
 			Type.Literal('fork_default_forbidden'),
 			Type.Literal('provider_default_requires_abstract'),
 		]),
 		...kindWithProvider,
 	}),
-	obj({
+	Type.Object({
 		kind: Type.Literal('missing_required_provider'),
 		consumer: node,
 		requirement: definition,
@@ -59,10 +59,10 @@ const issue = Type.Union([
 const issues = Type.Array(Type.Ref('Issue'))
 const review = Type.Union([
 	Type.Null(),
-	obj({
+	Type.Object({
 		status: Type.Literal('incomplete'),
 		missing: Type.Array(
-			obj({
+			Type.Object({
 				packageName: text,
 				definition: Type.Optional(definition),
 				reason: Type.Union([
@@ -74,7 +74,7 @@ const review = Type.Union([
 			}),
 		),
 	}),
-	obj({
+	Type.Object({
 		status: Type.Literal('invalid'),
 		code: Type.Union([
 			Type.Literal('plugin_definition_collision'),
@@ -83,10 +83,10 @@ const review = Type.Union([
 		]),
 		message: text,
 	}),
-	obj({
+	Type.Object({
 		status: Type.Literal('projected'),
 		unprovided: Type.Array(
-			obj({
+			Type.Object({
 				definition,
 				requirement: definition,
 				kind: Type.Union([
@@ -100,7 +100,7 @@ const review = Type.Union([
 		introduced: issues,
 		resolved: issues,
 		bindings: Type.Array(
-			obj({
+			Type.Object({
 				consumer: node,
 				requirement: definition,
 				previous: Type.Union([node, Type.Null()]),
@@ -111,16 +111,16 @@ const review = Type.Union([
 ])
 
 /** The complete review is returned before a caller decides whether to confirm. */
-const plan = obj({
+const plan = Type.Object({
 	id: text,
 	hostImpact: Type.Union([
 		Type.Null(),
 		Type.Array(
-			obj({
+			Type.Object({
 				name: text,
 				definitionsKnown: Type.Boolean(),
 				definitions: Type.Array(
-					obj({
+					Type.Object({
 						address: definition,
 						dependencies: Type.Optional(dependencyFacts),
 						change: Type.Union([
@@ -130,7 +130,7 @@ const plan = obj({
 							Type.Literal('unverified'),
 						]),
 						nodes: Type.Array(
-							obj({
+							Type.Object({
 								address: node,
 								running: Type.Boolean(),
 								requiredConsumers: Type.Array(node),
@@ -148,16 +148,16 @@ const plan = obj({
 	expiresAt: Type.Integer(),
 	requested: names,
 	packages: Type.Array(
-		obj({
+		Type.Object({
 			name: text,
 			requested: text,
 			version: text,
 			integrity: text,
 			previousVersion: Type.Union([text, Type.Null()]),
 			previousMarketRegistry: Type.Optional(text),
-			requiredBy: Type.Optional(Type.Array(obj({ name: text, range: text }))),
+			requiredBy: Type.Optional(Type.Array(Type.Object({ name: text, range: text }))),
 			changed: Type.Boolean(),
-			market: Type.Optional(obj({ marketId: text, registry: text })),
+			market: Type.Optional(Type.Object({ marketId: text, registry: text })),
 		}),
 	),
 	sourceUpdates: Type.Union([
@@ -175,7 +175,7 @@ export const installPlan = Type.Module({
 	Plan: plan,
 }).Import('Plan')
 
-const mutationFailure = obj({
+const mutationFailure = Type.Object({
 	input: text,
 	code: Type.Union([
 		Type.Literal('INVALID_SPEC'),
@@ -198,9 +198,9 @@ const failed = {
 	succeeded: names,
 	failed: Type.Array(mutationFailure, { minItems: 1 }),
 }
-export const mutationReceipt = Type.Union([obj(succeeded), obj(failed)])
+export const mutationReceipt = Type.Union([Type.Object(succeeded), Type.Object(failed)])
 const published = { published: names, withdrawn: names }
 export const confirmationReceipt = Type.Union([
-	obj({ ...succeeded, ...published }),
-	obj({ ...failed, ...published }),
+	Type.Object({ ...succeeded, ...published }),
+	Type.Object({ ...failed, ...published }),
 ])

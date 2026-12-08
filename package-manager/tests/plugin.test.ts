@@ -4,8 +4,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { BasePlugin, Plugin, parsePluginNodeAddress, defineServiceRef } from '@pluxel/core'
-import { createHost, defineHostApplication, envBinding, resolveHostApplication } from '@pluxel/host'
-import { commands } from '@pluxel/services/commands'
+import {
+	plugin,
+	createHost,
+	defineHostApplication,
+	fromEnv,
+	resolveHostApplication,
+} from '@pluxel/host'
+import { commands } from '@pluxel/commands/pluxel'
 
 import { createResolvedHost, installPluginSources } from '@pluxel/host/internal'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
@@ -58,7 +64,7 @@ describe('PackageManagerPlugin', () => {
 		const fields = extractFormFields(PackageManagerConfig)
 		const independent = { minimumReleaseAgeMinutes: 90 }
 		await using host = await createHost({
-			plugins: [{ plugin: PackageManagerPlugin, config: { ignoreScripts: true } }],
+			plugins: [plugin(PackageManagerPlugin, { config: { ignoreScripts: true } })],
 			config: { mode: 'declared-first' },
 			document: false,
 		})
@@ -113,21 +119,13 @@ describe('PackageManagerPlugin', () => {
 		headlessRoot = resolve(root, 'managed')
 		const application = defineHostApplication(() => ({
 			plugins: [
-				{
-					plugin: PackageManagerPlugin,
-					envBindings: [
-						envBinding({
-							config: {
-								schema: PackageManagerConfig,
-								mapping: {
-									rootDir: 'MANAGED_ROOT',
-									minimumReleaseAgeMinutes: 'MINIMUM_RELEASE_AGE',
-								},
-							},
-						}),
-					],
-				},
-				{ plugin: HeadlessPackageConsumer, autoStart: true },
+				plugin(PackageManagerPlugin, {
+					config: {
+						rootDir: fromEnv('MANAGED_ROOT'),
+						minimumReleaseAgeMinutes: fromEnv('MINIMUM_RELEASE_AGE'),
+					},
+				}),
+				plugin(HeadlessPackageConsumer, { autoStart: true }),
 			],
 			sources: [{ directory: resolve(headlessRoot, 'entries'), include: ['*.mjs'] }],
 			services: [commands()],
@@ -194,12 +192,10 @@ describe('PackageManagerPlugin', () => {
 			)
 			expect(host.isRunning(PackageManagerPlugin.nodeAddress())).toBe(false)
 			expect(existsSync(managedRoot)).toBe(false)
-			expect(
-				host.commands.snapshot().descriptors.some(({ name }) => name === 'package.install'),
-			).toBe(false)
-			expect(
-				host.commands.snapshot().descriptors.some(({ name }) => name === 'package.remove'),
-			).toBe(false)
+			expect(host.commands.snapshot().descriptors.some(({ name }) => name === 'install')).toBe(
+				false,
+			)
+			expect(host.commands.snapshot().descriptors.some(({ name }) => name === 'remove')).toBe(false)
 		}
 	})
 	it('starts the producer after declaration coverage is installed', async () => {
@@ -221,18 +217,16 @@ describe('PackageManagerPlugin', () => {
 			initialConfig: { rootDir: managedRoot, minimumReleaseAgeMinutes: 0 },
 		})
 		expect(existsSync(resolve(managedRoot, 'entries'))).toBe(true)
-		expect(
-			host.commands.snapshot().descriptors.some(({ name }) => name === 'package.install'),
-		).toBe(true)
+		expect(host.commands.snapshot().descriptors.some(({ name }) => name === 'install')).toBe(true)
 
 		await expect(
-			host.commands.execute(packageManagerCommands['package.install'], { specs: [] }),
+			host.commands.execute(packageManagerCommands.install, { specs: [] }),
 		).resolves.toMatchObject({
 			status: 'error',
 			error: { _tag: 'InputValidationError', issues: expect.any(Array) },
 		})
 		await expect(
-			host.commands.execute(packageManagerCommands['package.confirm'], { planId: 'expired-plan' }),
+			host.commands.execute(packageManagerCommands.confirm, { planId: 'expired-plan' }),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {

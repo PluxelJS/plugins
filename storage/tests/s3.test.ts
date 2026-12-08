@@ -1,4 +1,5 @@
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { fromSecret, plugin } from '@pluxel/host'
 import { createTestHost } from '@pluxel/test'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -88,48 +89,64 @@ describe('S3Plugin remote backend', () => {
 		})
 	})
 
-	it('resolves access keys from a configured Vault reference without another plugin', async () => {
-		{
-			await using host = await createTestHost()
-
-			await host.start(S3Plugin.nodeAddress(), {
-				initialConfig: remoteConfig({ type: 'anonymous' }),
-			})
-			await host
-				.require(S3Plugin.nodeAddress())
-				.ctx.vault.kv({ namespace: 'shared-secrets' })
-				.set('assets.s3', {
-					accessKeyId: 'access-id',
-					secretAccessKey: 'secret-value',
-				})
-
-			await host.stop(S3Plugin.nodeAddress())
-			await host.config.patch(S3Plugin.nodeAddress(), {
-				set: remoteConfig({
-					type: 'vault',
-					key: 'assets.s3',
-					namespace: 'shared-secrets',
+	it('hot adopts rotated access keys through the config patch and clears a single bucket', async () => {
+		await using host = await createTestHost({
+			plugins: [
+				plugin(S3Plugin, {
+					configMode: 'saved-first',
+					config: {
+						buckets: {
+							default: remoteBucket(
+								{
+									type: 'accessKey',
+									accessKeyId: fromSecret('access-id'),
+									secretAccessKey: fromSecret('secret-value'),
+								},
+								'https://bucket.s3.example.com',
+							),
+						},
+					},
 				}),
-			})
-			await host.start(S3Plugin.nodeAddress())
-			await host.start(S3Consumer.nodeAddress())
-			expect(s3Mock.configs.at(-1)).toMatchObject({
-				accessKeyId: 'access-id',
-				secretAccessKey: 'secret-value',
-			})
-			const consumer = host.require(S3Consumer.nodeAddress())
-			const handle = consumer.s3.bucket()
-			const previous = handle.client
-			const kv = host.require(S3Plugin.nodeAddress()).ctx.vault.kv({ namespace: 'shared-secrets' })
-			await kv.set('assets.s3', { accessKeyId: 'rotated-id', secretAccessKey: 'rotated-secret' })
-			await vi.waitFor(() => expect(handle.client).not.toBe(previous))
-			expect(s3Mock.configs.at(-1)).toMatchObject({
-				accessKeyId: 'rotated-id',
-				secretAccessKey: 'rotated-secret',
-			})
-			await kv.delete('assets.s3')
-			await vi.waitFor(() => expect(() => handle.client).toThrow('missing'))
-		}
+			],
+		})
+		await host.start([S3Plugin.nodeAddress(), S3Consumer.nodeAddress()])
+		const handle = host.require(S3Consumer.nodeAddress()).s3.bucket()
+		const previous = handle.client
+		expect(s3Mock.configs.at(-1)).toMatchObject({
+			accessKeyId: 'access-id',
+			secretAccessKey: 'secret-value',
+		})
+		await expect(
+			host.config.patch(S3Plugin.nodeAddress(), {
+				set: {
+					buckets: {
+						default: {
+							backend: {
+								credentials: {
+									accessKeyId: 'rotated-id',
+									secretAccessKey: 'rotated-secret',
+								},
+							},
+						},
+					},
+				},
+			}),
+		).resolves.toMatchObject({ ok: true, application: 'applied' })
+		expect(handle.client).not.toBe(previous)
+		expect(s3Mock.configs.at(-1)).toMatchObject({
+			accessKeyId: 'rotated-id',
+			secretAccessKey: 'rotated-secret',
+		})
+		await host.config.patch(S3Plugin.nodeAddress(), {
+			remove: [
+				['buckets', 'default', 'backend', 'credentials', 'accessKeyId'],
+				['buckets', 'default', 'backend', 'credentials', 'secretAccessKey'],
+			],
+		})
+		expect(s3Mock.configs.at(-1)).toMatchObject({
+			accessKeyId: 'access-id',
+			secretAccessKey: 'secret-value',
+		})
 	})
 
 	it('selects named buckets and withdraws only the stopped caller’s handle', async () => {
@@ -138,10 +155,10 @@ describe('S3Plugin remote backend', () => {
 
 			await host.start(S3Plugin.nodeAddress(), {
 				initialConfig: {
-					buckets: [
-						remoteBucket('east', { type: 'anonymous' }, 'https://east-bucket.s3.example.com'),
-						remoteBucket('west', { type: 'anonymous' }, 'https://west-bucket.s3.example.com'),
-					],
+					buckets: {
+						east: remoteBucket({ type: 'anonymous' }, 'https://east-bucket.s3.example.com'),
+						west: remoteBucket({ type: 'anonymous' }, 'https://west-bucket.s3.example.com'),
+					},
 				},
 			})
 			await host.start([S3ConsumerA.nodeAddress(), S3ConsumerB.nodeAddress()])
@@ -164,27 +181,20 @@ describe('S3Plugin remote backend', () => {
 		}
 	})
 
-	it('fails lifecycle when a configured Vault reference is missing', async () => {
-		{
-			await using host = await createTestHost()
-
-			const failure = await host.commitExpectFail((change) => {
-				change.catalog.add([S3Plugin, S3Consumer])
-				change.config.seed(
-					S3Plugin.nodeAddress(),
-					remoteConfig({ type: 'vault', key: 'missing.s3' }),
-				)
-				change.start(S3Plugin.nodeAddress())
-				change.start(S3Consumer.nodeAddress())
-			})
-			expect(host.isRunning(S3Plugin.nodeAddress())).toBe(false)
-			expect(failure.lifecycleReport.issues).toContainEqual(
-				expect.objectContaining({
-					plugin: parsePluginNodeAddress(S3Plugin.nodeAddress()),
-					kind: 'start-failed',
-				}),
-			)
-		}
+	it('isolates a bucket with missing credentials from a healthy bucket', async () => {
+		await using host = await createTestHost()
+		await host.start(S3Plugin.nodeAddress(), {
+			initialConfig: {
+				buckets: {
+					broken: remoteBucket({ type: 'accessKey' }, 'https://broken.example'),
+					healthy: remoteBucket({ type: 'anonymous' }, 'https://healthy.example'),
+				},
+			},
+		})
+		const consumer = await host.start(S3Consumer.nodeAddress())
+		expect(consumer.s3.bucketIds()).toEqual(['broken', 'healthy'])
+		expect(() => consumer.s3.bucket('broken')).toThrow(expect.objectContaining({ code: 'error' }))
+		expect(consumer.s3.bucket('healthy').client).toBe(s3Mock.clients.at(-1))
 	})
 
 	it('aborts s3mini fetches and revokes the capability when the provider stops', async () => {
@@ -220,17 +230,17 @@ describe('S3Plugin remote backend', () => {
 	})
 })
 
-type RemoteCredentials = { type: 'anonymous' } | { type: 'vault'; key: string; namespace?: string }
-
-function remoteConfig(credentials: RemoteCredentials) {
+function remoteConfig(credentials: { type: 'anonymous' }) {
 	return {
-		buckets: [remoteBucket('default', credentials, 'https://bucket.s3.example.com')],
+		buckets: { default: remoteBucket(credentials, 'https://bucket.s3.example.com') },
 	}
 }
 
-function remoteBucket(id: string, credentials: RemoteCredentials, endpoint: string) {
+function remoteBucket<const C extends { type: 'anonymous' | 'accessKey' }>(
+	credentials: C,
+	endpoint: string,
+) {
 	return {
-		id,
 		backend: {
 			type: 'remote' as const,
 			endpoint,

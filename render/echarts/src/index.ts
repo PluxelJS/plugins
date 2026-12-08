@@ -2,7 +2,7 @@ import type { Workbench } from '@pluxel/workbench'
 import { Workers, defineWorkerTask, WorkerTaskError } from '@pluxel/services/workers'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type DefaultFontSnapshot } from '@pluxel/plugin-fonts'
-import { BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA, BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
 
 import type { EChartsOption, SetOptionOpts } from 'echarts'
 import { EChartsConfig, type EChartsPluginConfig } from './config.ts'
@@ -131,6 +131,7 @@ type NormalizedRenderInput = Readonly<{
 
 @Plugin()
 export class EChartsPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof EChartsConfig
 	private readonly config = this.configs.use(EChartsConfig)
 	private readonly themeFontCache = new WeakMap<
 		EChartsTheme,

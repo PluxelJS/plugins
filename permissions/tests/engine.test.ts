@@ -437,7 +437,7 @@ it('locks six layers and expires the bound view at its first change', () => {
 	expect(view.roleSummary()).toBeDefined()
 	now = 130
 	expect(view.roleSummary()).toBeUndefined()
-	expect(() => view.allowedWords()).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => view.allowedWords()).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	expect(subject().can(handle)).toBe(false)
 	facts.roleGrants.set(5, [grant(action, '*', 'deny')])
 	facts.members.push(membership(5))
@@ -467,7 +467,7 @@ it('compares ranks strictly, including zero, and rejects stale comparison target
 	expect(root.roleSummary({ rank: Number.MAX_SAFE_INTEGER })?.outranks).toBe(true)
 	f.source.removeDefinition(report)
 	expect(zero.roleSummary(normal)).toBeUndefined()
-	expect(() => zero.allowedWords()).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => zero.allowedWords()).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 })
 
 it('projects both subjects at the same instant and expires the comparison at the earlier deadline', () => {

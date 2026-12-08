@@ -28,23 +28,21 @@ let translated = 0
 @Plugin()
 class WorkbenchReports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly registered = this.perm.register(workbenchReportPerms)
-	private readonly targetGuild = this.registered.scopes['discord.guild']
-	private readonly targetChannel = this.registered.scopes['discord.channel']
-	readonly project = this.registered.scopes.scope
-	private readonly actions = this.registered.actions
+	protected override init() {
+		this.perm.register(workbenchReportPerms)
+	}
+	private readonly targetGuild = workbenchReportPerms.scopes['discord.guild']
+	private readonly targetChannel = workbenchReportPerms.scopes['discord.channel']
+	readonly project = workbenchReportPerms.scopes.scope
 
 	event(subjectKey: string) {
 		return createContext(subjectKey, {
-			scopes: [
-				[this.targetGuild, bigId],
-				[this.targetChannel, 5],
-			],
+			scopes: [this.targetGuild.of(bigId), this.targetChannel.of(5)],
 		})
 	}
 
 	can(context: Perm.Context) {
-		return this.perm.can(this.actions['report.export'], context)
+		return this.perm.can(workbenchReportPerms.actions['report.export'], context)
 	}
 }
 
@@ -73,7 +71,9 @@ const guild = workbenchReportPerms.scopes['discord.guild']
 @Plugin()
 class AlphaRoomPlugin extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(alphaRoomPerms)
+	protected override init() {
+		this.perm.register(alphaRoomPerms)
+	}
 }
 
 const alphaRoomPerms = definePerm.plugin(AlphaRoomPlugin, {
@@ -90,7 +90,9 @@ const alphaRoomPerms = definePerm.plugin(AlphaRoomPlugin, {
 @Plugin()
 class BetaRoomPlugin extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(betaRoomPerms)
+	protected override init() {
+		this.perm.register(betaRoomPerms)
+	}
 }
 
 const betaRoomPerms = definePerm.plugin(BetaRoomPlugin, {
@@ -158,9 +160,11 @@ class WorkbenchCandidateSource extends BasePlugin {
 @Plugin()
 class BulkCatalogPlugin extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly registered = this.perm.register(bulkPerms).actions
+	protected override init() {
+		this.perm.register(bulkPerms)
+	}
 	get count() {
-		return Object.keys(this.registered).length
+		return Object.keys(bulkPerms.actions).length
 	}
 }
 

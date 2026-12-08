@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA, BasePlugin, Plugin } from '@pluxel/core'
 import { Playwright } from '@pluxel/plugin-playwright'
 import type { BrowserContext } from 'playwright-core'
 import { InvoiceConfig, InvoiceCredentialSchema } from './config.ts'
@@ -39,6 +39,7 @@ type Generation = { active: boolean; calls: Map<AbortController, Promise<unknown
 /** Image transcription and platform-specific queries; no model decides authenticity. */
 @Plugin({ displayName: 'Invoice extraction and verification', forkable: true })
 export class InvoicePlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof InvoiceConfig
 	private readonly config = this.configs.use(InvoiceConfig)
 	private generation: Generation | undefined = undefined
 	private apiKey: string | undefined = undefined

@@ -1,13 +1,8 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { defineHostApplication, envBinding, resolveHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
 import { expect, it } from 'vitest'
-import {
-	PlaywrightConfig,
-	Playwright,
-	PlaywrightPlugin,
-	PlaywrightVaultSchema,
-} from '@pluxel/plugin-playwright'
+import { Playwright, PlaywrightPlugin } from '@pluxel/plugin-playwright'
 
 const observations: string[] = []
 
@@ -42,23 +37,13 @@ it('uses two successive Pluxel generations without stopping the external browser
 	for (let run = 0; run < 2; run++) {
 		const application = defineHostApplication(() => ({
 			plugins: [
-				{
-					plugin: PlaywrightPlugin,
-					config: { connectionKey: 'primary' },
-					envBindings: [
-						envBinding({
-							config: { schema: PlaywrightConfig, mapping: { protocol: 'BROWSER_PROTOCOL' } },
-							vault: {
-								schema: PlaywrightVaultSchema,
-								mapping: { primary: { endpoint: 'BROWSER_ENDPOINT', headers: 'BROWSER_HEADERS' } },
-							},
-						}),
-					],
-				},
-				{
-					plugin: ExternalBrowserSmoke,
+				plugin(PlaywrightPlugin, {
+					config: { connectionKey: 'primary', protocol: fromEnv('BROWSER_PROTOCOL') },
+					vault: { primary: fromEnv('BROWSER_CREDENTIAL', { format: 'json' }) },
+				}),
+				plugin(ExternalBrowserSmoke, {
 					autoStart: true,
-				},
+				}),
 			],
 			coreConfig: { vault: { backend: 'bindings' } },
 		}))
@@ -68,8 +53,10 @@ it('uses two successive Pluxel generations without stopping the external browser
 			bindings: {},
 			env: {
 				BROWSER_PROTOCOL: process.env.PLUXEL_BROWSER_PROTOCOL ?? 'cdp',
-				BROWSER_ENDPOINT: process.env.PLUXEL_BROWSER_ENDPOINT,
-				BROWSER_HEADERS: process.env.PLUXEL_BROWSER_HEADERS ?? '{}',
+				BROWSER_CREDENTIAL: JSON.stringify({
+					endpoint: process.env.PLUXEL_BROWSER_ENDPOINT,
+					headers: JSON.parse(process.env.PLUXEL_BROWSER_HEADERS ?? '{}'),
+				}),
 			},
 		})
 		const host = await createResolvedHost(resolved)

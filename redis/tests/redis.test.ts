@@ -1,4 +1,4 @@
-import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
 import { createTestHost } from '@pluxel/test'
 import * as v from 'valibot'
@@ -63,7 +63,6 @@ import {
 	Redis,
 	RedisCacheBackendConfig,
 	RedisConfig,
-	RedisConnectionError,
 	RedisPlugin,
 	RedisRatesBackendConfig,
 } from '../src/index.ts'
@@ -156,7 +155,7 @@ describe('@pluxel/plugin-redis', () => {
 					disableOfflineQueue: true,
 				}),
 			)
-			expect(redisMock.client.on).toHaveBeenCalledTimes(1)
+			expect(redisMock.client.on).toHaveBeenCalledTimes(4)
 			expect(redisMock.client.on).toHaveBeenCalledWith('error', expect.any(Function))
 
 			await host.stop(RedisPlugin.nodeAddress())
@@ -228,7 +227,7 @@ describe('@pluxel/plugin-redis', () => {
 					expect.objectContaining({
 						data: expect.objectContaining({
 							status: expect.objectContaining({
-								connections: [expect.objectContaining({ connection: 'reconnecting' })],
+								connections: [expect.objectContaining({ connection: 'degraded' })],
 							}),
 						}),
 					}),
@@ -240,22 +239,22 @@ describe('@pluxel/plugin-redis', () => {
 	it('rejects credentials and database paths in ordinary plugin config', () => {
 		expect(
 			v.safeParse(RedisConfig, {
-				connections: [{ id: 'default', url: 'redis://user:secret@localhost:6379' }],
+				connections: { default: { url: 'redis://user:secret@localhost:6379' } },
 			}).success,
 		).toBe(false)
 		expect(
 			v.safeParse(RedisConfig, {
-				connections: [{ id: 'default', url: 'redis://localhost:6379/2' }],
+				connections: { default: { url: 'redis://localhost:6379/2' } },
 			}).success,
 		).toBe(false)
 		expect(
 			v.safeParse(RedisConfig, {
-				connections: [{ id: 'default', url: 'rediss://redis.example.com:6380' }],
+				connections: { default: { url: 'rediss://redis.example.com:6380' } },
 			}).success,
 		).toBe(true)
 		expect(
 			v.safeParse(RedisConfig, {
-				connections: [{ id: 'cache' }, { id: 'cache' }],
+				connections: { 'invalid ID': {} },
 			}).success,
 		).toBe(false)
 	})
@@ -281,10 +280,10 @@ describe('@pluxel/plugin-redis', () => {
 			await host.commit((change) => {
 				change.start(RedisPlugin.nodeAddress(), {
 					initialConfig: {
-						connections: [
-							{ id: 'east', url: 'redis://east.example:6379', database: 1 },
-							{ id: 'west', url: 'redis://west.example:6379', database: 2 },
-						],
+						connections: {
+							east: { url: 'redis://east.example:6379', database: 1 },
+							west: { url: 'redis://west.example:6379', database: 2 },
+						},
 					},
 				})
 				change.start(RedisConsumerA.nodeAddress())
@@ -316,28 +315,23 @@ describe('@pluxel/plugin-redis', () => {
 		}
 	})
 
-	it('fails lifecycle honestly and destroys a client that cannot connect', async () => {
-		redisMock.client.connect.mockRejectedValueOnce(new Error('offline'))
-
-		{
-			await using host = await createTestHost()
-
-			const failure = await host.commitExpectFail((change) => {
-				change.start(RedisPlugin.nodeAddress())
-			})
-			expect(host.isRunning(RedisPlugin.nodeAddress())).toBe(false)
-			expect(redisMock.client.destroy).toHaveBeenCalledOnce()
-			expect(failure.lifecycleReport.issues).toContainEqual(
-				expect.objectContaining({
-					plugin: parsePluginNodeAddress(RedisPlugin.nodeAddress()),
-					kind: 'start-failed',
-				}),
-			)
-			expect(
-				failure.lifecycleReport.issues.some(
-					(issue) => issue.error?.name === RedisConnectionError.name,
-				),
-			).toBe(true)
-		}
+	it('keeps the provider running and drains a failed connection while another remains ready', async () => {
+		const failed = redisMock.makeClient()
+		const good = redisMock.makeClient()
+		failed.client.connect.mockRejectedValueOnce(new Error('offline'))
+		redisMock.createClient
+			.mockImplementationOnce(() => failed.client)
+			.mockImplementationOnce(() => good.client)
+		await using host = await createTestHost()
+		await host.start(RedisPlugin.nodeAddress(), {
+			initialConfig: { connections: { broken: {}, healthy: {} } },
+		})
+		const consumer = await host.start(RedisConsumer.nodeAddress())
+		await vi.waitFor(() => expect(failed.client.destroy).toHaveBeenCalledOnce())
+		expect(host.isRunning(RedisPlugin.nodeAddress())).toBe(true)
+		expect(() => consumer.redis.connection('broken')).toThrow(
+			expect.objectContaining({ code: 'error' }),
+		)
+		expect(consumer.redis.connection('healthy').client).toBe(good.client)
 	})
 })

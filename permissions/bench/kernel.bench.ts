@@ -149,10 +149,7 @@ function kernelFixture() {
 	const runtime = new PermissionRuntime(memoryStore(scopes, counters), catalog, {})
 	const event = (subjectKey = 'plain') =>
 		createContext(subjectKey, {
-			scopes: [
-				[guildKey, guildId],
-				[channelKey, channelId],
-			],
+			scopes: [guildKey.of(guildId), channelKey.of(channelId)],
 		})
 	return { runtime, counters, scopes, event, resource, project, actions }
 }
@@ -206,13 +203,13 @@ describe('warm policy kernel', () => {
 	afterAll(() => runtime.stop())
 
 	const cases: [string, (index: number) => unknown][] = [
-		['create context with 2 keys', () => event()],
+		['create context with 2 scopes', () => event()],
 		[
-			'create context with 2 keys and append 2 more',
-			() => event().with([resource, 123456789123456789n], [project, 'rooms']),
+			'create context with 2 scopes and append 2 more',
+			() => event().with(resource.of(123456789123456789n), project.of('rooms')),
 		],
 		[
-			'append one scope to an existing 2-key context',
+			'append one scope to an existing 2-scope context',
 			() => context.with(resource, 123456789123456789n),
 		],
 		['validate existing context', () => prepare(context)],

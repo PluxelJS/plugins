@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { defineHostApplication, envBinding, resolveHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
 import { createTestHost } from '@pluxel/test'
 import type {
@@ -16,7 +16,6 @@ import {
 	PlaywrightConfig,
 	PlaywrightNotRunningError,
 	PlaywrightPlugin,
-	PlaywrightVaultSchema,
 } from '../src/index.ts'
 
 const sdk = vi.hoisted(() => ({ connect: vi.fn(), nativeConnect: vi.fn() }))
@@ -391,19 +390,11 @@ it.each(['cdp', 'playwright'] as const)(
 	async (protocol) => {
 		const application = defineHostApplication(() => ({
 			plugins: [
-				{
-					plugin: PlaywrightPlugin,
+				plugin(PlaywrightPlugin, {
 					autoStart: true,
 					config: { connectionKey: 'primary', protocol },
-					envBindings: [
-						envBinding({
-							vault: {
-								schema: PlaywrightVaultSchema,
-								mapping: { primary: { endpoint: 'BROWSER_ENDPOINT', headers: 'BROWSER_HEADERS' } },
-							},
-						}),
-					],
-				},
+					vault: { primary: fromEnv('BROWSER_CREDENTIAL', { format: 'json' }) },
+				}),
 			],
 			coreConfig: { vault: { backend: 'bindings' } },
 		}))
@@ -413,7 +404,7 @@ it.each(['cdp', 'playwright'] as const)(
 			root: process.cwd(),
 			mode: 'test',
 			bindings: {},
-			env: { BROWSER_ENDPOINT: endpoint, BROWSER_HEADERS: JSON.stringify(headers) },
+			env: { BROWSER_CREDENTIAL: JSON.stringify({ endpoint, headers }) },
 		})
 		const host = await createResolvedHost(resolved)
 		try {
@@ -521,19 +512,11 @@ it('reports native protocol failure safely without retrying CDP', async () => {
 it('validates a Vault endpoint against the selected native protocol before connecting', async () => {
 	const application = defineHostApplication(() => ({
 		plugins: [
-			{
-				plugin: PlaywrightPlugin,
+			plugin(PlaywrightPlugin, {
 				autoStart: true,
 				config: { connectionKey: 'primary', protocol: 'playwright' },
-				envBindings: [
-					envBinding({
-						vault: {
-							schema: PlaywrightVaultSchema,
-							mapping: { primary: { endpoint: 'BROWSER_ENDPOINT' } },
-						},
-					}),
-				],
-			},
+				vault: { primary: fromEnv('BROWSER_CREDENTIAL', { format: 'json' }) },
+			}),
 		],
 		coreConfig: { vault: { backend: 'bindings' } },
 	}))
@@ -541,7 +524,11 @@ it('validates a Vault endpoint against the selected native protocol before conne
 		root: process.cwd(),
 		mode: 'test',
 		bindings: {},
-		env: { BROWSER_ENDPOINT: 'https://browser.invalid/?token=secret-endpoint' },
+		env: {
+			BROWSER_CREDENTIAL: JSON.stringify({
+				endpoint: 'https://browser.invalid/?token=secret-endpoint',
+			}),
+		},
 	})
 	const host = await createResolvedHost(resolved)
 	try {

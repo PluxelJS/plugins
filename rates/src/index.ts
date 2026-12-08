@@ -1,4 +1,5 @@
 import {
+	CONFIG_SCHEMA,
 	type Context,
 	BasePlugin,
 	encodePluginNodeAddressBytes,
@@ -313,6 +314,7 @@ type MemoryRuntime = {
 /** Single-process backend for all built-in algorithms. Active identities are never evicted. */
 @Plugin(RatesBackend, { displayName: 'Memory Rates Backend' })
 export class MemoryRatesBackendPlugin extends RatesBackend {
+	declare static readonly [CONFIG_SCHEMA]: typeof MemoryRatesBackendConfig
 	private readonly config = this.configs.use(MemoryRatesBackendConfig)
 	private readonly runtime: MemoryRuntime = {
 		active: false,

@@ -5,13 +5,14 @@ import { join } from 'node:path'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { installOwnerViewService } from '@pluxel/core/host'
 import { requirePluginService } from '@pluxel/core/internal'
-import { FontsConfig, FontsPlugin } from '@pluxel/plugin-fonts'
+import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { createTestHost, PluginLifecycleAssertionError } from '@pluxel/test'
 import {
+	plugin,
 	defineHostApplication,
 	defineHostService,
-	envBinding,
-	fileBinding,
+	fromEnv,
+	fromFile,
 	resolveHostApplication,
 } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
@@ -23,7 +24,7 @@ import {
 } from '@pluxel/services/node'
 import { attachTestNodeCompiler } from '@pluxel/services/internal/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TypstConfig, TypstPlugin, type TypstFiles, type TypstSession } from '../src/index.ts'
+import { TypstPlugin, type TypstFiles, type TypstSession } from '../src/index.ts'
 
 @Plugin()
 class TypstConsumer extends BasePlugin {
@@ -94,28 +95,13 @@ describe('TypstPlugin real host and worker', () => {
 			)
 			const application = defineHostApplication(() => ({
 				plugins: [
-					{
-						plugin: FontsPlugin,
-						envBindings: [
-							envBinding({
-								config: { schema: FontsConfig, mapping: { files: 'FONT_FILES' } },
-							}),
-						],
-					},
-					{
-						plugin: TypstPlugin,
-						envBindings: [
-							envBinding({
-								config: { schema: TypstConfig, mapping: { maxSessions: 'TYPST_SESSIONS' } },
-							}),
-						],
-						fileBindings: [
-							fileBinding({
-								config: { schema: TypstConfig, path: './typst.json' },
-							}),
-						],
-					},
-					{ plugin: TypstConsumer, autoStart: true },
+					plugin(FontsPlugin, {
+						config: { files: fromEnv('FONT_FILES') },
+					}),
+					plugin(TypstPlugin, {
+						config: [fromFile('./typst.json'), { maxSessions: fromEnv('TYPST_SESSIONS') }],
+					}),
+					plugin(TypstConsumer, { autoStart: true }),
 				],
 				services: [nodeModules()],
 			}))

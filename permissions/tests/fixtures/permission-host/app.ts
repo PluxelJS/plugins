@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { createHost, defineHostApplication, type PluginHost } from '@pluxel/host'
+import { plugin, createHost, defineHostApplication, type PluginHost } from '@pluxel/host'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { Permissions } from '@pluxel/plugin-permissions'
-import { commands, Commands } from '@pluxel/services/commands'
+import { commands, Commands } from '@pluxel/commands/pluxel'
 import { permissions, permContext } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
@@ -12,10 +12,10 @@ import { Entrypoints, ProjectNotFound, reportCommands, Reports, ReportStore } fr
 
 export default defineHostApplication(({ env }) => ({
 	plugins: [
-		{ plugin: Permissions, autoStart: true },
-		{ plugin: ReportStore, autoStart: true },
-		{ plugin: Reports, autoStart: true },
-		{ plugin: Entrypoints, autoStart: true },
+		plugin(Permissions, { autoStart: true }),
+		plugin(ReportStore, { autoStart: true }),
+		plugin(Reports, { autoStart: true }),
+		plugin(Entrypoints, { autoStart: true }),
 	],
 	services: [commands(), permissions(), sqlite(libsql({ directory: env.PROBE_STORAGE! }))],
 	document: false,
@@ -58,7 +58,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	const { instance: endpoints } = await entry.sdk.plugin(Entrypoints.nodeAddress()).instance()
 	const catalog = host.ctx.service(Commands)
 	const session = 'session-user-42'
-	const report = reportCommands['report.export']
+	const report = reportCommands.export
 	const contextFor = (actor: string, channelId: bigint, signal?: AbortSignal) =>
 		[permContext.of(endpoints.contextForSession(actor, channelId, signal))] as const
 	const context = contextFor(session, 7n)
@@ -115,9 +115,9 @@ async function verify(host: PluginHost, code: ScriptCode) {
 
 	await using other = await createHost({
 		plugins: [
-			{ plugin: ReportStore, autoStart: true },
-			{ plugin: Reports, autoStart: true },
-			{ plugin: Entrypoints, autoStart: true },
+			plugin(ReportStore, { autoStart: true }),
+			plugin(Reports, { autoStart: true }),
+			plugin(Entrypoints, { autoStart: true }),
 		],
 		services: [commands(), permissions({ mode: 'allow-all' })],
 		document: false,
@@ -127,10 +127,14 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	const { instance: foreignEndpoints } = await foreignEntry.sdk
 		.plugin(Entrypoints.nodeAddress())
 		.instance()
-	await assert.rejects(
-		reports.exportDetails('A', foreignEndpoints.contextForSession(session, 7n)),
-		TypeError,
-	)
+	const { instance: foreignReports } = await foreignEntry.sdk
+		.plugin(Reports.nodeAddress())
+		.instance()
+	const foreignContext = foreignEndpoints.contextForSession('session-user-99', 7n)
+	assert.equal(await exportFrom(reports.exportDetails('A', foreignContext)), 'ForbiddenError')
+	assert.deepEqual(await exportFrom(foreignReports.exportDetails('A', foreignContext)), [
+		'sensitive report line',
+	])
 
 	const missing = await catalog.execute(report, { project: 'absent' }, { context })
 	assert.ok(missing.isErr() && ProjectNotFound.is(missing.error))
@@ -143,7 +147,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	assert.equal(revoked.policyRevision, granted.policyRevision + 1)
 	assert.equal(await exportFrom(exportReport()), 'ForbiddenError')
 	await host.stopNode(Permissions.nodeAddress())
-	await assert.rejects(endpoints.fromDiscord(session, 7n), { code: 'NOT_READY' })
+	await assert.rejects(endpoints.fromDiscord(session, 7n), { reason: 'NOT_READY' })
 	const unavailable = await exportFrom(exportReport())
 	assert.equal(unavailable, 'DependencyError')
 	const unavailableReads = store.readCount() - 4

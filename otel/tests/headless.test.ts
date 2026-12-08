@@ -1,10 +1,10 @@
 import type { Workbench } from '@pluxel/workbench'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
-import { defineHostApplication, envBinding, resolveHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
 import { createElysiaHandler, elysia } from '@pluxel/services/elysia'
 import { expect, it } from 'vitest'
-import { Otel, OtelConfig, OtelPlugin } from '../src/index.ts'
+import { Otel, OtelPlugin } from '../src/index.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 @Plugin()
@@ -22,21 +22,12 @@ class HeadlessMeter extends BasePlugin {
 it('uses the exported config schema for env-only Prometheus selection without Workbench', async () => {
 	const application = defineHostApplication(() => ({
 		plugins: [
-			{
-				plugin: OtelPlugin,
-				envBindings: [
-					envBinding({
-						config: {
-							schema: OtelConfig,
-							mapping: { otlp: 'TELEMETRY_SIGNALS', prometheus: 'TELEMETRY_PROMETHEUS' },
-						},
-					}),
-				],
-			},
-			{
-				plugin: HeadlessMeter,
+			plugin(OtelPlugin, {
+				config: { otlp: fromEnv('TELEMETRY_SIGNALS'), prometheus: fromEnv('TELEMETRY_PROMETHEUS') },
+			}),
+			plugin(HeadlessMeter, {
 				autoStart: true,
-			},
+			}),
 		],
 		services: [elysia()],
 	}))

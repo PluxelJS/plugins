@@ -14,10 +14,17 @@ export default defineConfig({
 			},
 			compile: 'pluxel build',
 			'check-tests': 'vp test run --config vitest.config.ts',
-			'prepare-i18n': 'pluxel i18n',
+			'prepare-i18n': {
+				command: 'pluxel i18n',
+				dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],
+				cache: { output: ['.pluxel/i18n/**'] },
+			},
 			'check-types': {
 				command: 'tsc --noEmit --pretty false',
-				dependsOn: ['prepare-i18n'],
+				dependsOn: [
+					'prepare-i18n',
+					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+				],
 			},
 		}),
 	},

@@ -1,10 +1,13 @@
 import type { Workbench } from '@pluxel/workbench'
 import {
 	BasePlugin,
+	CONFIG_SCHEMA,
+	createKeyedReconciler,
+	secret,
+	type KeyedItemContext,
 	formatPluginNodeReference,
 	Plugin,
 	type Context,
-	type EvtChannel,
 	defineServiceRef,
 } from '@pluxel/core'
 import * as f from 'valibot-form'
@@ -52,8 +55,11 @@ const RedisUrl = v.pipe(
 )
 
 const RedisConnectionConfig = v.object({
-	id: v.pipe(RedisConnectionId, f.formMeta({ title: 'Connection ID' })),
 	url: v.pipe(v.optional(RedisUrl, 'redis://127.0.0.1:6379'), f.formMeta({ title: 'URL' })),
+	password: v.pipe(
+		v.optional(secret(v.pipe(v.string(), v.minLength(1)))),
+		f.formMeta({ title: 'Password' }),
+	),
 	database: v.pipe(
 		v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
 		f.formMeta({ title: 'Database' }),
@@ -64,33 +70,18 @@ const RedisConnectionConfig = v.object({
 	pingIntervalMs: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
 })
 
-const RedisConnections = v.pipe(
-	v.array(RedisConnectionConfig),
-	v.minLength(1, 'At least one Redis connection is required'),
-	v.maxLength(MAX_CONNECTIONS, `At most ${MAX_CONNECTIONS} Redis connections are allowed`),
-	v.check(hasUniqueConnectionIds, 'Redis connection IDs must be unique'),
-)
-
 export const RedisConfig = v.object({
 	connections: v.pipe(
-		v.optional(RedisConnections, [
-			{
-				id: 'default',
-				url: 'redis://127.0.0.1:6379',
-				database: 0,
-				connectTimeoutMs: 10_000,
-				commandQueueMaxLength: 10_000,
-				disableOfflineQueue: true,
-				pingIntervalMs: 0,
-			},
-		]),
+		v.optional(v.record(RedisConnectionId, RedisConnectionConfig), { default: {} }),
+		v.minEntries(1, 'At least one Redis connection is required'),
+		v.maxEntries(MAX_CONNECTIONS, `At most ${MAX_CONNECTIONS} Redis connections are allowed`),
 		f.formMeta({ title: 'Connections', description: 'Bounded named Redis connections.' }),
-		f.arrayMeta({ layout: 'list', addLabel: 'Add connection', itemLabel: 'Connection' }),
+		f.recordMeta({ layout: 'list', key: { label: 'Connection ID', placeholder: 'connection' } }),
 	),
 })
 
 export type RedisPluginConfig = v.InferOutput<typeof RedisConfig>
-export type RedisConnectionConfig = RedisPluginConfig['connections'][number]
+export type RedisConnectionConfig = RedisPluginConfig['connections'][string]
 export type RedisClient = RedisClientType | RedisClusterType | RedisSentinelType
 
 export interface RedisConnection {
@@ -141,12 +132,13 @@ export abstract class Redis extends BasePlugin {
 }
 
 type RedisConnectionState = {
-	readonly config: RedisConnectionConfig
 	readonly client: RedisClientType
-	workbench?: {
+	readonly summary: {
+		database: number
 		recentErrorType: string | null
 		ping: RedisWorkbenchStatus['connections'][number]['ping']
 	}
+	update(): void
 }
 
 type RedisOwnerState = {
@@ -155,29 +147,32 @@ type RedisOwnerState = {
 	readonly handles: Map<string, RedisConnection>
 }
 
-/** Credential-free standalone provider for a bounded catalog of named Redis connections. */
+/** Standalone provider for a bounded catalog of named Redis connections. */
 @Plugin(Redis, { displayName: 'Redis' })
 export class RedisPlugin extends Redis {
+	declare static readonly [CONFIG_SCHEMA]: typeof RedisConfig
 	private readonly config = this.configs.use(RedisConfig)
-	private ids: readonly string[] = Object.freeze([])
-	private readonly states = new Map<string, RedisConnectionState>()
 	private readonly owners = new WeakMap<Context, RedisOwnerState>()
 	private readonly activeOwners = new Set<RedisOwnerState>()
 	private active = false
-	private workbenchDataChanged?: EvtChannel<[]>
+	private readonly connections = createKeyedReconciler<
+		RedisConnectionConfig,
+		RedisConnectionState,
+		RedisConnectionState['summary']
+	>(this.ctx, { name: 'Redis connections', run: (id, spec, item) => this.connect(id, spec, item) })
 
 	override connection(connectionId = 'default'): RedisConnection {
 		this.assertRunning()
 		const id = normalizeConnectionId(connectionId)
-		const state = this.states.get(id)
-		if (!state) throw new RedisConnectionNotFoundError(id)
-
+		if (!this.connections.status(id)) throw new RedisConnectionNotFoundError(id)
+		this.connections.require(id)
 		const owner = this.owner()
 		const existing = owner.handles.get(id)
 		if (existing) return existing
 		const handle = new RedisConnectionHandle(id, () => {
-			this.assertActive(owner, state)
-			return state.client
+			if (!this.active || !owner.active || this.owners.get(owner.context) !== owner)
+				throw new RedisNotRunningError()
+			return this.connections.require(id).client
 		})
 		owner.handles.set(id, handle)
 		return handle
@@ -185,150 +180,145 @@ export class RedisPlugin extends Redis {
 
 	override connectionIds(): readonly string[] {
 		this.assertRunning()
-		return this.ids
+		return this.connections.ids()
 	}
 
-	protected override async init(signal: AbortSignal): Promise<void> {
-		this.ids = Object.freeze(this.config.connections.map((connection) => connection.id))
-		const startup = new AbortController()
-		const startupSignal = AbortSignal.any([signal, startup.signal])
-		const results = await Promise.allSettled(
-			this.config.connections.map(async (connection) => {
-				try {
-					await this.startConnection(connection, startupSignal)
-				} catch (error) {
-					startup.abort(error)
-					throw error
-				}
-			}),
-		)
-		const failed = results.find(
-			(result): result is PromiseRejectedResult => result.status === 'rejected',
-		)
-		if (failed) throw failed.reason
-		signal.throwIfAborted()
-
+	protected override init(): void {
 		this.active = true
-		try {
-			this.ctx.effects.defer(() => this.deactivate(), {
-				tag: 'RedisConnectionCatalog',
-				phase: 'shutdown',
-			})
-		} catch (error) {
-			this.deactivate()
-			throw error
-		}
-		if (!this.ctx.service(WorkbenchRef)) return
-		const dataChanged = this.ctx.events.channel<[]>({ errorPolicy: 'throw' })
-		this.workbenchDataChanged = dataChanged
-		// Workbench accepts any number of concurrent opens.
-		dataChanged.maxListeners = 0
+		this.ctx.effects.defer(() => this.deactivate(), {
+			tag: 'RedisConnectionCatalog',
+			phase: 'shutdown',
+		})
+		void this.connections.reconcile(this.config.connections)
+		this.configs.onUpdate(this.config, async ({ desired }) => {
+			await this.connections.reconcile(desired.connections)
+		})
 		this.ctx.service(WorkbenchRef)?.publish(RedisWorkbench, {
-			connections: ({ signal: openSignal }) => ({
-				subscribe: (changed) => dataChanged.on(changed),
-				load: () => ({ status: this.workbenchStatus(openSignal) }),
+			connections: ({ signal }) => ({
+				subscribe: (changed) => this.connections.subscribe(changed),
+				load: () => ({ status: this.workbenchStatus(signal) }),
 				actions: {
-					ping: ({ connectionId, payload }) => this.pingRedis(openSignal, connectionId, payload),
+					ping: ({ connectionId, payload }) => this.pingRedis(signal, connectionId, payload),
+					retry: async ({ connectionId }) => {
+						if (signal.aborted || !this.active)
+							return { ok: false, message: 'The Redis provider is no longer running.' }
+						const result = await this.connections.retry(connectionId)
+						return result?.state === 'ready'
+							? { ok: true, message: 'The Redis connection is ready.' }
+							: {
+									ok: false,
+									message:
+										result?.state === 'error' ? result.message : 'The connection is unavailable.',
+								}
+					},
 				},
 			}),
 		})
 	}
 
-	private async startConnection(config: RedisConnectionConfig, signal: AbortSignal): Promise<void> {
-		signal.throwIfAborted()
+	private async connect(
+		id: string,
+		config: RedisConnectionConfig,
+		item: KeyedItemContext<RedisConnectionState['summary']>,
+	) {
+		const { signal, effects, logger, setStatus } = item
 		const client = createClient({
 			url: config.url,
+			password: config.password,
 			database: config.database,
-			name: `pluxel:${formatPluginNodeReference(this.ctx.pluginInfo.nodeAddress)}:${config.id}`,
+			name: `pluxel:${formatPluginNodeReference(this.ctx.pluginInfo.nodeAddress)}:${id}`,
 			commandsQueueMaxLength: config.commandQueueMaxLength,
 			disableOfflineQueue: config.disableOfflineQueue,
 			pingInterval: config.pingIntervalMs || undefined,
 			socket: { connectTimeout: config.connectTimeoutMs },
 		})
-		const state: RedisConnectionState = {
-			config,
-			client,
-			workbench: this.ctx.service(WorkbenchRef)
-				? {
-						recentErrorType: null,
-						ping: { state: 'not-run', latencyMs: null, errorType: null },
-					}
-				: undefined,
+		const summary: RedisConnectionState['summary'] = {
+			database: config.database,
+			recentErrorType: null,
+			ping: { state: 'not-run', latencyMs: null, errorType: null },
 		}
-		let disposed = false
-		const onError = (error: Error): void => {
-			if (disposed) return
-			this.ctx.logger.error('Redis client error', { connectionId: config.id, error })
-			if (!state.workbench) return
-			state.workbench.recentErrorType = safeErrorType(error)
-			this.workbenchDataChanged?.emit()
+		const update = () => {
+			const snapshot = { ...summary }
+			if (client.isReady) setStatus({ state: 'ready', summary: snapshot })
+			else setStatus({ state: 'degraded', message: 'Redis is reconnecting.', summary: snapshot })
 		}
-		client.on('error', onError)
-
-		const dispose = async (): Promise<void> => {
-			if (disposed) return
-			disposed = true
-			client.off('error', onError)
-			if (this.states.get(config.id) === state) this.states.delete(config.id)
-			try {
-				if (client.isOpen) await client.close()
-				else client.destroy()
-			} catch {
-				try {
-					client.destroy()
-				} catch {}
+		const ready = () => {
+			summary.recentErrorType = null
+			update()
+		}
+		const ended = () =>
+			setStatus({
+				state: 'error',
+				code: 'CONNECTION_CLOSED',
+				message: 'The Redis connection closed.',
+			})
+		const onError = (error: Error) => {
+			summary.recentErrorType = safeErrorType(error)
+			logger.error('Redis client error', { errorType: summary.recentErrorType })
+			if (/^(WRONGPASS|NOAUTH)\b/u.test(error.message)) {
+				setStatus({
+					state: 'error',
+					code: 'AUTHENTICATION_FAILED',
+					message: 'Redis rejected the configured credentials.',
+				})
+			} else {
+				update()
 			}
 		}
-		this.ctx.effects.defer(dispose, { tag: `RedisClient:${config.id}` })
+		client.on('error', onError)
+		client.on('ready', ready)
+		client.on('reconnecting', update)
+		client.on('end', ended)
 
-		const abort = (): void => client.destroy()
-		signal.addEventListener('abort', abort, { once: true })
+		function destroy() {
+			try {
+				client.destroy()
+			} catch {
+				/* Already disconnected. */
+			}
+		}
+		effects.defer(
+			async () => {
+				client.off('error', onError)
+				client.off('ready', ready)
+				client.off('reconnecting', update)
+				client.off('end', ended)
+				try {
+					if (client.isOpen) await client.close()
+					else destroy()
+				} catch {
+					destroy()
+				}
+			},
+			{ tag: 'RedisClient' },
+		)
+
+		signal.addEventListener('abort', destroy, { once: true })
 		try {
 			await connectWithin(client, config.connectTimeoutMs)
 			signal.throwIfAborted()
 		} catch (error) {
-			await dispose()
-			throw new RedisConnectionError(config.id, config.url, config.database, error)
+			const failure = new RedisConnectionError(id, config.url, config.database, error)
+			return { state: 'error' as const, code: failure.code, message: failure.message }
 		} finally {
-			signal.removeEventListener('abort', abort)
+			signal.removeEventListener('abort', destroy)
 		}
-
-		if (state.workbench) {
-			const connectionChanged = (): void => {
-				if (client.isReady) state.workbench!.recentErrorType = null
-				this.workbenchDataChanged?.emit()
-			}
-			client.on('ready', connectionChanged)
-			client.on('reconnecting', connectionChanged)
-			client.on('end', connectionChanged)
-			this.ctx.effects.defer(
-				() => {
-					client.off('ready', connectionChanged)
-					client.off('reconnecting', connectionChanged)
-					client.off('end', connectionChanged)
-				},
-				{ tag: `RedisWorkbenchEvents:${config.id}` },
-			)
-		}
-		this.states.set(config.id, state)
+		return { state: 'ready' as const, handle: { client, summary, update }, summary: { ...summary } }
 	}
 
 	private workbenchStatus(signal: AbortSignal): RedisWorkbenchStatus {
 		if (signal.aborted || !this.active) throw new RedisNotRunningError()
 		return {
-			connections: this.config.connections.map((config) => {
-				const state = this.states.get(config.id)
-				if (!state?.workbench) throw new RedisNotRunningError()
+			connections: this.connections.ids().map((id) => {
+				const status = this.connections.status(id)!
+				const summary = 'summary' in status ? status.summary : undefined
 				return {
-					id: config.id,
-					database: config.database,
-					connection: state.client.isReady
-						? 'ready'
-						: state.client.isOpen
-							? 'reconnecting'
-							: 'closed',
-					recentErrorType: state.workbench.recentErrorType,
-					ping: state.workbench.ping,
+					id,
+					database: summary?.database ?? this.config.connections[id]?.database ?? 0,
+					connection: status.state,
+					message: 'message' in status ? status.message : null,
+					recentErrorType: summary?.recentErrorType ?? null,
+					ping: summary?.ping ?? { state: 'not-run', latencyMs: null, errorType: null },
 				}
 			}),
 		}
@@ -339,32 +329,22 @@ export class RedisPlugin extends Redis {
 		connectionId: string,
 		payload: string,
 	): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
-		if (signal.aborted || !this.active) {
+		if (signal.aborted || !this.active)
 			return { ok: false, message: 'The Redis provider is no longer running.' }
-		}
-		const state = this.states.get(connectionId)
-		if (!state?.workbench) {
-			return { ok: false, message: 'The selected Redis connection is not configured.' }
-		}
+		const state = this.connections.get(connectionId)
+		if (!state) return { ok: false, message: 'The Redis connection is unavailable.' }
 		const startedAt = performance.now()
 		try {
 			const reply = payload ? await state.client.ping(payload) : await state.client.ping()
-			const expected = payload || 'PONG'
-			if (reply !== expected) throw new TypeError('Redis returned an unexpected PING reply.')
+			if (reply !== (payload || 'PONG'))
+				throw new TypeError('Redis returned an unexpected PING reply.')
 			const latencyMs = Math.max(0, Math.round(performance.now() - startedAt))
-			state.workbench.ping = { state: 'succeeded', latencyMs, errorType: null }
-			this.workbenchDataChanged?.emit()
-			return {
-				ok: true,
-				message: `Redis connection "${connectionId}" replied in ${latencyMs} ms.`,
-			}
+			state.summary.ping = { state: 'succeeded', latencyMs, errorType: null }
+			state.update()
+			return { ok: true, message: `Redis connection "${connectionId}" replied in ${latencyMs} ms.` }
 		} catch (error) {
-			state.workbench.ping = {
-				state: 'failed',
-				latencyMs: null,
-				errorType: safeErrorType(error),
-			}
-			this.workbenchDataChanged?.emit()
+			state.summary.ping = { state: 'failed', latencyMs: null, errorType: safeErrorType(error) }
+			state.update()
 			return { ok: false, message: 'Redis PING failed. Check the Plugin logs.' }
 		}
 	}
@@ -396,18 +376,6 @@ export class RedisPlugin extends Redis {
 		if (!this.active) throw new RedisNotRunningError()
 	}
 
-	private assertActive(owner: RedisOwnerState, state: RedisConnectionState): void {
-		if (
-			!this.active ||
-			!owner.active ||
-			this.owners.get(owner.context) !== owner ||
-			this.states.get(state.config.id) !== state ||
-			!state.client.isOpen
-		) {
-			throw new RedisNotRunningError()
-		}
-	}
-
 	private releaseOwner(owner: RedisOwnerState): void {
 		if (!owner.active) return
 		owner.active = false
@@ -420,8 +388,6 @@ export class RedisPlugin extends Redis {
 		if (!this.active) return
 		this.active = false
 		for (const owner of this.activeOwners) this.releaseOwner(owner)
-		this.workbenchDataChanged?.clear()
-		this.workbenchDataChanged = undefined
 	}
 }
 
@@ -438,20 +404,6 @@ class RedisConnectionHandle implements RedisConnection {
 	get client(): RedisClient {
 		return this.currentClient()
 	}
-}
-
-function hasUniqueConnectionIds(
-	connections: {
-		id: string
-		url?: string
-		database?: number
-		connectTimeoutMs?: number
-		commandQueueMaxLength?: number
-		disableOfflineQueue?: boolean
-		pingIntervalMs?: number
-	}[],
-): boolean {
-	return new Set(connections.map((connection) => connection.id)).size === connections.length
 }
 
 function normalizeConnectionId(value: string): string {

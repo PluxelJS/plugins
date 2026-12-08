@@ -1,10 +1,15 @@
 import type { Workbench } from '@pluxel/workbench'
 import { assertWorkbenchDto } from '@pluxel/workbench/server'
-import { Commands, defineCommands } from '@pluxel/services/commands'
+import {
+	CommandRejectedError,
+	Commands,
+	commandSpec,
+	definePluginCommands,
+} from '@pluxel/commands/pluxel'
 import { resolve } from 'node:path'
-import { CommandRejectedError, Result } from '@pluxel/commands'
-import { Type, obj } from '@pluxel/commands/typebox'
-import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { Result } from '@pluxel/core/better-result'
+import { Type } from '@pluxel/commands/typebox'
+import { CONFIG_SCHEMA, BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -106,7 +111,7 @@ export const PackageManagerConfig = v.object({
 
 export type PackageManagerPluginConfig = v.InferOutput<typeof PackageManagerConfig>
 
-const mutationInput = obj({
+const mutationInput = Type.Object({
 	specs: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
 		minItems: 1,
 		maxItems: packageMutationLimit,
@@ -115,6 +120,7 @@ const mutationInput = obj({
 
 @Plugin({ displayName: 'Package Manager', startTimeoutMs: 120_000 })
 export class PackageManagerPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof PackageManagerConfig
 	private readonly config = this.configs.use(PackageManagerConfig)
 	private store?: ManagedPackageStore
 
@@ -143,10 +149,10 @@ export class PackageManagerPlugin extends BasePlugin {
 		})
 
 		this.ctx.service(Commands).register(packageManagerCommands, {
-			'package.prepare': ({ specs }) => this.prepareCommand(specs),
-			'package.confirm': async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
-			'package.install': async ({ specs }) => Result.ok(await store.install(specs)),
-			'package.remove': async ({ specs }) => Result.ok(await store.remove(specs)),
+			prepare: ({ specs }) => this.prepareCommand(specs),
+			confirm: async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
+			install: async ({ specs }) => Result.ok(await store.install(specs)),
+			remove: async ({ specs }) => Result.ok(await store.remove(specs)),
 		})
 		const open = () => new PackageManagerTarget(store)
 		this.ctx.service(WorkbenchRef)?.publish(PackageManagerWorkbench, {
@@ -217,28 +223,28 @@ export class PackageManagerPlugin extends BasePlugin {
 	}
 }
 
-export const packageManagerCommands = defineCommands.plugin(PackageManagerPlugin, {
-	'package.prepare': {
+export const packageManagerCommands = definePluginCommands(PackageManagerPlugin, {
+	prepare: commandSpec({
 		description:
 			'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
 		input: mutationInput,
 		output: installPlan,
-	},
-	'package.confirm': {
+	}),
+	confirm: commandSpec({
 		description: 'Recheck the reviewed Host state and publish the prepared source entries.',
-		input: obj({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
+		input: Type.Object({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
 		output: confirmationReceipt,
-	},
-	'package.install': {
+	}),
+	install: commandSpec({
 		description: 'Install plugin packages into the managed dynamic source project.',
 		input: mutationInput,
 		output: mutationReceipt,
-	},
-	'package.remove': {
+	}),
+	remove: commandSpec({
 		description: 'Remove plugin packages from the managed dynamic source project.',
 		input: mutationInput,
 		output: mutationReceipt,
-	},
+	}),
 })
 
 class PackageManagerTarget extends RpcTarget implements PackageManagerApi {

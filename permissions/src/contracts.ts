@@ -8,6 +8,7 @@ import type {
 	PluginOwnerTarget,
 	PluginPermissionDeclaration,
 	ScopeCodecName,
+	ScopeDef,
 	ScopeValue,
 } from '@pluxel/services/permissions'
 import type { WorkbenchPrincipal } from '@pluxel/workbench'
@@ -145,11 +146,7 @@ export interface PermissionPatternAddress {
 	readonly pattern: string
 }
 
-export type PermissionGrantTarget =
-	| ActionDef
-	| ActionPatternDef
-	| Perm.Handle
-	| PermissionPatternAddress
+export type PermissionGrantTarget = ActionDef | ActionPatternDef | PermissionPatternAddress
 
 export interface PermissionGrantKey {
 	readonly owner: PermissionOwner
@@ -360,7 +357,7 @@ export type PermissionTypedScopeCandidateSource<Value extends ScopeValue = Scope
 	| Promise<PermissionTypedScopeCandidateResult<Value>>
 
 export interface PermissionScopeCandidateRegistration<Value extends ScopeValue = ScopeValue> {
-	readonly scope: Perm.ScopeRef<Value>
+	readonly scope: ScopeDef<Value>
 	readonly search: PermissionTypedScopeCandidateSource<Value>
 }
 

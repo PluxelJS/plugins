@@ -19,7 +19,6 @@ test(
 			expect(await fixture.can()).toBe(true)
 			expect(await fixture.canCross()).toBe(true)
 			expect(await fixture.canFresh()).toBe(true)
-			expect(await fixture.canFreshStatic()).toBe(true)
 			expect(await fixture.canFresh(new AbortController().signal)).toBe(true)
 			let decision = false
 			let bound = view
@@ -36,9 +35,6 @@ test(
 				}),
 				bench('consumer/new context without caller signal + can', async () => {
 					decision = await fixture.canFresh()
-				}),
-				bench('consumer/new static-scope context without caller signal + can', async () => {
-					decision = await fixture.canFreshStatic()
 				}),
 				bench('consumer/access', async () => {
 					bound = await fixture.access()

@@ -4,6 +4,8 @@ import { InvoiceConfig, InvoicePlugin } from '@pluxel/plugin-invoice'
 import { candidate, Consumer, image, invoice, response, settings, setup } from './setup.ts'
 import { InvoiceConsumer } from '../examples/consumer.ts'
 import application from '../examples/application.ts'
+import { requireVaultHost } from '@pluxel/core/internal'
+import { createResolvedHost } from '@pluxel/host/internal'
 import { resolveHostApplication } from '@pluxel/host'
 
 afterEach(() => {
@@ -20,14 +22,17 @@ it('resolves the production example Vault binding and executes its review branch
 			BROWSER_ENDPOINT: 'http://127.0.0.1:9222',
 			INVOICE_VLM_ENDPOINT: settings.endpoint,
 			INVOICE_VLM_MODEL: settings.model,
-			INVOICE_VLM_KEY: 'example-key',
+			INVOICE_VLM_CREDENTIAL: JSON.stringify({ apiKey: 'example-key' }),
 		},
 	})
-	expect(resolved.vaultBindings).toHaveLength(1)
-	expect(resolved.vaultBindings?.[0]).toMatchObject({
-		key: 'primary',
-		value: { apiKey: 'example-key' },
-	})
+	await using deployment = await createResolvedHost(resolved)
+	expect(
+		await requireVaultHost(deployment.ctx)
+			.forScope({ owner: InvoicePlugin.nodeAddress() })
+			.kv()
+			.get('primary'),
+	).toMatchObject({ exists: true, value: { apiKey: 'example-key' }, source: 'env' })
+
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async () => response({ kind: 'unsupported' })),

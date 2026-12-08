@@ -2,7 +2,7 @@ import { createTestHost } from '@pluxel/test'
 import { createHash, randomUUID } from 'node:crypto'
 import { Rates, RatesPlugin, type RatePolicy } from '@pluxel/plugin-rates'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RedisPlugin, RedisRatesBackendPlugin } from '../src/index.ts'
 
 const redisUrl = process.env.PLUXEL_REDIS_TEST_URL
@@ -29,7 +29,7 @@ describe.skipIf(!redisUrl)('Redis 7 rates integration', () => {
 
 			await host.commit((change) => {
 				change.start(RedisPlugin.nodeAddress(), {
-					initialConfig: { connections: [{ id: 'default', url: redisUrl! }] },
+					initialConfig: { connections: { default: { url: redisUrl! } } },
 				})
 				change.start(RedisRatesBackendPlugin.nodeAddress(), {
 					initialConfig: { keyPrefix: prefix },
@@ -38,8 +38,9 @@ describe.skipIf(!redisUrl)('Redis 7 rates integration', () => {
 				change.start(IntegrationConsumer.nodeAddress())
 			})
 			const consumer = host.require(IntegrationConsumer.nodeAddress())
-			const redis = host.require(RedisPlugin.nodeAddress()).connection()
-				.client as unknown as IntegrationRedisClient
+			const provider = host.require(RedisPlugin.nodeAddress())
+			const connection = await vi.waitFor(() => provider.connection(), { timeout: 10_000 })
+			const redis = connection.client as unknown as IntegrationRedisClient
 			try {
 				for (const policy of algorithms) {
 					const limiter = consumer.rates.use(`integration.${policy.algorithm}`, policy)

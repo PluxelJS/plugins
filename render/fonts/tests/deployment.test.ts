@@ -6,15 +6,16 @@ import { join } from 'node:path'
 import { parsePluginNodeAddress, defineServiceRef } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import {
+	plugin,
 	defineHostApplication,
-	envBinding,
-	fileBinding,
+	fromEnv,
+	fromFile,
 	resolveHostApplication,
 } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
 import { createTestHost } from '@pluxel/test'
 import { describe, expect, it } from 'vitest'
-import { FontsConfig, FontsPlugin } from '../src/index.ts'
+import { FontsPlugin } from '../src/index.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 const fontPath = [
@@ -50,23 +51,13 @@ describe('Fonts deployment without Workbench', () => {
 				await writeFile(join(root, 'fonts.json'), JSON.stringify({ defaultFamily: 'monospace' }))
 				const application = defineHostApplication(() => ({
 					plugins: [
-						{
-							plugin: FontsPlugin,
+						plugin(FontsPlugin, {
 							autoStart: true,
-							envBindings: [
-								envBinding({
-									config: {
-										schema: FontsConfig,
-										mapping: { files: 'FONT_FILES', defaultFamily: 'FONT_FAMILY' },
-									},
-								}),
+							config: [
+								fromFile('fonts.json'),
+								{ files: fromEnv('FONT_FILES'), defaultFamily: fromEnv('FONT_FAMILY') },
 							],
-							fileBindings: [
-								fileBinding({
-									config: { schema: FontsConfig, path: 'fonts.json' },
-								}),
-							],
-						},
+						}),
 					],
 				}))
 				const resolved = await resolveHostApplication(application, {

@@ -1,4 +1,5 @@
 import {
+	CONFIG_SCHEMA,
 	type Context,
 	encodePluginNodeAddressBytes,
 	parsePluginNodeAddress,
@@ -637,6 +638,7 @@ export abstract class Cache extends BasePlugin implements CacheNamespace {
  */
 @Plugin(Cache, { displayName: 'Cache' })
 export class CachePlugin extends Cache {
+	declare static readonly [CONFIG_SCHEMA]: typeof CacheConfig
 	protected readonly config = this.configs.use(CacheConfig)
 	private readonly runtime: CacheRuntime = {
 		active: false,
@@ -868,6 +870,7 @@ export class CachePlugin extends Cache {
 
 @Plugin(CacheBackend, { displayName: 'Memory Cache Backend' })
 export class MemoryCacheBackendPlugin extends CacheBackend {
+	declare static readonly [CONFIG_SCHEMA]: typeof MemoryCacheBackendConfig
 	private readonly config = this.configs.use(MemoryCacheBackendConfig)
 	/** Caller-bound dependency views inherit this reference, so all mutations stay provider-owned. */
 	private readonly holder: MemoryCacheBackendRuntime = {

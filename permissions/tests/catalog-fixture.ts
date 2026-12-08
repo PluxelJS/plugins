@@ -2,11 +2,13 @@ import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@
 import type { PermissionEngine } from '@pluxel/services/permissions'
 import type { ScopeValue } from '../../../packages/services/src/permissions/codec.ts'
 import {
-	ScopeRegistry,
-	type ScopeRegistration,
+	CommittedScopeCatalog,
+	type CommittedScope,
 } from '../../../packages/services/src/permissions/scope.ts'
-import type { Perm } from '../../../packages/services/src/permissions/token.ts'
-import type { ScopeDef } from '../../../packages/services/src/permissions/definition.ts'
+import {
+	scopeIdentity,
+	type ScopeDef,
+} from '../../../packages/services/src/permissions/definition.ts'
 
 export {
 	rootScope as fixtureScope,
@@ -16,8 +18,7 @@ export { createContext } from '../../../packages/services/src/permissions/contex
 
 /** Supplies committed snapshots to the isolated policy engine and benchmark. */
 export class CatalogFixture {
-	readonly #registry = new ScopeRegistry()
-	readonly #scopes = new Map<string, ScopeRegistration>()
+	readonly #scopes = new Map<string, CommittedScope>()
 	readonly #ordinals = new Map<string, Map<string, number>>()
 	#nextOrdinal = 0
 	#actions: PermissionEngine.Action[] = []
@@ -27,11 +28,16 @@ export class CatalogFixture {
 		this.catalog = this.publish(0)
 	}
 
-	addScope<Value extends ScopeValue>(definition: ScopeDef<Value>): Perm.ScopeKey<Value> {
-		const registration = this.#registry.reserve(definition)
-		this.#registry.commit(registration)
-		this.#scopes.set(registration.scopeId, registration)
-		return registration.key
+	addScope<Value extends ScopeValue>(scope: ScopeDef<Value>): ScopeDef<Value> {
+		const scopeId = scope.scopeId
+		const ordinal = this.#scopes.get(scopeId)?.ordinal ?? this.#scopes.size
+		this.#scopes.set(scopeId, {
+			scope: scopeIdentity(scope),
+			ordinal,
+			label: scope.label,
+			description: scope.description,
+		})
+		return scope
 	}
 
 	addAction(
@@ -65,7 +71,7 @@ export class CatalogFixture {
 		return (this.catalog = {
 			catalogRevision,
 			// The fixture runs source modules directly. Both declarations describe the same facade.
-			scopes: this.#registry.snapshot(this.#scopes) as unknown as PermissionEngine.Scopes,
+			scopes: new CommittedScopeCatalog(this.#scopes) as unknown as PermissionEngine.Scopes,
 			action: (definition, action) =>
 				all.find((item) => item.action === action && keyOf(item) === definition),
 			actions: (definition) =>

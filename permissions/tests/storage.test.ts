@@ -72,20 +72,21 @@ class DatabaseProbe extends BasePlugin {
 @Plugin()
 class D1Consumer extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly registered = this.perm.register(d1Perms)
-	readonly project = this.registered.scopes.scope
-	readonly domain = this.registered.scopes.domain
-	private readonly actions = this.registered.actions
+	protected override init() {
+		this.perm.register(d1Perms)
+	}
+	readonly project = d1Perms.scopes.scope
+	readonly domain = d1Perms.scopes.domain
 
 	can(subjectKey: string, project: string) {
 		return this.perm.can(
-			this.actions['example.read'],
-			createContext(subjectKey, { scopes: [[this.project, project]] }),
+			d1Perms.actions['example.read'],
+			createContext(subjectKey, { scopes: [this.project.of(project)] }),
 		)
 	}
 
 	admin(subjectKey: string) {
-		return this.perm.can(this.actions['example.admin'], createContext(subjectKey))
+		return this.perm.can(d1Perms.actions['example.admin'], createContext(subjectKey))
 	}
 }
 
@@ -683,7 +684,7 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 		reads.wait(fence.promise, aborter.signal).catch((error: unknown) => error),
 	)
 	expect(running).toBe(32)
-	await expect(reads.run(async () => {})).rejects.toMatchObject({ code: 'OVERLOADED' })
+	await expect(reads.run(async () => {})).rejects.toMatchObject({ reason: 'OVERLOADED' })
 	const reason = new Error('cancel read')
 	aborter.abort(reason)
 	expect(await Promise.all(waiters)).toEqual(waiters.map(() => reason))
@@ -697,7 +698,7 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 	await Promise.all([...active, queued])
 	expect(queuedRan).toBe(true)
 	await reads.stop()
-	await expect(reads.run(async () => {})).rejects.toMatchObject({ code: 'NOT_READY' })
+	await expect(reads.run(async () => {})).rejects.toMatchObject({ reason: 'NOT_READY' })
 })
 
 it('separates numeric role keys from subject keys even when only one entry fits', async () => {

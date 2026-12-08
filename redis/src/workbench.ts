@@ -19,9 +19,10 @@ const RedisConnectionStatus = v.object({
 	),
 	database: v.pipe(v.number(), v.integer(), v.minValue(0), f.formMeta({ title: 'Database' })),
 	connection: v.pipe(
-		v.picklist(['ready', 'reconnecting', 'closed']),
+		v.picklist(['starting', 'ready', 'degraded', 'disabled', 'error']),
 		f.formMeta({ title: 'State' }),
 	),
+	message: v.nullable(v.string()),
 	recentErrorType: v.pipe(v.nullable(v.string()), f.formMeta({ title: 'Recent error type' })),
 	ping: v.pipe(PingResult, f.formMeta({ title: 'Latest PING' })),
 })
@@ -53,6 +54,8 @@ const PingInput = v.object({
 	),
 })
 
+const RetryConnectionInput = v.pick(PingInput, ['connectionId'])
+
 export type RedisWorkbenchStatus = v.InferOutput<typeof RedisStatus>
 
 export const RedisWorkbench = workbench.define(import.meta.url, {
@@ -61,6 +64,7 @@ export const RedisWorkbench = workbench.define(import.meta.url, {
 		slots: {
 			status: workbench.data(RedisStatus),
 			ping: workbench.action({ label: 'Send PING', input: PingInput }),
+			retry: workbench.action({ label: 'Retry connection', input: RetryConnectionInput }),
 		},
 		placement: {
 			kind: 'tab',

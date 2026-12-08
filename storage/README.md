@@ -1,10 +1,8 @@
-# `@pluxel/plugin-storage`
+# @pluxel/plugin-storage
 
-通过 s3mini API 访问有界的 local / remote bucket catalog。
+S3/s3mini-compatible access to named local and remote buckets. Configure `S3Config.buckets` as an object keyed by bucket ID. An access-key backend declares both credentials in its config. The default bucket uses local storage.
 
-本包为 workspace 内部预览，不是仓库外项目的安装入口。
+The Configuration tab edits credentials. The S3 buckets page shows runtime status and retries individual buckets.
 
-宿主 catalog 需要 S3Plugin；业务插件通过 constructor 注入直接使用的能力。
-
-- [用法、配置与验证](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/storage.md)
-- [维护约束](DESIGN.md)
+- [Usage](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/storage.md)
+- [Lifecycle and local storage design](DESIGN.md)

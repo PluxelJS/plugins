@@ -36,12 +36,13 @@ describe('S3Plugin local backend', () => {
 			try {
 				const chunk = await reader.read()
 				expect(chunk.done).toBe(false)
-				expect(chunk.value).toEqual(bytes.subarray(0, chunk.value!.byteLength))
+				expect(Buffer.compare(chunk.value!, bytes.subarray(0, chunk.value!.byteLength))).toBe(0)
 				await reader.cancel()
 			} finally {
 				reader.releaseLock()
 			}
-			expect(new Uint8Array((await client.getObjectArrayBuffer('stream.bin'))!)).toEqual(bytes)
+			const stored = new Uint8Array((await client.getObjectArrayBuffer('stream.bin'))!)
+			expect(Buffer.compare(stored, bytes)).toBe(0)
 		})
 	})
 
@@ -217,9 +218,8 @@ describe('S3Plugin local backend', () => {
 
 			await host.start(S3Plugin.nodeAddress(), {
 				initialConfig: {
-					buckets: [
-						{
-							id: 'default',
+					buckets: {
+						default: {
 							backend: {
 								type: 'local',
 								rootDir: root,
@@ -227,7 +227,7 @@ describe('S3Plugin local backend', () => {
 								syncWrites: false,
 							},
 						},
-					],
+					},
 				},
 			})
 			await host.start(LocalS3Consumer.nodeAddress())
@@ -253,9 +253,8 @@ async function withLocalS3(rootDir: string, run: (s3: S3) => void | Promise<void
 
 		await host.start(S3Plugin.nodeAddress(), {
 			initialConfig: {
-				buckets: [
-					{
-						id: 'default',
+				buckets: {
+					default: {
 						backend: {
 							type: 'local',
 							rootDir,
@@ -263,7 +262,7 @@ async function withLocalS3(rootDir: string, run: (s3: S3) => void | Promise<void
 							syncWrites: false,
 						},
 					},
-				],
+				},
 			},
 		})
 		await host.start(LocalS3Consumer.nodeAddress())

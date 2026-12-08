@@ -5,6 +5,7 @@ import {
 	definePerm,
 	formatScopeId,
 	Perm,
+	type ActionDef,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
@@ -36,11 +37,11 @@ const base = { kind: 'role', roleId: BASE_ROLE_ID } as const
 @Plugin({ forkable: true })
 class Reports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly actions = this.perm.register(reportPerms).actions
-	readonly exportAction = this.actions['report.export']
-	readonly viewAction = this.actions['report.read']
+	protected override init() {
+		this.perm.register(reportPerms)
+	}
 
-	can(event: Perm.Context, action: Perm.Handle = this.exportAction) {
+	can(event: Perm.Context, action: ActionDef = reportPerms.actions['report.export']) {
 		return this.perm.can(action, event)
 	}
 
@@ -59,10 +60,12 @@ const reportPerms = definePerm.plugin(Reports, {
 @Plugin()
 class AnotherReports extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly handle = this.perm.register(anotherReportPerms).actions['report.export']
+	protected override init() {
+		this.perm.register(anotherReportPerms)
+	}
 
 	can(key: string) {
-		return this.perm.can(this.handle, createContext(key))
+		return this.perm.can(anotherReportPerms.actions['report.export'], createContext(key))
 	}
 }
 
@@ -75,7 +78,11 @@ const anotherReportPerms = definePerm.plugin(AnotherReports, {
 
 @Plugin()
 class DiscordScopes extends BasePlugin {
-	readonly guild = this.ctx.service(Perm).register(discordPerms).scopes['discord.guild']
+	readonly guild = discordPerms.scopes['discord.guild']
+
+	protected override init() {
+		this.ctx.service(Perm).register(discordPerms)
+	}
 }
 
 const discordPerms = definePerm.plugin(DiscordScopes, {
@@ -151,42 +158,50 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	expect(await reports.can(createContext('island:admin'))).toBe(false)
 	expect(await isolated.can(createContext('island:admin'))).toBe(true)
 	expect(await other.can(subjectKey)).toBe(false)
-	expect(await sibling.can(event, reports.exportAction)).toBe(true)
-	expect(await isolated.can(event, reports.exportAction)).toBe(false)
-	await expect(async () => reports.can(event, Object.freeze({}) as Perm.Handle)).rejects.toThrow(
+	expect(await sibling.can(event, reportPerms.actions['report.export'])).toBe(true)
+	expect(
+		await isolated.can(createContext('island:admin'), reportPerms.actions['report.export']),
+	).toBe(true)
+	await expect(async () => reports.can(event, Object.freeze({}) as ActionDef)).rejects.toThrow(
 		TypeError,
 	)
 	const foreign = await second.start(DiscordScopes.nodeAddress())
 	const otherContext = event.with(foreign.guild, guildId)
-	await expect(async () => reports.can(otherContext)).rejects.toThrow(TypeError)
-	await expect(async () => permissions.can(address, otherContext)).rejects.toThrow(TypeError)
-	await expect(async () => permissions.access(otherContext)).rejects.toThrow(TypeError)
+	await expect(reports.can(otherContext)).resolves.toBe(true)
+	await expect(isolated.can(otherContext)).resolves.toBe(false)
+	await expect(permissions.can(address, otherContext)).resolves.toBe(true)
+	const otherAccess = await permissions.access(otherContext)
+	expect(otherAccess.can(address)).toBe(true)
 	const view = await reports.access(event)
 	const byAddress = await permissions.access(event)
-	expect(view.can(sibling.exportAction)).toBe(true)
-	expect(view.can(reports.exportAction)).toBe(true)
+	const siblingView = await sibling.access(event)
+	expect(view.can(reportPerms.actions['report.export'])).toBe(true)
+	expect(view.can(reportPerms.actions['report.export'])).toBe(true)
 	expect(byAddress.can(address)).toBe(true)
 	expect(byAddress.can({ ...address, definition: AnotherReports.address() })).toBe(false)
 
-	const oldHandle = reports.exportAction
+	const action = reportPerms.actions['report.export']
 	await host.stop(consumer)
 	expect(await reports.can(event)).toBe(false)
+	expect(await sibling.can(event, action)).toBe(true)
+	expect(siblingView.isFresh).toBe(true)
+	expect(siblingView.can(reportPerms.actions['report.export'])).toBe(true)
 	expect(view.isFresh).toBe(false)
-	expect(() => view.can(oldHandle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => view.can(action)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	expect(await permissions.can(address, event)).toBe(true) // The sibling still contributes it.
 	await host.stop(peer)
 	expect(byAddress.isFresh).toBe(false)
-	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	expect(await permissions.can(address, event)).toBe(false)
 	expect(await permissions.listActions({ definition: definition() })).toMatchObject({ items: [] })
 	const fresh = await host.start(consumer)
-	expect(await fresh.can(event, oldHandle)).toBe(true)
+	expect(await fresh.can(event, action)).toBe(true)
 	expect(await fresh.can(event)).toBe(true)
 	const returned = await permissions.access(event)
 	expect(returned.can(address)).toBe(true)
 	await host.stop(primary)
 	expect(returned.isFresh).toBe(false)
-	expect(() => returned.can(address)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => returned.can(address)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 })
 
 it('checks address batches against one scoped, cancellable policy revision until it expires', async () => {
@@ -221,7 +236,7 @@ it('checks address batches against one scoped, cancellable policy revision until
 			expectedRevision: old.policyRevision,
 		}),
 	)
-	expect(() => old.can(target)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => old.can(target)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	expect(await reports.can(context)).toBe(true)
 	expect(await permissions.can(target, dto)).toBe(true)
 	expect(await permissions.can(target, event)).toBe(false)
@@ -270,7 +285,7 @@ it('checks address batches against one scoped, cancellable policy revision until
 
 	now = expiresAt
 	expect(view.isFresh).toBe(false)
-	expect(() => view.can(target)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => view.can(target)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	expect(await permissions.can(target, context)).toBe(false)
 	expect(await reports.can(context)).toBe(false)
 })
@@ -331,7 +346,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		const reports = await host.start(Reports.nodeAddress())
 		expect(permissions.status().catalogRevision).toBeGreaterThan(dormant.catalogRevision)
 		expect(await reports.can(event)).toBe(true) // Resolved dormant exact rule on base.
-		expect(await reports.can(event, reports.viewAction)).toBe(true)
+		expect(await reports.can(event, reportPerms.actions['report.read'])).toBe(true)
 		const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 		const offlineScopeRows = await permissions.listByScope({
 			scope: discordPluginGuild.of(guildId),
@@ -340,7 +355,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		const discord = await host.start(DiscordScopes.nodeAddress())
 		const context = event.with(discord.guild, guildId)
 		expect(await reports.can(context)).toBe(false)
-		expect(await reports.can(context, reports.viewAction)).toBe(false)
+		expect(await reports.can(context, reportPerms.actions['report.read'])).toBe(false)
 		const rereads = read.mock.calls.flatMap(([owners]) => owners)
 		expect(rereads).toContainEqual({ ownerKind: 'subject', ownerId: subjectKey })
 		expect(rereads).not.toContainEqual({ ownerKind: 'role', ownerId: String(BASE_ROLE_ID) })
@@ -410,7 +425,7 @@ it('checks cancellation and snapshot validity after rendering effective action d
 		return 'Read summary'
 	})
 	await expect(permissions.effectivePermissions(request)).rejects.toMatchObject({
-		code: 'STALE_VIEW',
+		reason: 'STALE_VIEW',
 	})
 })
 
@@ -441,7 +456,7 @@ it('publishes rank changes without evicting Owners and removes all polymorphic r
 	const view = await reports.access(event)
 	const beforeRankChange = await permissions.subjectRoleSummary(request)
 	expect(beforeRankChange.maxRank).toBe(0)
-	expect(view.can(reports.exportAction)).toBe(true)
+	expect(view.can(reportPerms.actions['report.export'])).toBe(true)
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 	const updated = saved(
 		await permissions.updateRole({
@@ -638,7 +653,7 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 		release.resolve()
 		expect(saved(await writing).policyRevision).toBe(4)
 		const rebound = await halfHot
-		expect(rebound.can(reports.exportAction)).toBe(true)
+		expect(rebound.can(reportPerms.actions['report.export'])).toBe(true)
 		expect(await halfHotCan).toBe(true)
 		expect(await cold).toMatchObject({ policyRevision: 4 })
 	} finally {
@@ -680,7 +695,7 @@ it('keeps decisive subject rules independent of cold role indexes', async () => 
 	expect(read).not.toHaveBeenCalled()
 
 	const view = await reports.access(event)
-	expect(view.can(reports.exportAction)).toBe(true)
+	expect(view.can(reportPerms.actions['report.export'])).toBe(true)
 	const ranked = await permissions.subjectRoleSummary(request, { outranks: { rank: null } })
 	expect(ranked.roles.map(({ roleId }) => roleId)).toEqual([role.roleId, BASE_ROLE_ID])
 	expect(ranked).toMatchObject({ maxRank: 0, outranks: true })
@@ -850,16 +865,16 @@ it('enters NOT_READY after an ambiguous commit and recovers the committed revisi
 		await started.promise
 		expect(edited.isErr() && edited.error.code).toBe('COMMIT_UNKNOWN')
 		expect(old.isFresh).toBe(false)
-		await expect(reports.can(event)).rejects.toMatchObject({ code: 'NOT_READY' })
-		await expect(permissions.access(event)).rejects.toMatchObject({ code: 'NOT_READY' })
+		await expect(reports.can(event)).rejects.toMatchObject({ reason: 'NOT_READY' })
+		await expect(permissions.access(event)).rejects.toMatchObject({ reason: 'NOT_READY' })
 		for (const action of ['report.export', 'report.missing']) {
 			await expect(
 				permissions.can({ definition: definition(), action }, event),
 			).rejects.toMatchObject({
-				code: 'NOT_READY',
+				reason: 'NOT_READY',
 			})
 		}
-		await expect(permissions.listRoles()).rejects.toMatchObject({ code: 'NOT_READY' })
+		await expect(permissions.listRoles()).rejects.toMatchObject({ reason: 'NOT_READY' })
 	} finally {
 		recover.resolve()
 	}
@@ -913,7 +928,9 @@ it('filters oversized owners in SQL for both direct and view binding and keeps e
 	const narrow = local.with(guild, guildId)
 	expect(await reports.can(local)).toBe(true)
 	const view = await reports.access(narrow)
-	expect(view.checkMany([reports.exportAction, reports.viewAction])).toEqual([false, true])
+	expect(
+		view.checkMany([reportPerms.actions['report.export'], reportPerms.actions['report.read']]),
+	).toEqual([false, true])
 	expect(targeted).toEqual([1, 2])
 	expect(
 		read.mock.calls.filter(
@@ -1040,7 +1057,7 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 	expect(await reports.can(createContext('root'))).toBe(true)
 	const rootView = await reports.access(createContext('root'))
 	expect(rootView.expiresAt).toBeNull()
-	expect(rootView.can(reports.exportAction)).toBe(true)
+	expect(rootView.can(reportPerms.actions['report.export'])).toBe(true)
 	expect(
 		await permissions.can(
 			{ definition: definition(), action: 'report.offline' },
@@ -1095,7 +1112,7 @@ it('retries crossed catalog loads three times and preserves unrelated storage fa
 		else await host.start(churn)
 		return result
 	})
-	await expect(reports.can(event)).rejects.toMatchObject({ code: 'POLICY_BUSY' })
+	await expect(reports.can(event)).rejects.toMatchObject({ reason: 'POLICY_BUSY' })
 	expect(read).toHaveBeenCalledTimes(3)
 	const failure = new Error('read transport unavailable')
 	read.mockRejectedValueOnce(failure)
@@ -1154,11 +1171,13 @@ let labeledScopeCalls = 0
 @Plugin()
 class LabeledMod extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	private readonly registered = this.perm.register(labeledModPerms)
+	protected override init() {
+		this.perm.register(labeledModPerms)
+	}
 	canKick(user: string, targetGuildId: bigint) {
 		return this.perm.can(
-			this.registered.actions['mod.kick'],
-			createContext(user, { scopes: [[this.registered.scopes['labeled.guild'], targetGuildId]] }),
+			labeledModPerms.actions['mod.kick'],
+			createContext(user, { scopes: [labeledModPerms.scopes['labeled.guild'].of(targetGuildId)] }),
 		)
 	}
 }
@@ -1282,7 +1301,9 @@ it('evicts only subjects affected by role inheritance changes, tracks inheritedF
 @Plugin()
 class ChatPlugin extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(chatPerms)
+	protected override init() {
+		this.perm.register(chatPerms)
+	}
 
 	canSend(user: string, channelId: bigint) {
 		return this.perm.can(
@@ -1320,7 +1341,9 @@ const chatPerms = definePerm.plugin(ChatPlugin, {
 @Plugin()
 class VoicePlugin extends BasePlugin {
 	private readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(voicePerms)
+	protected override init() {
+		this.perm.register(voicePerms)
+	}
 
 	canJoin(user: string, channelId: bigint) {
 		return this.perm.can(
@@ -1623,7 +1646,7 @@ it('filters oversized owners by canonical plugin-owned scopeId in SQL without co
 	expect(await permissions.can(chatPerms.actions['chat.send'], narrowed)).toBe(false)
 })
 
-it('supports Perm.Handle targets, updateGrant/updateMembership, plugin definition filters, ScopeResource filters, and management AbortSignal', async () => {
+it('supports ActionDef targets, updateGrant/updateMembership, plugin definition filters, ScopeResource filters, and management AbortSignal', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
 	const [permissions, reports, chat, voice] = await host.start([
@@ -1634,12 +1657,12 @@ it('supports Perm.Handle targets, updateGrant/updateMembership, plugin definitio
 	])
 	const alice = { kind: 'subject', subjectKey: 'user:alice' } as const
 
-	// 1. Perm.Handle works directly as a grant target in setGrant / updateGrant / revokeGrant.
+	// 1. ActionDef works directly as a grant target in setGrant / updateGrant / revokeGrant.
 	let rev = saved(
 		await permissions.setGrant({
 			expectedRevision: 0,
 			owner: alice,
-			target: reports.exportAction,
+			target: reportPerms.actions['report.export'],
 			effect: 'allow',
 		}),
 	).policyRevision
@@ -1658,7 +1681,7 @@ it('supports Perm.Handle targets, updateGrant/updateMembership, plugin definitio
 	})
 	expect(effectiveReports.map((a) => a.action)).toEqual(['report.export', 'report.read'])
 
-	// 3. updateGrant accepts typed target (ActionDef / ActionPatternDef / Handle) and rejects wrong plugin definition.
+	// 3. updateGrant accepts typed target (ActionDef / ActionPatternDef) and rejects wrong plugin definition.
 	const crossUpdate = await permissions.updateGrant({
 		expectedRevision: rev,
 		grantId,
@@ -1673,12 +1696,14 @@ it('supports Perm.Handle targets, updateGrant/updateMembership, plugin definitio
 		await permissions.updateGrant({
 			expectedRevision: rev,
 			grantId,
-			target: reports.viewAction,
+			target: reportPerms.actions['report.read'],
 			effect: 'deny',
 		}),
 	).policyRevision
 	expect(await reports.can(createContext('user:alice'))).toBe(false)
-	expect(await reports.can(createContext('user:alice'), reports.viewAction)).toBe(false)
+	expect(await reports.can(createContext('user:alice'), reportPerms.actions['report.read'])).toBe(
+		false,
+	)
 
 	// 4. updateMembership single-step method updates selector in place.
 	const role = saved(await permissions.createRole({ expectedRevision: rev, name: 'Mods', rank: 5 }))
@@ -1767,6 +1792,8 @@ it('supports Perm.Handle targets, updateGrant/updateMembership, plugin definitio
 	rev = saved(await inFlight).policyRevision
 	// First write committed; aborted queued write did not revoke grantId (which denies report.read).
 	expect(await voice.canJoin('user:alice', 1n)).toBe(true)
-	expect(await reports.can(createContext('user:alice'), reports.viewAction)).toBe(false)
+	expect(await reports.can(createContext('user:alice'), reportPerms.actions['report.read'])).toBe(
+		false,
+	)
 	expect(await chat.canSend('user:alice', 20n)).toBe(false)
 })

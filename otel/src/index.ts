@@ -2,6 +2,7 @@ import type { Workbench } from '@pluxel/workbench'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import type { Logger, Meter, Tracer } from '@opentelemetry/api'
 import {
+	CONFIG_SCHEMA,
 	BasePlugin,
 	type EvtChannel,
 	formatPluginNodeReference,
@@ -253,6 +254,7 @@ export abstract class Otel extends BasePlugin {
 /** Optional OTLP/Prometheus preset configured through OtelConfig and standard OTEL_* inputs. */
 @Plugin(Otel, { displayName: 'OpenTelemetry' })
 export class OtelPlugin extends Otel {
+	declare static readonly [CONFIG_SCHEMA]: typeof OtelConfig
 	private readonly config = this.configs.use(OtelConfig)
 
 	protected override async init(): Promise<void> {

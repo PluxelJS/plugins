@@ -1,4 +1,4 @@
-import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA, BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import type { TypstPlugin } from '@pluxel/plugin-typst'
 import {
 	TakumiPlugin,
@@ -139,6 +139,7 @@ type PreparedOptions = { signal: AbortSignal; css: CssInput[]; images: ImagesInp
 
 @Plugin()
 export class TakumiMarkdownPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof TakumiMarkdownConfig
 	private readonly config = this.configs.use(TakumiMarkdownConfig)
 	private generation?: MarkdownGeneration
 

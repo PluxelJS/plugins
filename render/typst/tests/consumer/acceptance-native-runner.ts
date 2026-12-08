@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { nodeModules } from '@pluxel/services/node'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { TypstPlugin } from '@pluxel/plugin-typst'
@@ -10,9 +10,9 @@ import { ArtifactConsumer, job } from './acceptance-native.js'
 const packageRoot = dirname(fileURLToPath(import.meta.resolve('@pluxel/plugin-typst/package.json')))
 const host = await createHost({
 	plugins: [
-		{ plugin: FontsPlugin, config: { files: [job.font], maxFontBytes: 32 * 1024 * 1024 } },
-		{ plugin: TypstPlugin, config: { maxTemplateBytes: 128 * 1024 * 1024 } },
-		{ plugin: ArtifactConsumer, autoStart: true },
+		plugin(FontsPlugin, { config: { files: [job.font], maxFontBytes: 32 * 1024 * 1024 } }),
+		plugin(TypstPlugin, { config: { maxTemplateBytes: 128 * 1024 * 1024 } }),
+		plugin(ArtifactConsumer, { autoStart: true }),
 	],
 	services: [nodeModules({ root: join(packageRoot, 'dist/artifacts/node') })],
 })

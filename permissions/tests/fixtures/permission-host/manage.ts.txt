@@ -11,8 +11,8 @@ export default (async (sdk, { input, signal }) => {
 	const { instance } = await sdk.plugin(Permissions.nodeAddress()).instance()
 	const { policyRevision } = await instance.status()
 	const owner = { kind: 'subject', subjectKey: 'discord:42' } as const
-	const action = 'report.export-details'
-	const selector = [{ definition: entrypointsDefinition, key: 'discord.channel', values: ['7'] }]
+	const action = 'export'
+	const selector = [{ definition: entrypointsDefinition, key: 'channel', values: ['7'] }]
 	if (operation === 'grant') {
 		const receipt = await instance.setGrant({
 			expectedRevision: policyRevision,
@@ -37,9 +37,9 @@ export default (async (sdk, { input, signal }) => {
 	const access = await instance.access({
 		subjectKey: owner.subjectKey,
 		scopes: [
-			{ definition: entrypointsDefinition, key: 'discord.channel', value: '7' },
-			{ definition: entrypointsDefinition, key: 'discord.guild', value: '1' },
-			{ definition, key: 'report.project', value: 'A' },
+			{ definition: entrypointsDefinition, key: 'channel', value: '7' },
+			{ definition: entrypointsDefinition, key: 'guild', value: '1' },
+			{ definition, key: 'project', value: 'A' },
 		],
 		signal,
 	})

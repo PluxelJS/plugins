@@ -70,15 +70,24 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	}
 
 	workspaceOverviewDto(input?: Input<'workspaceOverviewDto'>) {
-		return this.#read(() => this.#permissions.getWorkspaceOverview(input))
+		return this.#read(() => {
+			if (input !== undefined) fields(input, ' locale ', 'workspace overview')
+			return this.#permissions.getWorkspaceOverview({ ...input, signal: this.#signal })
+		})
 	}
 
 	ownerPolicyDto(input: Input<'ownerPolicyDto'>) {
-		return this.#read(() => this.#permissions.getOwnerPolicy(input))
+		return this.#read(() => {
+			fields(input, ' owner ', 'owner policy')
+			return this.#permissions.getOwnerPolicy({ ...input, signal: this.#signal })
+		})
 	}
 
 	listPolicySubjectsDto(input?: Input<'listPolicySubjectsDto'>) {
-		return this.#read(() => this.#permissions.listPolicySubjects(input))
+		return this.#read(() => {
+			if (input !== undefined) fields(input, ' query roleId cursor ', 'policy subjects list')
+			return this.#permissions.listPolicySubjects({ ...input, signal: this.#signal })
+		})
 	}
 
 	listActionsDto(input: Input<'listActionsDto'>) {
@@ -94,21 +103,31 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	}
 
 	listGrantsDto(input: Input<'listGrantsDto'>) {
-		return this.#read(() => this.#permissions.listGrants(input))
+		return this.#read(() => {
+			if (input !== undefined)
+				fields(input, ' owner definition effect patternPrefix cursor ', 'grants list')
+			return this.#permissions.listGrants({ ...input, signal: this.#signal })
+		})
 	}
 
 	listRoleMembersDto(input: Input<'listRoleMembersDto'>) {
-		return this.#read(() => this.#permissions.listRoleMembers(input))
+		return this.#read(() => {
+			fields(input, ' roleId cursor ', 'role members list')
+			return this.#permissions.listRoleMembers({ ...input, signal: this.#signal })
+		})
 	}
 
 	listSubjectRolesDto(input: Input<'listSubjectRolesDto'>) {
-		return this.#read(() => this.#permissions.listSubjectRoles(input))
+		return this.#read(() => {
+			fields(input, ' subjectKey cursor ', 'subject roles list')
+			return this.#permissions.listSubjectRoles({ ...input, signal: this.#signal })
+		})
 	}
 
 	listByScopeDto(input: Input<'listByScopeDto'>) {
 		return this.#read(() => {
 			fields(input, ' scopeId value cursor ', 'scope policy list')
-			return this.#permissions.listByScope(input)
+			return this.#permissions.listByScope({ ...input, signal: this.#signal })
 		})
 	}
 
@@ -147,46 +166,73 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 				for (const change of input.changes) {
 					if (change?.kind === 'set-grant' || change?.kind === 'revoke-grant-by-key') {
 						fields(change.target, ' definition pattern ', 'grant target')
+					} else if (change?.kind === 'update-grant') {
+						fields(
+							change,
+							' kind grantId pattern selector effect expiresAt allowInactive ',
+							'policy change',
+						)
 					}
 				}
 			}
-			return this.#permissions.applyChanges(input)
+			return this.#permissions.applyChanges({ ...input, signal: this.#signal })
 		})
 	}
 
 	createRoleDto(input: Input<'createRoleDto'>) {
-		return this.#write(() => this.#permissions.createRole(input))
+		return this.#write(() => {
+			fields(input, ' name rank description parentIds expectedRevision ', 'create role')
+			return this.#permissions.createRole({ ...input, signal: this.#signal })
+		})
 	}
 
 	updateRoleDto(input: Input<'updateRoleDto'>) {
-		return this.#write(() => this.#permissions.updateRole(input))
+		return this.#write(() => {
+			fields(input, ' roleId name rank description expectedRevision ', 'update role')
+			return this.#permissions.updateRole({ ...input, signal: this.#signal })
+		})
 	}
 
 	deleteRoleDto(input: Input<'deleteRoleDto'>) {
-		return this.#write(() => this.#permissions.deleteRole(input))
+		return this.#write(() => {
+			fields(input, ' roleId expectedRevision ', 'delete role')
+			return this.#permissions.deleteRole({ ...input, signal: this.#signal })
+		})
 	}
 
 	setRoleParentsDto(input: Input<'setRoleParentsDto'>) {
-		return this.#write(() => this.#permissions.setRoleParents(input))
+		return this.#write(() => {
+			fields(input, ' roleId parentIds expectedRevision ', 'set role parents')
+			return this.#permissions.setRoleParents({ ...input, signal: this.#signal })
+		})
 	}
 
 	replaceSubjectRolesDto(input: Input<'replaceSubjectRolesDto'>) {
-		return this.#write(() => this.#permissions.replaceSubjectRoles(input))
+		return this.#write(() => {
+			fields(input, ' subjectKey selector roleIds expectedRevision ', 'replace subject roles')
+			return this.#permissions.replaceSubjectRoles({ ...input, signal: this.#signal })
+		})
 	}
 
 	clearSubjectPolicyDto(input: Input<'clearSubjectPolicyDto'>) {
-		return this.#write(() => this.#permissions.clearSubjectPolicy(input))
+		return this.#write(() => {
+			fields(input, ' subjectKey expectedRevision ', 'clear subject policy')
+			return this.#permissions.clearSubjectPolicy({ ...input, signal: this.#signal })
+		})
 	}
 
 	clearScopePolicyDto(input: Input<'clearScopePolicyDto'>) {
 		return this.#write(() => {
 			fields(input, ' scopeId value expectedRevision ', 'clear scope policy')
-			return this.#permissions.clearScopePolicy(input)
+			return this.#permissions.clearScopePolicy({ ...input, signal: this.#signal })
 		})
 	}
 
 	pruneExpiredDto(input: Input<'pruneExpiredDto'>) {
-		return this.#write(() => this.#permissions.pruneExpired(input))
+		return this.#write(() => {
+			if (input !== undefined) fields(input, ' expectedRevision ', 'prune expired')
+			return this.#permissions.pruneExpired({ ...input, signal: this.#signal })
+		})
 	}
 
 	async #read<T>(operation: () => T | Promise<T>): Promise<T> {

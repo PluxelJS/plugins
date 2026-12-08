@@ -362,13 +362,17 @@ it('rebinds a warm subject comparison after a catalog publication without reread
 	const permissions = await host.start(Permissions.nodeAddress(), {
 		initialConfig: { superSubjects: [subjectKey] },
 	})
-	const comparison = { subjectKey, outranks: { subjectKey: 'member:B' } }
-	const before = await permissions.subjectRoleSummary(comparison)
+	const before = await permissions.subjectRoleSummary(
+		{ subjectKey },
+		{ outranks: { subjectKey: 'member:B' } },
+	)
 	expect(before.outranks).toBe(true)
 	const reads = vi.spyOn(PolicyStore.prototype, 'readOwners')
 
 	await host.start(DiscordScopes.nodeAddress())
-	await expect(permissions.subjectRoleSummary(comparison)).resolves.toEqual({
+	await expect(
+		permissions.subjectRoleSummary({ subjectKey }, { outranks: { subjectKey: 'member:B' } }),
+	).resolves.toEqual({
 		...before,
 		catalogRevision: before.catalogRevision + 1,
 	})
@@ -398,9 +402,9 @@ it('checks cancellation and snapshot validity after rendering effective action d
 		controller.abort(reason)
 		return 'Read summary'
 	})
-	await expect(
-		permissions.effectivePermissions({ context: event.withSignal(controller.signal) }),
-	).rejects.toBe(reason)
+	await expect(permissions.effectivePermissions(event.withSignal(controller.signal))).rejects.toBe(
+		reason,
+	)
 	describeRead.mockImplementationOnce(() => {
 		now = expiresAt
 		return 'Read summary'
@@ -677,7 +681,7 @@ it('keeps decisive subject rules independent of cold role indexes', async () => 
 
 	const view = await reports.access(event)
 	expect(view.can(reports.exportAction)).toBe(true)
-	const ranked = await permissions.subjectRoleSummary({ ...request, outranks: { rank: null } })
+	const ranked = await permissions.subjectRoleSummary(request, { outranks: { rank: null } })
 	expect(ranked.roles.map(({ roleId }) => roleId)).toEqual([role.roleId, BASE_ROLE_ID])
 	expect(ranked).toMatchObject({ maxRank: 0, outranks: true })
 	expect(read.mock.calls.flatMap(([owners]) => owners).map(({ ownerKind }) => ownerKind)).toEqual([
@@ -1409,12 +1413,15 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 	expect(await bridge.checkChatAndVoice('user:alice', 1001n)).toEqual([true, false])
 	expect(await bridge.checkBatchAccess('user:alice', 1001n)).toEqual([true, false, false])
 
-	// Both native scope entries and canonical scope IDs isolate each plugin owner.
+	// Native scope entries, canonical scope IDs, and ScopeResources isolate each plugin owner.
 	const byChatEntry = await permissions.listByScope({ scope: chatPerms.scopes.channel.of(1001n) })
 	const byChatScopeId = await permissions.listByScope({
 		scopeId: chatPerms.scopes.channel.scopeId,
 		value: '1001',
 	})
+	const byChatResource = await permissions.listByScope(
+		createContext('user:alice', { scopes: [chatPerms.scopes.channel.of(1001n)] }).toScopes()[0]!,
+	)
 	expect(byChatEntry.items).toHaveLength(1)
 	expect(byChatEntry.items[0]).toMatchObject({
 		kind: 'grant',
@@ -1425,6 +1432,7 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 		},
 	})
 	expect(byChatScopeId.items).toEqual(byChatEntry.items)
+	expect(byChatResource.items).toEqual(byChatEntry.items)
 
 	const byVoiceEntry = await permissions.listByScope({ scope: voicePerms.scopes.channel.of(1001n) })
 	expect(byVoiceEntry.items).toHaveLength(1)
@@ -1613,4 +1621,152 @@ it('filters oversized owners by canonical plugin-owned scopeId in SQL without co
 		scopes: [chatPerms.scopes.channel.of(1n), guild.of(guildId)],
 	})
 	expect(await permissions.can(chatPerms.actions['chat.send'], narrowed)).toBe(false)
+})
+
+it('supports Perm.Handle targets, updateGrant/updateMembership, plugin definition filters, ScopeResource filters, and management AbortSignal', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions, reports, chat, voice] = await host.start([
+		Permissions.nodeAddress(),
+		Reports.nodeAddress(),
+		ChatPlugin.nodeAddress(),
+		VoicePlugin.nodeAddress(),
+	])
+	const alice = { kind: 'subject', subjectKey: 'user:alice' } as const
+
+	// 1. Perm.Handle works directly as a grant target in setGrant / updateGrant / revokeGrant.
+	let rev = saved(
+		await permissions.setGrant({
+			expectedRevision: 0,
+			owner: alice,
+			target: reports.exportAction,
+			effect: 'allow',
+		}),
+	).policyRevision
+	expect(await reports.can(createContext('user:alice'))).toBe(true)
+
+	// 2. definition filter accepts Plugin class and static PluginPermissionDeclaration.
+	const reportActions = await permissions.listActions({ definition: Reports })
+	expect(reportActions.items.map((a) => a.action)).toEqual(['report.export', 'report.read'])
+	const chatActions = await permissions.listActions({ definition: chatPerms })
+	expect(chatActions.items.map((a) => a.action)).toEqual(['chat.send', 'mod.mute'])
+	const reportGrants = await permissions.listGrants({ definition: Reports })
+	expect(reportGrants.items).toHaveLength(1)
+	const grantId = reportGrants.items[0]!.grantId
+	const effectiveReports = await permissions.effectivePermissions(createContext('user:alice'), {
+		definition: Reports,
+	})
+	expect(effectiveReports.map((a) => a.action)).toEqual(['report.export', 'report.read'])
+
+	// 3. updateGrant accepts typed target (ActionDef / ActionPatternDef / Handle) and rejects wrong plugin definition.
+	const crossUpdate = await permissions.updateGrant({
+		expectedRevision: rev,
+		grantId,
+		target: chatPerms.actions['chat.send'],
+	})
+	expect(crossUpdate.isErr() && crossUpdate.error).toMatchObject({
+		code: 'INVALID_POLICY',
+		field: 'target',
+	})
+
+	rev = saved(
+		await permissions.updateGrant({
+			expectedRevision: rev,
+			grantId,
+			target: reports.viewAction,
+			effect: 'deny',
+		}),
+	).policyRevision
+	expect(await reports.can(createContext('user:alice'))).toBe(false)
+	expect(await reports.can(createContext('user:alice'), reports.viewAction)).toBe(false)
+
+	// 4. updateMembership single-step method updates selector in place.
+	const role = saved(await permissions.createRole({ expectedRevision: rev, name: 'Mods', rank: 5 }))
+	rev = role.policyRevision
+	rev = saved(
+		await permissions.assignRole({
+			expectedRevision: rev,
+			subjectKey: 'user:alice',
+			roleId: role.roleId,
+			selector: chatPerms.scopes.channel.eq(10n),
+		}),
+	).policyRevision
+	const aliceRolesBefore = await permissions.listSubjectRoles({ subjectKey: 'user:alice' })
+	const membership = aliceRolesBefore.items[0]!
+	rev = saved(
+		await permissions.updateMembership({
+			expectedRevision: rev,
+			membershipId: membership.membershipId,
+			selector: chatPerms.scopes.channel.eq(20n),
+		}),
+	).policyRevision
+	const aliceRolesAfter = await permissions.listSubjectRoles({ subjectKey: 'user:alice' })
+	expect(aliceRolesAfter.items[0]!.selector).toEqual([
+		{ definition: ChatPlugin.address(), key: 'channel', values: ['20'] },
+	])
+
+	// 5. ScopeResource from context.toScopes() passes directly into listByScope and clearScopePolicy.
+	const scopeResource = createContext('user:alice', {
+		scopes: [chatPerms.scopes.channel.of(20n)],
+	}).toScopes()[0]!
+	const byScopeBefore = await permissions.listByScope(scopeResource)
+	expect(byScopeBefore.items).toHaveLength(1)
+	rev = saved(
+		await permissions.clearScopePolicy({
+			...scopeResource,
+			expectedRevision: rev,
+		}),
+	).policyRevision
+	const byScopeAfter = await permissions.listByScope(scopeResource)
+	expect(byScopeAfter.items).toHaveLength(0)
+
+	// 6. AbortSignal cancels management reads and queued writes before execution without losing in-flight commits.
+	const aborted = AbortSignal.abort(new Error('caller cancelled'))
+	await expect(permissions.getWorkspaceOverview({ signal: aborted })).rejects.toThrow(
+		'caller cancelled',
+	)
+	await expect(permissions.getOwnerPolicy({ owner: alice, signal: aborted })).rejects.toThrow(
+		'caller cancelled',
+	)
+	await expect(permissions.listGrants({ signal: aborted })).rejects.toThrow('caller cancelled')
+	await expect(
+		permissions.applyChanges({
+			expectedRevision: rev,
+			signal: aborted,
+			changes: [{ kind: 'revoke-grant', grantId }],
+		}),
+	).rejects.toThrow('caller cancelled')
+
+	// Queued write aborted while waiting behind an in-flight write does not execute.
+	const entered = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const realApply = PolicyStore.prototype.applyChanges
+	using _spy = vi
+		.spyOn(PolicyStore.prototype, 'applyChanges')
+		.mockImplementationOnce(async function (this: PolicyStore, ...args) {
+			entered.resolve()
+			await release.promise
+			return realApply.apply(this, args)
+		})
+	const inFlight = permissions.setGrant({
+		expectedRevision: rev,
+		owner: alice,
+		target: voicePerms.actions['voice.join'],
+		effect: 'allow',
+	})
+	await entered.promise
+	const queuedController = new AbortController()
+	const queued = permissions.revokeGrant({
+		expectedRevision: rev + 1,
+		grantId,
+		signal: queuedController.signal,
+	})
+	queuedController.abort(new Error('queued write cancelled'))
+	await expect(queued).rejects.toThrow('queued write cancelled')
+	release.resolve()
+	rev = saved(await inFlight).policyRevision
+	// First write committed; aborted queued write did not revoke grantId (which denies report.read).
+	expect(await voice.canJoin('user:alice', 1n)).toBe(true)
+	expect(await reports.can(createContext('user:alice'), reports.viewAction)).toBe(false)
+	expect(await chat.canSend('user:alice', 20n)).toBe(false)
 })

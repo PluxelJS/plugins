@@ -23,7 +23,7 @@ import {
 	ownerEffect,
 	effectiveWords,
 } from '../src/evaluator.ts'
-import { requestKeys } from '../src/input.ts'
+import { subjectContextKeys } from '../src/input.ts'
 import { computeRoleAncestors } from '../src/runtime.ts'
 import { encodeStoredSelector } from '../src/scope.ts'
 import { sha256 } from '../src/sha256.ts'
@@ -273,18 +273,17 @@ it('hashes canonical UTF-8 selectors with synchronous SHA-256', () => {
 	}
 })
 
-it('rejects mixed native and wire requests and hidden fields at the provider boundary', () => {
+it('validates native and wire context inputs and rejects hidden fields at the provider boundary', () => {
 	const { catalog } = fixture()
 	const { scopes } = catalog
 	const context = scopes.contextFromDto('account', [{ key: 'guild', value: '7' }])
-	const request = { context }
-	expect(requestKeys(scopes, request).subjectKey).toBe('account')
-	const mixed = { context, subjectKey: 'other' } as unknown as typeof request
-	expect(() => requestKeys(scopes, mixed)).toThrow(/cannot be combined/)
+	expect(subjectContextKeys(scopes, context).subjectKey).toBe('account')
+	const request = { subjectKey: 'account', scopes: [{ key: 'guild', value: '7' }] }
+	expect(subjectContextKeys(scopes, request).subjectKey).toBe('account')
 	const hidden = Object.defineProperty({ ...request }, 'scope', { value: 'unknown' })
-	expect(() => requestKeys(scopes, hidden)).toThrow(/Unexpected request field: scope/)
+	expect(() => subjectContextKeys(scopes, hidden)).toThrow(/Unexpected request field: scope/)
 	const symbol = { ...request, [Symbol('extra')]: true }
-	expect(() => requestKeys(scopes, symbol)).toThrow(/Unexpected request field/)
+	expect(() => subjectContextKeys(scopes, symbol)).toThrow(/Unexpected request field/)
 })
 
 it('merges overlapping memberships by latest expiry when many roles match', () => {

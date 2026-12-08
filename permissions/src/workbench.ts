@@ -1,7 +1,9 @@
+import type { PluginDefinitionAddress } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import type { RpcTarget } from 'capnweb'
 import type {
 	PermissionAction,
+	PermissionActionQuery,
 	PermissionAddress,
 	PermissionApplyReceipt,
 	PermissionBatchExplainResult,
@@ -12,22 +14,28 @@ import type {
 	PermissionEditReceipt,
 	PermissionExplanation,
 	PermissionGrant,
+	PermissionGrantQuery,
 	PermissionMembership,
+	PermissionOwner,
 	PermissionOwnerPolicy,
 	PermissionPatternAddress,
 	PermissionPolicyPage,
 	PermissionPolicySubject,
+	PermissionPolicySubjectQuery,
 	PermissionRole,
+	PermissionRoleCreate,
+	PermissionRoleEdit,
+	PermissionRoleParentsEdit,
 	PermissionScope,
 	PermissionScopeEntry,
 	PermissionScopeWireFilter,
 	PermissionSubjectRoleSummary,
+	PermissionVersionedEdit,
 	PermissionWireRequest,
 	PermissionWorkspaceOverview,
 	PolicyChange,
 	SerializedScopeSelector,
 } from './contracts.ts'
-import type { Permissions } from './index.ts'
 
 export type PermissionWriteDto<T extends PermissionEditReceipt = PermissionEditReceipt> =
 	| { readonly ok: true; readonly value: T }
@@ -36,15 +44,15 @@ export type PermissionWriteDto<T extends PermissionEditReceipt = PermissionEditR
 			readonly error: PermissionEditError | { readonly code: 'FORBIDDEN'; readonly message: string }
 	  }
 
-type Input<M extends keyof Permissions> = NonNullable<
-	Parameters<Extract<Permissions[M], (...args: never[]) => unknown>>[0]
->
+type WireEdit<T> = Omit<T, 'signal'>
 type ScopeDto<T> = T extends { readonly selector?: unknown }
 	? Omit<T, 'selector'> & { readonly selector?: SerializedScopeSelector }
 	: T
-type WirePolicyChange<T> = T extends { readonly target: unknown }
-	? Omit<ScopeDto<T>, 'target'> & { readonly target: PermissionPatternAddress }
-	: ScopeDto<T>
+type WirePolicyChange<T> = T extends { readonly kind: 'update-grant' }
+	? Omit<ScopeDto<T>, 'target'> & { readonly pattern?: string }
+	: T extends { readonly target: unknown }
+		? Omit<ScopeDto<T>, 'target'> & { readonly target: PermissionPatternAddress }
+		: ScopeDto<T>
 export type PolicyChangeDto = WirePolicyChange<PolicyChange>
 export type PermissionTestInput = PermissionAddress & PermissionWireRequest
 export type PermissionBatchTestInput = PermissionWireRequest & {
@@ -54,25 +62,36 @@ export type PermissionScopeListDtoInput = PermissionScopeWireFilter & { readonly
 export type PermissionClearScopeDtoInput = PermissionScopeWireFilter & {
 	readonly expectedRevision: number
 }
+export type PermissionActionDtoQuery = Omit<PermissionActionQuery, 'definition'> & {
+	readonly definition?: PluginDefinitionAddress
+}
+export type PermissionGrantDtoQuery = Omit<PermissionGrantQuery, 'definition' | 'signal'> & {
+	readonly definition?: PluginDefinitionAddress
+}
 
 export interface PermissionsWorkbenchApi extends RpcTarget {
 	accessDto(): Readonly<{ writable: boolean; candidates?: true }>
 	searchCandidatesDto(input: PermissionCandidateQuery): Promise<PermissionCandidates>
-	workspaceOverviewDto(input?: Input<'getWorkspaceOverview'>): Promise<PermissionWorkspaceOverview>
-	ownerPolicyDto(input: Input<'getOwnerPolicy'>): Promise<PermissionOwnerPolicy>
+	workspaceOverviewDto(input?: { readonly locale?: string }): Promise<PermissionWorkspaceOverview>
+	ownerPolicyDto(input: { readonly owner: PermissionOwner }): Promise<PermissionOwnerPolicy>
 	listPolicySubjectsDto(
-		input?: Input<'listPolicySubjects'>,
+		input?: Omit<PermissionPolicySubjectQuery, 'signal'>,
 	): Promise<PermissionPolicyPage<PermissionPolicySubject>>
-	listActionsDto(input: Input<'listActions'>): Promise<PermissionCatalogPage<PermissionAction>>
-	listScopesDto(input: Input<'listScopes'>): Promise<PermissionCatalogPage<PermissionScope>>
-	listRolesDto(input: Input<'listRoles'>): Promise<PermissionPolicyPage<PermissionRole>>
-	listGrantsDto(input: Input<'listGrants'>): Promise<PermissionPolicyPage<PermissionGrant>>
-	listRoleMembersDto(
-		input: Input<'listRoleMembers'>,
-	): Promise<PermissionPolicyPage<PermissionMembership>>
-	listSubjectRolesDto(
-		input: Input<'listSubjectRoles'>,
-	): Promise<PermissionPolicyPage<PermissionMembership>>
+	listActionsDto(input?: PermissionActionDtoQuery): Promise<PermissionCatalogPage<PermissionAction>>
+	listScopesDto(input?: {
+		readonly cursor?: string
+		readonly locale?: string
+	}): Promise<PermissionCatalogPage<PermissionScope>>
+	listRolesDto(input?: { readonly cursor?: string }): Promise<PermissionPolicyPage<PermissionRole>>
+	listGrantsDto(input?: PermissionGrantDtoQuery): Promise<PermissionPolicyPage<PermissionGrant>>
+	listRoleMembersDto(input: {
+		readonly roleId: number
+		readonly cursor?: string
+	}): Promise<PermissionPolicyPage<PermissionMembership>>
+	listSubjectRolesDto(input: {
+		readonly subjectKey: string
+		readonly cursor?: string
+	}): Promise<PermissionPolicyPage<PermissionMembership>>
 	listByScopeDto(
 		input: PermissionScopeListDtoInput,
 	): Promise<PermissionPolicyPage<PermissionScopeEntry>>
@@ -84,15 +103,25 @@ export interface PermissionsWorkbenchApi extends RpcTarget {
 		readonly changes: readonly PolicyChangeDto[]
 	}): Promise<PermissionWriteDto<PermissionApplyReceipt>>
 	createRoleDto(
-		input: Input<'createRole'>,
+		input: WireEdit<PermissionRoleCreate>,
 	): Promise<PermissionWriteDto<PermissionEditReceipt & { readonly roleId: number }>>
-	updateRoleDto(input: Input<'updateRole'>): Promise<PermissionWriteDto>
-	deleteRoleDto(input: Input<'deleteRole'>): Promise<PermissionWriteDto>
-	setRoleParentsDto(input: Input<'setRoleParents'>): Promise<PermissionWriteDto>
-	replaceSubjectRolesDto(input: ScopeDto<Input<'replaceSubjectRoles'>>): Promise<PermissionWriteDto>
-	clearSubjectPolicyDto(input: Input<'clearSubjectPolicy'>): Promise<PermissionWriteDto>
+	updateRoleDto(input: WireEdit<PermissionRoleEdit>): Promise<PermissionWriteDto>
+	deleteRoleDto(
+		input: WireEdit<PermissionVersionedEdit> & { readonly roleId: number },
+	): Promise<PermissionWriteDto>
+	setRoleParentsDto(input: WireEdit<PermissionRoleParentsEdit>): Promise<PermissionWriteDto>
+	replaceSubjectRolesDto(
+		input: WireEdit<PermissionVersionedEdit> & {
+			readonly subjectKey: string
+			readonly selector?: SerializedScopeSelector
+			readonly roleIds: readonly number[]
+		},
+	): Promise<PermissionWriteDto>
+	clearSubjectPolicyDto(
+		input: WireEdit<PermissionVersionedEdit> & { readonly subjectKey: string },
+	): Promise<PermissionWriteDto>
 	clearScopePolicyDto(input: PermissionClearScopeDtoInput): Promise<PermissionWriteDto>
-	pruneExpiredDto(input: Input<'pruneExpired'>): Promise<PermissionWriteDto>
+	pruneExpiredDto(input?: { readonly expectedRevision?: number }): Promise<PermissionWriteDto>
 }
 
 export const PermissionsWorkbench = workbench.define(import.meta.url, {

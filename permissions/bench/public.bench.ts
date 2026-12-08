@@ -10,12 +10,16 @@ test(
 		expect(import.meta.resolve('@pluxel/plugin-permissions')).toMatch(/\/dist\//)
 		const fixture = await createPublicFixture()
 		try {
-			const { actions } = fixture
+			const { actions, staticAction } = fixture
 			const view = await fixture.access()
+			const crossView = await fixture.crossAccess()
 			const expected = Array<boolean>(16).fill(true)
 			expect(view.checkMany(actions)).toEqual(expected)
+			expect(crossView.can(staticAction)).toBe(true)
 			expect(await fixture.can()).toBe(true)
+			expect(await fixture.canCross()).toBe(true)
 			expect(await fixture.canFresh()).toBe(true)
+			expect(await fixture.canFreshStatic()).toBe(true)
 			expect(await fixture.canFresh(new AbortController().signal)).toBe(true)
 			let decision = false
 			let bound = view
@@ -24,11 +28,17 @@ test(
 				bench('consumer/can', async () => {
 					decision = await fixture.can()
 				}),
+				bench('consumer/cross-plugin can', async () => {
+					decision = await fixture.canCross()
+				}),
 				bench('consumer/new context + can', async () => {
 					decision = await fixture.canFresh(new AbortController().signal)
 				}),
 				bench('consumer/new context without caller signal + can', async () => {
 					decision = await fixture.canFresh()
+				}),
+				bench('consumer/new static-scope context without caller signal + can', async () => {
+					decision = await fixture.canFreshStatic()
 				}),
 				bench('consumer/access', async () => {
 					bound = await fixture.access()
@@ -54,6 +64,14 @@ test(
 				allowed = count
 			}).run(benchmarkOptions)
 			reportBenchmark(single, repeats)
+			expect(allowed).toBe(repeats)
+
+			const crossSingle = await bench('consumer/bound cross-plugin can', () => {
+				let count = 0
+				for (let i = 0; i < repeats; i++) if (crossView.can(staticAction)) count++
+				allowed = count
+			}).run(benchmarkOptions)
+			reportBenchmark(crossSingle, repeats)
 			expect(allowed).toBe(repeats)
 
 			// SQLite and the catalog stay open. Every sample and warmup iteration uses a new subject.

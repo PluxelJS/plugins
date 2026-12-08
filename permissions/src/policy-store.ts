@@ -58,6 +58,7 @@ export type StoredChange =
 			readonly kind: 'update-grant'
 			readonly index?: number
 			readonly grantId: number
+			readonly definitionKey?: string
 			readonly pattern?: string
 			readonly scope?: StoredScope
 			readonly effect?: PermissionEffect
@@ -844,8 +845,18 @@ async function applyUnified(
 					'Grant owner role is deleted in this batch',
 				)
 			}
+			if (change.definitionKey !== undefined && change.definitionKey !== old.definitionKey) {
+				throw new InvalidPolicy(
+					`changes[${idx}].target`,
+					'Grant target definition must match the existing grant',
+				)
+			}
 			if (change.pattern !== undefined && !change.allowInactive) {
-				batch.validatePattern?.(old.definitionKey, change.pattern, `changes[${idx}].pattern`)
+				batch.validatePattern?.(
+					old.definitionKey,
+					change.pattern,
+					`changes[${idx}].${change.definitionKey !== undefined ? 'target' : 'pattern'}`,
+				)
 			}
 			const nextPattern = change.pattern ?? old.pattern
 			const nextHash = change.scope ? change.scope.selectorHash : old.selectorHash

@@ -436,65 +436,102 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 	async mutate<T extends PermissionEditReceipt>(
 		expectedRevision: number | undefined,
 		write: (snapshot: PolicySnapshot) => Promise<WriteResult<T>>,
+		signal?: AbortSignal,
 	): Promise<PermissionEditResult<T>> {
+		signal?.throwIfAborted()
 		this.current()
 		if (this.#pendingWrites >= MAX_PENDING_WRITES)
 			throw new PermissionEngineError('OVERLOADED', 'Permissions write queue is full')
 		this.#pendingWrites++
+		let started = false
+		let released = false
+		const release = () => {
+			if (released) return
+			released = true
+			this.#pendingWrites--
+		}
 		const pending = this.#writes.then(async () => {
-			const snapshot = this.current()
-			if (expectedRevision !== undefined && expectedRevision !== snapshot.revision)
-				return conflict(snapshot.revision)
-			const fence = Promise.withResolvers<void>()
-			this.#fence = fence
-			this.#writeSeq++
+			if (signal?.aborted) {
+				release()
+				throw signal.reason
+			}
+			started = true
 			try {
-				const result = await write(snapshot)
-				if (this.#active && result.receipt.policyRevision !== snapshot.revision) {
-					if (result.affected) this.#cache.invalidate(result.affected)
-					if (result.deletedRoles && result.deletedRoles.size > 0)
-						this.#cache.rolesDeleted(result.deletedRoles)
-					if (result.changedParentRoles && result.changedParentRoles.size > 0)
-						this.#cache.rolesChanged(result.changedParentRoles)
-					this.#publication.revision++
-					const nextRoles = result.roles ?? snapshot.roles
-					const nextRoleId = result.nextRoleId ?? snapshot.nextRoleId
-					this.#view =
-						nextRoles === snapshot.roles
-							? { ...snapshot, revision: result.receipt.policyRevision, nextRoleId }
-							: createSnapshot(result.receipt.policyRevision, nextRoleId, nextRoles)
-				}
-				return Result.ok(result.receipt)
-			} catch (error) {
-				if (error instanceof InvalidPolicy) return invalidPolicyResult(error)
-				if (error instanceof StorageRevisionConflict) {
-					this.recover()
-					return conflict(error.currentRevision)
-				}
-				if (error instanceof StorageCommitUnknown) {
-					this.recover(error)
-					return Result.err({
-						code: 'COMMIT_UNKNOWN',
-						message:
-							'Permissions could not confirm this commit. Read current policy after recovery.',
-					} as const)
-				}
-				throw error
-			} finally {
+				const snapshot = this.current()
+				if (expectedRevision !== undefined && expectedRevision !== snapshot.revision)
+					return conflict(snapshot.revision)
+				const fence = Promise.withResolvers<void>()
+				this.#fence = fence
 				this.#writeSeq++
-				this.#fence = undefined
-				fence.resolve()
+				try {
+					const result = await write(snapshot)
+					if (this.#active && result.receipt.policyRevision !== snapshot.revision) {
+						if (result.affected) this.#cache.invalidate(result.affected)
+						if (result.deletedRoles && result.deletedRoles.size > 0)
+							this.#cache.rolesDeleted(result.deletedRoles)
+						if (result.changedParentRoles && result.changedParentRoles.size > 0)
+							this.#cache.rolesChanged(result.changedParentRoles)
+						this.#publication.revision++
+						const nextRoles = result.roles ?? snapshot.roles
+						const nextRoleId = result.nextRoleId ?? snapshot.nextRoleId
+						this.#view =
+							nextRoles === snapshot.roles
+								? { ...snapshot, revision: result.receipt.policyRevision, nextRoleId }
+								: createSnapshot(result.receipt.policyRevision, nextRoleId, nextRoles)
+					}
+					return Result.ok(result.receipt)
+				} catch (error) {
+					if (error instanceof InvalidPolicy) return invalidPolicyResult(error)
+					if (error instanceof StorageRevisionConflict) {
+						this.recover()
+						return conflict(error.currentRevision)
+					}
+					if (error instanceof StorageCommitUnknown) {
+						this.recover(error)
+						return Result.err({
+							code: 'COMMIT_UNKNOWN',
+							message:
+								'Permissions could not confirm this commit. Read current policy after recovery.',
+						} as const)
+					}
+					throw error
+				} finally {
+					this.#writeSeq++
+					this.#fence = undefined
+					fence.resolve()
+				}
+			} finally {
+				release()
 			}
 		})
 		this.#writes = pending.then(
 			(): undefined => undefined,
 			(): undefined => undefined,
 		)
-		try {
-			return await pending
-		} finally {
-			this.#pendingWrites--
-		}
+		if (!signal) return await pending
+		// Cancel promptly while waiting in the queue; once the DB batch starts, return its real receipt.
+		return await new Promise<PermissionEditResult<T>>((resolve, reject) => {
+			const onAbort = () => {
+				if (started) return
+				cleanup()
+				reject(signal.reason)
+			}
+			const cleanup = () => {
+				signal.removeEventListener('abort', onAbort)
+			}
+			signal.addEventListener('abort', onAbort, { once: true })
+			void pending.then(
+				(value) => {
+					cleanup()
+					resolve(value)
+					return undefined
+				},
+				(error) => {
+					cleanup()
+					reject(error)
+				},
+			)
+		})
 	}
 
 	async stable<T>(read: (stamp: ReadStamp) => Promise<T>, signal?: AbortSignal): Promise<T> {

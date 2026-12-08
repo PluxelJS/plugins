@@ -14,7 +14,7 @@ import { createTestHost, type TestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import type { WorkbenchPrincipal } from '@pluxel/workbench'
 import { expect, it } from 'vitest'
-import { Permissions } from '../src/index.ts'
+import { Permissions, scopeCandidates } from '../src/index.ts'
 import { PermissionsWorkbench, type PermissionWriteDto } from '../src/workbench.ts'
 import { workbenchAccess } from '../src/workbench-target.ts'
 
@@ -111,58 +111,46 @@ class WorkbenchCandidateSource extends BasePlugin {
 	}
 
 	protected override init() {
-		this.permissions.registerCandidates((query, { principal, signal }) => {
-			signal.throwIfAborted()
-			if (query.kind === 'scope') {
-				if (query.scopeId === guild.scopeId) {
+		this.permissions.registerCandidates({
+			subjects: (query, { principal, signal }) => {
+				signal.throwIfAborted()
+				return {
+					items:
+						query.query === 'Alice'
+							? [
+									{
+										subjectKey: 'member:A',
+										label: `${query.locale === 'zh-TW' ? '愛麗絲' : 'Alice'} · ${principal.subject}`,
+									},
+								]
+							: [],
+					hint:
+						query.action?.action === 'report.export'
+							? query.locale === 'zh-TW'
+								? '選擇匯出主體'
+								: 'Choose the exporting subject'
+							: undefined,
+				}
+			},
+			scopes: [
+				scopeCandidates(guild, (query, { signal }) => {
+					signal.throwIfAborted()
 					return {
 						items: [
 							{
-								value: query.query === 'noncanonical' ? '07' : String(bigId),
+								value: query.query === 'noncanonical' ? ('07' as never) : bigId,
 								label: query.locale === 'zh-TW' ? '公會 A' : 'Guild A',
 							},
 						],
 					}
-				}
-				if (query.scopeId === alphaRoomPerms.scopes.room.scopeId) {
-					return {
-						items: [
-							{
-								value: 'a-1',
-								label: 'Alpha #1',
-							},
-						],
-					}
-				}
-				if (query.scopeId === betaRoomPerms.scopes.room.scopeId) {
-					return {
-						items: [
-							{
-								value: 'b-1',
-								label: 'Beta #1',
-							},
-						],
-					}
-				}
-				return { items: [] }
-			}
-			return {
-				items:
-					query.query === 'Alice'
-						? [
-								{
-									subjectKey: 'member:A',
-									label: `${query.locale === 'zh-TW' ? '愛麗絲' : 'Alice'} · ${principal.subject}`,
-								},
-							]
-						: [],
-				hint:
-					query.action?.action === 'report.export'
-						? query.locale === 'zh-TW'
-							? '選擇匯出主體'
-							: 'Choose the exporting subject'
-						: undefined,
-			}
+				}),
+				scopeCandidates(alphaRoomPerms.scopes.room, () => ({
+					items: [{ value: 'a-1', label: 'Alpha #1' }],
+				})),
+				scopeCandidates(betaRoomPerms.scopes.room, () => ({
+					items: [{ value: 'b-1', label: 'Beta #1' }],
+				})),
+			],
 		})
 	}
 }
@@ -256,7 +244,7 @@ it('searches authenticated candidates and applies their canonical subject and re
 			query: 'noncanonical',
 			limit: 10,
 		}),
-	).rejects.toThrow(/canonical decimal/)
+	).rejects.toThrow(/bigint/)
 	const [subject] = found.items
 	const [guildCandidate] = scope.items
 	if (subject?.kind !== 'subject' || guildCandidate?.kind !== 'scope')
@@ -444,7 +432,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	const registrationTranslations = translated
 	expect(await reports.can(rawContext)).toBe(true)
 	expect(translated).toBe(registrationTranslations)
-	const effective = await permissions.effectivePermissions({ context: rawContext, locale: 'zh-TW' })
+	const effective = await permissions.effectivePermissions(rawContext, { locale: 'zh-TW' })
 	expect(effective).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({ action: 'report.export', label: '匯出', description: '匯出報表' }),
@@ -600,7 +588,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 		enforced: false,
 		decision: { allowed: false, reason: 'undeclared' },
 	})
-	const effective = await permissions.effectivePermissions({ context })
+	const effective = await permissions.effectivePermissions(context)
 	expect(effective.map((entry) => entry.action)).toEqual(['report.read'])
 })
 
@@ -886,4 +874,66 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	const betaAfterClear = await api.listByScopeDto({ scopeId: betaScopeId, value: 'a-1' })
 	expect(alphaAfterClear.items).toEqual([])
 	expect(betaAfterClear.items).toHaveLength(1)
+})
+
+it('routes candidate queries only to matching handlers and supports Disposable cleanup', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		workbench: true,
+		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const [permissions] = await host.start([
+		Permissions.nodeAddress(),
+		AlphaRoomPlugin.nodeAddress(),
+		BetaRoomPlugin.nodeAddress(),
+	])
+	const calls: string[] = []
+	{
+		using _handle = permissions.registerCandidates({
+			subjects: () => {
+				calls.push('subjects')
+				return { items: [{ subjectKey: 'user:1', label: 'User One' }] }
+			},
+			scopes: [
+				scopeCandidates(alphaRoomPerms.scopes.room, () => {
+					calls.push('alpha')
+					return { items: [{ value: 'a-1', label: 'Alpha #1' }] }
+				}),
+				scopeCandidates(betaRoomPerms.scopes.room, () => {
+					calls.push('beta')
+					return { items: [{ value: 'b-1', label: 'Beta #1' }] }
+				}),
+			],
+		})
+		using session = await openPermissions(host, reader)
+		expect(await session.api.accessDto()).toEqual({ writable: true, candidates: true })
+		const alphaFound = await session.api.searchCandidatesDto({
+			kind: 'scope',
+			scopeId: alphaRoomPerms.scopes.room.scopeId,
+			query: '',
+			limit: 10,
+		})
+		expect(alphaFound.items).toEqual([
+			{
+				kind: 'scope',
+				scopeId: alphaRoomPerms.scopes.room.scopeId,
+				value: 'a-1',
+				label: 'Alpha #1',
+			},
+		])
+		expect(calls).toEqual(['alpha'])
+
+		const subjectFound = await session.api.searchCandidatesDto({
+			kind: 'subject',
+			query: '',
+			limit: 10,
+		})
+		expect(subjectFound.items).toEqual([
+			{ kind: 'subject', subjectKey: 'user:1', label: 'User One' },
+		])
+		expect(calls).toEqual(['alpha', 'subjects'])
+	}
+	// After `using` exits, candidate handle is disposed and Workbench reports no candidates.
+	using sessionAfter = await openPermissions(host, reader)
+	expect(await sessionAfter.api.accessDto()).toEqual({ writable: true })
 })

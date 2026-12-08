@@ -136,6 +136,7 @@ export type NormalizedChange =
 	| {
 			readonly kind: 'update-grant'
 			readonly grantId: number
+			readonly definitionKey?: string
 			readonly pattern?: string
 			readonly scope?: StoredScope
 			readonly effect?: PermissionEffect
@@ -207,17 +208,30 @@ export function normalizeChange(
 				expiresAt: change.expiresAt ?? null,
 			}
 		}
-		case 'update-grant':
-			assertFields(' kind grantId pattern selector effect expiresAt allowInactive ')
+		case 'update-grant': {
+			assertFields(' kind grantId pattern target selector effect expiresAt allowInactive ')
 			if (change.allowInactive !== undefined && typeof change.allowInactive !== 'boolean')
 				throw new InvalidPolicy(`${field}.allowInactive`, 'allowInactive must be a boolean')
+			const hasPattern = change.pattern !== undefined
+			const hasTarget = change.target !== undefined
+			if (hasPattern && hasTarget) {
+				throw new InvalidPolicy(`${field}.target`, 'Cannot combine pattern and target')
+			}
+			let pattern: string | undefined
+			let definitionKey: string | undefined
+			if (hasTarget) {
+				const resolved = policyField(`${field}.target`, () => parseGrantTarget(change.target!))
+				definitionKey = resolved.definitionKey
+				pattern = resolved.pattern
+			} else if (hasPattern) {
+				pattern = policyField(`${field}.pattern`, () => parsePattern(change.pattern))
+			}
 			return {
 				kind: change.kind,
 				grantId: policyField(`${field}.grantId`, () => integer(change.grantId, 'grantId', 1)),
 				allowInactive: change.allowInactive === true,
-				...(change.pattern !== undefined
-					? { pattern: policyField(`${field}.pattern`, () => parsePattern(change.pattern)) }
-					: {}),
+				...(definitionKey !== undefined ? { definitionKey } : {}),
+				...(pattern !== undefined ? { pattern } : {}),
 				...(change.selector !== undefined
 					? {
 							scope: policyField(`${field}.selector`, () =>
@@ -230,6 +244,7 @@ export function normalizeChange(
 					: {}),
 				...(change.expiresAt !== undefined ? { expiresAt: change.expiresAt } : {}),
 			}
+		}
 		case 'revoke-grant':
 			assertFields(' kind grantId ')
 			return {
@@ -698,6 +713,7 @@ export function resolveChanges(
 					index,
 					grantId: change.grantId,
 					allowInactive: change.allowInactive,
+					...(change.definitionKey !== undefined ? { definitionKey: change.definitionKey } : {}),
 					...(change.pattern !== undefined ? { pattern: change.pattern } : {}),
 					...(change.scope !== undefined ? { scope: change.scope } : {}),
 					...(change.effect !== undefined ? { effect: change.effect } : {}),

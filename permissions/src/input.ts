@@ -8,14 +8,13 @@ import {
 import { parseAction, parsePattern } from './catalog.ts'
 import type {
 	PermissionAddress,
+	PermissionContextInput,
 	PermissionEffect,
 	PermissionGrantTarget,
 	PermissionOwner,
-	PermissionRequest,
 	PermissionScopeFilter,
 	PermissionScopeInput,
 	PermissionScopeResource,
-	PermissionSubjectRequest,
 } from './contracts.ts'
 import type { RequestKeys } from './runtime.ts'
 
@@ -77,8 +76,31 @@ export function effect(value: unknown): PermissionEffect {
 	return value
 }
 
+export function optionalSignal(value: unknown): AbortSignal | undefined {
+	if (value === undefined) return undefined
+	if (!(value instanceof AbortSignal)) throw new TypeError('signal must be an AbortSignal')
+	return value
+}
+
 export function definitionKey(value: unknown): string {
-	return formatPluginDefinitionReference(parsePluginDefinitionAddress(value))
+	let raw = value
+	if (raw !== null && (typeof raw === 'object' || typeof raw === 'function')) {
+		if (typeof (raw as { address?: unknown }).address === 'function') {
+			raw = (raw as { address(): unknown }).address()
+		} else if ('definition' in raw) {
+			raw = (raw as { readonly definition: unknown }).definition
+		} else if (
+			'all' in raw &&
+			'actions' in raw &&
+			'scopes' in raw &&
+			typeof (raw as { all?: unknown }).all === 'object' &&
+			(raw as { all?: { definition?: unknown } }).all !== null &&
+			'definition' in (raw as { all: object }).all
+		) {
+			raw = (raw as { readonly all: { readonly definition: unknown } }).all.definition
+		}
+	}
+	return formatPluginDefinitionReference(parsePluginDefinitionAddress(raw))
 }
 
 export function permissionOwner(input: PermissionOwner): PermissionOwner {
@@ -131,20 +153,38 @@ export function resolveScopeFilter(
 	scopes: PermissionEngine.Scopes,
 	input: PermissionScopeFilter,
 ): PermissionScopeResource {
-	if ('scope' in input) {
-		if ('scopeId' in input || 'value' in input) {
-			throw new TypeError('scope cannot be combined with scopeId or value')
+	const hasScope = 'scope' in input && input.scope !== undefined
+	const hasScopeId = 'scopeId' in input && input.scopeId !== undefined
+	const hasKey = 'key' in input && input.key !== undefined
+	const hasDefinition = 'definition' in input && input.definition !== undefined
+	if (hasScope) {
+		if (hasScopeId || hasKey || hasDefinition || ('value' in input && input.value !== undefined)) {
+			throw new TypeError('scope cannot be combined with scopeId, definition, key, or value')
 		}
-		const probe = createContext('scope', { scopes: [input.scope] })
+		const probe = createContext('scope', { scopes: [input.scope!] })
 		scopes.contextValues(probe)
 		return scopes.resource(probe.toScopes()[0]!)
 	}
-	const { definition, key } = parseScopeId(input.scopeId)
-	return scopes.resource(
-		definition !== undefined
-			? { definition, key, value: input.value }
-			: { key, value: input.value },
-	)
+	if (hasScopeId) {
+		if (hasKey || hasDefinition) {
+			throw new TypeError('scopeId cannot be combined with definition or key')
+		}
+		const { definition, key } = parseScopeId(input.scopeId!)
+		return scopes.resource(
+			definition !== undefined
+				? { definition, key, value: input.value! }
+				: { key, value: input.value! },
+		)
+	}
+	if (hasKey) {
+		const resource = input as PermissionScopeResource
+		return scopes.resource(
+			resource.definition !== undefined
+				? { definition: resource.definition, key: resource.key, value: resource.value }
+				: { key: resource.key, value: resource.value },
+		)
+	}
+	throw new TypeError('Expected scope, scopeId and value, or key and value')
 }
 
 export function resolveActionAddress({ definition, action }: PermissionAddress): {
@@ -185,24 +225,25 @@ export function parseGrantTarget(target: PermissionGrantTarget): {
 
 export function decisionContext(
 	scopes: PermissionEngine.Scopes,
-	input: Perm.Context | PermissionSubjectRequest,
+	input: PermissionContextInput,
 ): Perm.Context {
 	if (isNativeContext(input)) return input
-	fields(input, ' subjectKey scopes signal ')
+	requirePlainObject(input, 'request')
+	const keys = Reflect.ownKeys(input)
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index]!
+		if (key !== 'subjectKey' && key !== 'scopes' && key !== 'signal') {
+			throw new TypeError(`Unexpected request field: ${String(key)}`)
+		}
+	}
 	const resources = normalizeScopeInputs(scopes, input.subjectKey, input.scopes)
 	return scopes.contextFromDto(input.subjectKey, resources, input.signal)
 }
 
-export function requestKeys(
+export function subjectContextKeys(
 	scopes: PermissionEngine.Scopes,
-	input: PermissionRequest,
+	input: PermissionContextInput,
 ): RequestKeys {
-	fields(input, ' subjectKey scopes context signal ')
-	if ('context' in input) {
-		if ('subjectKey' in input || 'scopes' in input || 'signal' in input)
-			throw new TypeError('context cannot be combined with subjectKey, scopes or signal')
-		return contextKeys(scopes, input.context!)
-	}
 	return contextKeys(scopes, decisionContext(scopes, input))
 }
 

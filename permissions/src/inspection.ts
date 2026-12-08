@@ -502,6 +502,7 @@ export function batchExplain(
 export function ownerPolicy(
 	runtime: PermissionRuntime,
 	owner: PermissionOwner,
+	signal?: AbortSignal,
 ): Promise<PermissionOwnerPolicy> {
 	return runtime.stable<PermissionOwnerPolicy>(async (stamp) => {
 		const { snapshot, policyRevision } = stamp
@@ -519,8 +520,10 @@ export function ownerPolicy(
 				}
 				return empty
 			}
-			const own = await runtime.read(stamp, () =>
-				runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),
+			const own = await runtime.read(
+				stamp,
+				() => runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),
+				signal,
 			)
 			let truncated =
 				own.directGrants.length > OWNER_POLICY_LIMIT || own.memberships.length > OWNER_POLICY_LIMIT
@@ -544,8 +547,10 @@ export function ownerPolicy(
 
 			let inheritedGrants: PermissionInheritedGrant[] = []
 			if (viaByAncestor.size > 0) {
-				const inherited = await runtime.read(stamp, () =>
-					runtime.store.readRolesGrants([...viaByAncestor.keys()], OWNER_POLICY_LIMIT + 1),
+				const inherited = await runtime.read(
+					stamp,
+					() => runtime.store.readRolesGrants([...viaByAncestor.keys()], OWNER_POLICY_LIMIT + 1),
+					signal,
 				)
 				if (inherited.grants.length > OWNER_POLICY_LIMIT) truncated = true
 				inheritedGrants = inherited.grants.slice(0, OWNER_POLICY_LIMIT).map((row) => {
@@ -571,8 +576,10 @@ export function ownerPolicy(
 		}
 
 		// Subject owner
-		const own = await runtime.read(stamp, () =>
-			runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),
+		const own = await runtime.read(
+			stamp,
+			() => runtime.store.readOwnerPolicyRows(storedOwner(owner), OWNER_POLICY_LIMIT + 1),
+			signal,
 		)
 		let truncated =
 			own.directGrants.length > OWNER_POLICY_LIMIT || own.memberships.length > OWNER_POLICY_LIMIT
@@ -593,8 +600,10 @@ export function ownerPolicy(
 		}
 		viaByRole.set(BASE_ROLE_ID, BASE_ROLE_ID)
 
-		const inherited = await runtime.read(stamp, () =>
-			runtime.store.readRolesGrants([...viaByRole.keys()], OWNER_POLICY_LIMIT + 1),
+		const inherited = await runtime.read(
+			stamp,
+			() => runtime.store.readRolesGrants([...viaByRole.keys()], OWNER_POLICY_LIMIT + 1),
+			signal,
 		)
 		if (inherited.grants.length > OWNER_POLICY_LIMIT) truncated = true
 		const inheritedGrants: PermissionInheritedGrant[] = inherited.grants
@@ -618,7 +627,7 @@ export function ownerPolicy(
 			childRoleIds: [],
 			truncated,
 		}
-	})
+	}, signal)
 }
 
 function traceSteps(

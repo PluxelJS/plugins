@@ -12,7 +12,7 @@ import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { afterEach, describe, expect, it } from 'vitest'
 import { extractFormFields } from 'valibot-form'
 import { buildEditableConfigPatch } from 'valibot-form/web'
-import { PackageManagerConfig, PackageManagerPlugin } from '../src/index.ts'
+import { PackageManagerConfig, PackageManagerPlugin, packageManagerCommands } from '../src/index.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 const roots: string[] = []
@@ -226,19 +226,13 @@ describe('PackageManagerPlugin', () => {
 		).toBe(true)
 
 		await expect(
-			host.commands.execute(
-				{ node: PackageManagerPlugin.nodeAddress(), name: 'package.install' },
-				{ specs: [] },
-			),
+			host.commands.execute(packageManagerCommands['package.install'], { specs: [] }),
 		).resolves.toMatchObject({
 			status: 'error',
-			error: { code: 'INPUT_VALIDATION', issues: expect.any(Array) },
+			error: { _tag: 'InputValidationError', issues: expect.any(Array) },
 		})
 		await expect(
-			host.commands.execute(
-				{ node: PackageManagerPlugin.nodeAddress(), name: 'package.confirm' },
-				{ planId: 'expired-plan' },
-			),
+			host.commands.execute(packageManagerCommands['package.confirm'], { planId: 'expired-plan' }),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {

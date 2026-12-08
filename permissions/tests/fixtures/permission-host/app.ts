@@ -5,10 +5,10 @@ import { createHost, defineHostApplication, type PluginHost } from '@pluxel/host
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { Permissions } from '@pluxel/plugin-permissions'
 import { commands, Commands } from '@pluxel/services/commands'
-import { bindCommandCaller, permissions } from '@pluxel/services/permissions'
+import { permissions, permContext } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
-import { Entrypoints, Reports, ReportStore } from './business.ts'
+import { Entrypoints, ProjectNotFound, reportCommands, Reports, ReportStore } from './business.ts'
 
 export default defineHostApplication(({ env }) => ({
 	plugins: [
@@ -58,22 +58,24 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	const { instance: endpoints } = await entry.sdk.plugin(Entrypoints.nodeAddress()).instance()
 	const catalog = host.ctx.service(Commands)
 	const session = 'session-user-42'
-	const target = { node: Reports.nodeAddress(), name: 'report.export' }
-	const forSession = (actor: string, channelId: bigint, signal?: AbortSignal) =>
-		bindCommandCaller(catalog, endpoints.contextForSession(actor, channelId, signal))
-	const inReports = forSession(session, 7n)
-	const exportReport = () => inReports(target, { project: endpoints.projectForChannel(7n) })
+	const report = reportCommands['report.export']
+	const contextFor = (actor: string, channelId: bigint, signal?: AbortSignal) =>
+		[permContext.of(endpoints.contextForSession(actor, channelId, signal))] as const
+	const context = contextFor(session, 7n)
+	const exportReport = () =>
+		catalog.execute(report, { project: endpoints.projectForChannel(7n) }, { context })
 	const command = (channelId: bigint, actor = session, signal?: AbortSignal, deadlineMs?: number) =>
-		forSession(actor, channelId, signal)(
-			target,
+		catalog.execute(
+			report,
 			{ project: endpoints.projectForChannel(channelId) },
-			{ deadlineMs },
+			{ context: contextFor(actor, channelId, signal), deadlineMs },
 		)
 	const exportFrom = async (
 		request: ReturnType<typeof endpoints.fromDiscord> | ReturnType<typeof command>,
 	) => {
 		const result = await request
-		return result.isOk() ? result.value : result.error.code
+		if (result.isErr()) return result.error._tag
+		return result.value
 	}
 	const allowed = await Promise.all([
 		exportFrom(endpoints.fromDiscord(session, 7n)),
@@ -93,7 +95,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 		exportFrom(endpoints.fromDiscord('session-user-99', 7n)),
 		exportFrom(command(7n, 'session-user-99')),
 	])
-	assert.deepEqual(denied, Array(5).fill('FORBIDDEN'))
+	assert.deepEqual(denied, Array(5).fill('ForbiddenError'))
 	const deniedReads = store.readCount() - 3
 	assert.equal(deniedReads, 0)
 
@@ -106,8 +108,8 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	await assert.rejects(endpoints.fromJob(7n, signal), (cause) => cause === cancellation)
 	const cancelled = await exportFrom(command(7n, session, signal))
 	const timeout = await exportFrom(command(7n, session, undefined, Date.now() - 1))
-	assert.equal(cancelled, 'ABORTED')
-	assert.equal(timeout, 'TIMEOUT')
+	assert.equal(cancelled, 'AbortedError')
+	assert.equal(timeout, 'TimeoutError')
 	const abortedReads = store.readCount() - 3
 	assert.equal(abortedReads, 0)
 
@@ -130,15 +132,21 @@ async function verify(host: PluginHost, code: ScriptCode) {
 		TypeError,
 	)
 
+	const missing = await catalog.execute(report, { project: 'absent' }, { context })
+	assert.ok(missing.isErr() && ProjectNotFound.is(missing.error))
+	const missingProject = missing.error.project
+	assert.equal(missingProject, 'absent')
+	assert.equal(store.readCount(), 4)
+
 	const revoked = await manage('revoke')
 	assert.equal(revoked.allowed, false)
 	assert.equal(revoked.policyRevision, granted.policyRevision + 1)
-	assert.equal(await exportFrom(exportReport()), 'FORBIDDEN')
+	assert.equal(await exportFrom(exportReport()), 'ForbiddenError')
 	await host.stopNode(Permissions.nodeAddress())
 	await assert.rejects(endpoints.fromDiscord(session, 7n), { code: 'NOT_READY' })
 	const unavailable = await exportFrom(exportReport())
-	assert.equal(unavailable, 'DEPENDENCY')
-	const unavailableReads = store.readCount() - 3
+	assert.equal(unavailable, 'DependencyError')
+	const unavailableReads = store.readCount() - 4
 	assert.equal(unavailableReads, 0)
 	return {
 		allowed,
@@ -146,6 +154,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 		cancelled,
 		timeout,
 		unavailable,
+		missingProject,
 		deniedReads,
 		abortedReads,
 		unavailableReads,

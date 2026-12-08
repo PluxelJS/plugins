@@ -141,7 +141,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		await expect(
 			packages.prepare({ specs: ['https://example.invalid/plugin.tgz'] }),
 		).rejects.toMatchObject({
-			commandFailure: { code: 'REJECTED', reason: 'prepare_failed' },
+			commandFailure: { _tag: 'CommandRejectedError', reason: 'prepare_failed' },
 		})
 		expect(await store.install([`${name}@1.0.0`])).toMatchObject({ ok: true })
 		const first = await store.snapshot()

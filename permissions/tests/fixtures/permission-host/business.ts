@@ -1,10 +1,16 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { Result } from '@pluxel/core/better-result'
+import { Result, TaggedError } from '@pluxel/core/better-result'
+import { ForbiddenError } from '@pluxel/commands'
 import { obj, Type } from '@pluxel/commands/typebox'
-import { Commands } from '@pluxel/services/commands'
-import { createContext, definePerm, Perm } from '@pluxel/services/permissions'
+import { Commands, defineCommands } from '@pluxel/services/commands'
+import { createContext, definePerm, Perm, permContext } from '@pluxel/services/permissions'
 
 const subject = definePerm.subject('discord', BigInt)
+
+export class ProjectNotFound extends TaggedError('ProjectNotFound')<{
+	readonly project: string
+	readonly message: string
+}> {}
 
 @Plugin()
 export class ReportStore extends BasePlugin {
@@ -29,39 +35,36 @@ export class Reports extends BasePlugin {
 		super()
 	}
 
-	private readonly exportReport = this.perm.protect({
-		action: this.actions['report.export-details'],
-		scope: { key: this.project, fromInput: 'project' },
-		execute: ({
-			project,
-		}: {
-			project: string
-		}): Result<readonly string[], { code: 'PROJECT_NOT_FOUND' }> => {
-			const details = this.store.readDetails(project)
-			return details === undefined ? Result.err({ code: 'PROJECT_NOT_FOUND' }) : Result.ok(details)
-		},
-	})
-
 	protected override init() {
-		this.ctx.service(Commands).register({
-			name: 'report.export',
-			description: 'Export the details for a project',
-			input: obj({ project: Type.String() }),
-			output: Type.Array(Type.String()),
-			operation: this.exportReport,
-			mapResult: (result) =>
-				result.mapError((error) => ({
-					code: 'REJECTED' as const,
-					reason: error.code,
-					message: 'Project was not found',
-				})),
-		})
+		this.ctx
+			.service(Commands)
+			.register(reportCommands['report.export'], ({ project }, ctx) =>
+				this.exportDetails(project, ctx.caller),
+			)
 	}
 
-	exportDetails(project: string, caller: Perm.Context) {
-		return this.exportReport.execute({ project }, caller)
+	async exportDetails(project: string, caller: Perm.Context) {
+		const allowed = await this.perm.can(
+			this.actions['report.export-details'],
+			caller.with(this.project, project),
+		)
+		if (!allowed) return Result.err(new ForbiddenError({ message: 'Permission denied' }))
+		const details = this.store.readDetails(project)
+		if (details === undefined)
+			return Result.err(new ProjectNotFound({ project, message: 'Project was not found' }))
+		return Result.ok(details)
 	}
 }
+
+export const reportCommands = defineCommands.plugin(Reports, {
+	'report.export': {
+		description: 'Export the details for a project',
+		input: obj({ project: Type.String() }),
+		output: Type.Array(Type.String()),
+		context: { caller: permContext },
+		errors: [ProjectNotFound],
+	},
+})
 
 export const reportPerms = definePerm.plugin(Reports, {
 	scopes: {

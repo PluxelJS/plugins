@@ -54,6 +54,7 @@
 	},
 	"dependencies": {
 		"@pnpm/napi": "catalog:prod",
+		"@sinclair/typebox": "catalog:prod",
 		"mdast-util-from-markdown": "catalog:prod",
 		"mdast-util-gfm": "catalog:prod",
 		"micromark-extension-gfm": "catalog:prod",

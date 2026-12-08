@@ -124,10 +124,11 @@ await using host = await runHostApplication('native/app.mjs', {
 	expect(standalone).toEqual(native)
 	expect(native).toEqual({
 		allowed: Array.from({ length: 3 }, () => ['sensitive report line']),
-		denied: Array(5).fill('FORBIDDEN'),
-		cancelled: 'ABORTED',
-		timeout: 'TIMEOUT',
-		unavailable: 'DEPENDENCY',
+		denied: Array(5).fill('ForbiddenError'),
+		cancelled: 'AbortedError',
+		timeout: 'TimeoutError',
+		unavailable: 'DependencyError',
+		missingProject: 'absent',
 		deniedReads: 0,
 		abortedReads: 0,
 		unavailableReads: 0,

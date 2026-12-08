@@ -1,8 +1,8 @@
 import type { Workbench } from '@pluxel/workbench'
 import { assertWorkbenchDto } from '@pluxel/workbench/server'
-import { Commands } from '@pluxel/services/commands'
+import { Commands, defineCommands } from '@pluxel/services/commands'
 import { resolve } from 'node:path'
-import { Result } from '@pluxel/commands'
+import { CommandRejectedError, Result } from '@pluxel/commands'
 import { Type, obj } from '@pluxel/commands/typebox'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import * as f from 'valibot-form'
@@ -142,43 +142,11 @@ export class PackageManagerPlugin extends BasePlugin {
 			if (this.store === store) this.store = undefined
 		})
 
-		const catalog = this.ctx.service(Commands)
-		catalog.register({
-			name: 'package.prepare',
-			description:
-				'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
-			input: mutationInput,
-			output: installPlan,
-			execute: async ({ specs }) => {
-				const prepared = await store.prepareInstall(specs)
-				if (prepared.ok === true) return Result.ok(prepared.plan)
-				return Result.err({
-					code: 'REJECTED',
-					reason: 'prepare_failed',
-					message: prepared.failed.map(({ input, message }) => input + ': ' + message).join('\n'),
-				})
-			},
-		})
-		catalog.register({
-			name: 'package.confirm',
-			description: 'Recheck the reviewed Host state and publish the prepared source entries.',
-			input: obj({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
-			output: confirmationReceipt,
-			execute: async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
-		})
-		catalog.register({
-			name: 'package.install',
-			description: 'Install plugin packages into the managed dynamic source project.',
-			input: mutationInput,
-			output: mutationReceipt,
-			execute: async ({ specs }) => Result.ok(await store.install(specs)),
-		})
-		catalog.register({
-			name: 'package.remove',
-			description: 'Remove plugin packages from the managed dynamic source project.',
-			input: mutationInput,
-			output: mutationReceipt,
-			execute: async ({ specs }) => Result.ok(await store.remove(specs)),
+		this.ctx.service(Commands).register(packageManagerCommands, {
+			'package.prepare': ({ specs }) => this.prepareCommand(specs),
+			'package.confirm': async ({ planId }) => Result.ok(await store.confirmInstall(planId)),
+			'package.install': async ({ specs }) => Result.ok(await store.install(specs)),
+			'package.remove': async ({ specs }) => Result.ok(await store.remove(specs)),
 		})
 		const open = () => new PackageManagerTarget(store)
 		this.ctx.service(WorkbenchRef)?.publish(PackageManagerWorkbench, {
@@ -231,11 +199,47 @@ export class PackageManagerPlugin extends BasePlugin {
 		return this.requireStore().remove(names, expectedRevision)
 	}
 
+	private async prepareCommand(specs: readonly string[]) {
+		const prepared = await this.prepareInstall(specs)
+		if (prepared.ok === false)
+			return Result.err(
+				new CommandRejectedError({
+					reason: 'prepare_failed',
+					message: prepared.failed.map(({ input, message }) => input + ': ' + message).join('\n'),
+				}),
+			)
+		return Result.ok(prepared.plan)
+	}
+
 	private requireStore(): ManagedPackageStore {
 		if (!this.store) throw new Error('PackageManagerPlugin is not running')
 		return this.store
 	}
 }
+
+export const packageManagerCommands = defineCommands.plugin(PackageManagerPlugin, {
+	'package.prepare': {
+		description:
+			'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
+		input: mutationInput,
+		output: installPlan,
+	},
+	'package.confirm': {
+		description: 'Recheck the reviewed Host state and publish the prepared source entries.',
+		input: obj({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
+		output: confirmationReceipt,
+	},
+	'package.install': {
+		description: 'Install plugin packages into the managed dynamic source project.',
+		input: mutationInput,
+		output: mutationReceipt,
+	},
+	'package.remove': {
+		description: 'Remove plugin packages from the managed dynamic source project.',
+		input: mutationInput,
+		output: mutationReceipt,
+	},
+})
 
 class PackageManagerTarget extends RpcTarget implements PackageManagerApi {
 	constructor(private readonly store: ManagedPackageStore) {

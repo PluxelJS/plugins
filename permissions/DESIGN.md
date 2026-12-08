@@ -36,7 +36,7 @@
 
 Owner 以全局永久、单键永久、带锚点的复合或临时记录、全局临时记录四个入口索引。成员索引采用相同路径。索引通过 Scope ordinal 直接查找 posting。锚点选择每个 term 中最大原子频率最低的 term，平手比较候选数和 Scope ordinal。一个锚点的所有候选值均进入 posting。每个 posting 只保留剩余 Scope 条件和期限。最多四个候选用数组比较，更多候选用 `Set`。
 
-可信会话、事件或作业以 `createContext(subjectKey, options?)` 构造原生身份。加入已登记的 Scope 后，维度句柄与裁决必须属于同一 Host。绑定只保存原生调用者。Host 每次合成调用、身份、期限和插件停止信号，保护操作以相同信号取得策略视图并按输入资源裁决，然后才进入业务实现。提供方通过 Scope 表读取原生维度值，为缓存之外的超大 Owner 查询才将事件编码为 DTO。永久授权和绑定可跳过时钟读取。主体直授已经裁决时，单动作检查立即返回。需要角色裁决时，按最高有效裁决等级归并该级的授权与拒绝。事件视图按等级绑定授权，单独永久角色可复用编译好的全局授权层，仅为包含期限的层保存期限数组。角色摘要按需构造并冻结角色投影。比较两个主体时，在同一次有效性检查中采用两个绑定较早的截止时间。
+可信会话、事件或作业以 `createContext(subjectKey, options?)` 构造原生身份。加入已登记的 Scope 后，维度句柄与裁决必须属于同一 Host。命令入口通过 `permContext.of(context)` 传入可信上下文，Host 每次合成调用、身份、期限和插件停止信号。业务方法用该上下文附加资源维度，通过 `Perm.can` 或 `Perm.access` 完成裁决后访问资源。提供方通过 Scope 表读取原生维度值，为缓存之外的超大 Owner 查询才将事件编码为 DTO。永久授权和绑定可跳过时钟读取。主体直授已经裁决时，单动作检查立即返回。需要角色裁决时，按最高有效裁决等级归并该级的授权与拒绝。事件视图按等级绑定授权，单独永久角色可复用编译好的全局授权层，仅为包含期限的层保存期限数组。角色摘要按需构造并冻结角色投影。比较两个主体时，在同一次有效性检查中采用两个绑定较早的截止时间。
 
 位容器按非零 word 数和跨度采用空值、对象内联、连续交错数组或有序稀疏数组。稠密条件为 `2 * span <= 3 * count`。小稀疏采用线性查找，其余二分。归并时分别保留允许位、拒绝位和已裁决位。事件视图同步复用同一策略版本。Host 检查运行代、目录与截止时间并处理批量句柄，提供方报告策略发布是否仍然有效。视图通过动作 `ordinal` 直接 O(1) 定位槽位与位偏移；没有适用授权层时直接采用动作的默认许可，导出完整位图时复制默认位。存在授权层时提供方优先内联缓存前两个 word，跨更多 word 时按 word 序号延迟建稠密数组缓存。
 
@@ -72,6 +72,6 @@ Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workb
 
 ## 验证入口
 
-内核测试将位图裁决（含多级 DAG 继承）与按名称扫描的结果对照。存储和 Host 测试覆盖写入、原子批次、继承与环检测、隔离、到期与恢复，交付用例在 modules 和 standalone 中以同一身份从业务方法、作业和按节点定位的命令执行裁决。[内核 Oracle](tests/engine.test.ts) · [SQLite 和 D1](tests/storage.test.ts) · [隔离 Host](tests/permissions.test.ts) · [应用制品](tests/host-delivery.test.ts) · [Workbench RPC](tests/workbench.test.ts) · [Workbench UI 与暂存引擎](tests/workbench-ui.test.tsx)
+内核测试将位图裁决（含多级 DAG 继承）与按名称扫描的结果对照。存储和 Host 测试覆盖写入、原子批次、继承与环检测、隔离、到期与恢复，交付用例在 modules 和 standalone 中验证业务方法、作业和静态命令使用同一身份裁决。[内核 Oracle](tests/engine.test.ts) · [SQLite 和 D1](tests/storage.test.ts) · [隔离 Host](tests/permissions.test.ts) · [应用制品](tests/host-delivery.test.ts) · [Workbench RPC](tests/workbench.test.ts) · [Workbench UI 与暂存引擎](tests/workbench-ui.test.tsx)
 
 从工作区根目录运行 `vp run @pluxel/plugin-permissions#bench`。Vitest 用 Tinybench 测量业务句柄、管理地址、目录发布和策略内核。`PERMISSION_BENCH` 以 ns/op 输出，`checkMany(16)` 的一次操作包含整批 16 项。[基准用例](bench)

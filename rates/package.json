@@ -43,6 +43,7 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"@noble/hashes": "catalog:prod",
 		"valibot": "catalog:validation"
 	},
 	"devDependencies": {

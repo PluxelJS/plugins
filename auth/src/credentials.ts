@@ -59,15 +59,23 @@ export const AuthVaultSchema = v.object({
 				type: v.literal('local-account'),
 				username: v.string(),
 				normalizedUsername: v.string(),
-				password: v.object({
-					algorithm: v.literal('scrypt'),
-					n: v.number(),
-					r: v.number(),
-					p: v.number(),
-					keyLength: v.number(),
-					salt: v.string(),
-					hash: v.string(),
-				}),
+				password: v.variant('algorithm', [
+					v.object({
+						algorithm: v.literal('pbkdf2-sha256'),
+						iterations: v.number(),
+						salt: v.string(),
+						hash: v.string(),
+					}),
+					v.object({
+						algorithm: v.literal('scrypt'),
+						n: v.number(),
+						r: v.number(),
+						p: v.number(),
+						keyLength: v.number(),
+						salt: v.string(),
+						hash: v.string(),
+					}),
+				]),
 				totp: v.optional(
 					v.object({
 						algorithm: v.literal('sha1'),

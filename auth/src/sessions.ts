@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { digestToken, randomToken, utf8 } from './crypto.ts'
 import type {
 	ManagementAccessMethod,
 	ManagementAccessPrincipal,
@@ -26,13 +26,9 @@ type PendingCommit = Readonly<{
 	expiresAt: number
 }>
 
-function tokenDigest(token: string): string {
-	return createHash('sha256').update(token).digest('base64url')
-}
-
 export function readCookie(request: Request, name: string): string | undefined {
 	const header = request.headers.get('cookie')
-	if (!header || Buffer.byteLength(header) > MAX_COOKIE_HEADER_BYTES) return undefined
+	if (!header || utf8.encode(header).byteLength > MAX_COOKIE_HEADER_BYTES) return undefined
 	for (const part of header.split(';')) {
 		const separator = part.indexOf('=')
 		if (separator < 0 || part.slice(0, separator).trim() !== name) continue
@@ -92,7 +88,7 @@ export class SessionStore {
 	commit(ticket: string, secure: boolean, now: number = Date.now()): string | undefined {
 		this.prune(now)
 		if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) return undefined
-		const key = tokenDigest(ticket)
+		const key = digestToken(ticket)
 		const pending = this.pendingCommits.get(key)
 		if (!pending || pending.secure !== secure || pending.expiresAt <= now) return undefined
 		this.pendingCommits.delete(key)
@@ -101,7 +97,7 @@ export class SessionStore {
 
 	revokeCommit(ticket: string): void {
 		if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) return
-		this.deleteCommit(tokenDigest(ticket))
+		this.deleteCommit(digestToken(ticket))
 	}
 
 	issueLogout(
@@ -136,7 +132,7 @@ export class SessionStore {
 		for (const candidate of candidates) {
 			const token = candidate.token
 			if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) continue
-			const sessionKey = tokenDigest(token)
+			const sessionKey = digestToken(token)
 			const session = this.sessions.get(sessionKey)
 			if (!session || session.localOnly !== candidate.localOnly) continue
 			this.sessions.delete(sessionKey)
@@ -167,8 +163,8 @@ export class SessionStore {
 		secure: boolean,
 		now: number,
 	): Readonly<{ cookie: string; sessionKey: string }> {
-		const token = randomBytes(32).toString('base64url')
-		const sessionKey = tokenDigest(token)
+		const token = randomToken()
+		const sessionKey = digestToken(token)
 		this.sessions.set(
 			sessionKey,
 			Object.freeze({ principal, method, localOnly: !secure, expiresAt: now + SESSION_TTL_MS }),
@@ -196,7 +192,7 @@ export class SessionStore {
 		for (const candidate of candidates) {
 			const token = candidate.token
 			if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) continue
-			const key = tokenDigest(token)
+			const key = digestToken(token)
 			const session = this.sessions.get(key)
 			if (!session || session.localOnly !== candidate.localOnly) continue
 			if (session.expiresAt <= now || session.method !== method) {
@@ -210,10 +206,10 @@ export class SessionStore {
 
 	revoke(request: Request, allowLocalCookie: boolean = false): void {
 		const secureToken = readCookie(request, SECURE_SESSION_COOKIE)
-		if (secureToken) this.sessions.delete(tokenDigest(secureToken))
+		if (secureToken) this.sessions.delete(digestToken(secureToken))
 		if (allowLocalCookie) {
 			const localToken = readCookie(request, LOCAL_SESSION_COOKIE)
-			if (localToken) this.sessions.delete(tokenDigest(localToken))
+			if (localToken) this.sessions.delete(digestToken(localToken))
 		}
 	}
 
@@ -253,10 +249,10 @@ export class SessionStore {
 			if (!oldest) break
 			this.deleteCommit(oldest)
 		}
-		const ticket = randomBytes(32).toString('base64url')
+		const ticket = randomToken()
 		const expiresAt = now + COMMIT_TTL_MS
 		this.pendingCommits.set(
-			tokenDigest(ticket),
+			digestToken(ticket),
 			Object.freeze({ cookie, secure, expiresAt, ...(sessionKey ? { sessionKey } : {}) }),
 		)
 		return Object.freeze({ ticket, expiresAt })

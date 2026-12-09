@@ -49,6 +49,7 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"@noble/hashes": "catalog:prod",
 		"jose": "catalog:prod",
 		"valibot": "catalog:validation",
 		"valibot-form": "workspace:^"

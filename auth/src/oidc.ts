@@ -1,9 +1,16 @@
 import type { ConfigSnapshot } from '@pluxel/core'
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from 'jose'
 import type { ManagementAccessPrincipal } from '@pluxel/services/management/access'
 import type { OidcAuthMode } from './config.ts'
 import { readCookie } from './sessions.ts'
+import {
+	encodeBase64,
+	encodeBase64Url,
+	equalBytes,
+	randomToken,
+	readBoundedText,
+	utf8,
+} from './crypto.ts'
 
 const STATE_COOKIE = '__Secure-pluxel_admin_oidc_state'
 const MAX_PENDING = 128
@@ -30,18 +37,17 @@ export type OidcCallbackResult =
 	| Readonly<{ ok: true; principal: ManagementAccessPrincipal; returnTo: string }>
 	| Readonly<{ ok: false; reason: 'unavailable' | 'invalid_credentials' }>
 
-function randomToken(bytes: number = 32): string {
-	return randomBytes(bytes).toString('base64url')
+async function sha256(value: string): Promise<Uint8Array<ArrayBuffer>> {
+	return new Uint8Array(await crypto.subtle.digest('SHA-256', utf8.encode(value)))
 }
 
-function digest(value: string): string {
-	return createHash('sha256').update(value).digest('base64url')
+async function digest(value: string): Promise<string> {
+	return encodeBase64Url(await sha256(value))
 }
 
-function equalText(left: string, right: string): boolean {
-	const a = createHash('sha256').update(left).digest()
-	const b = createHash('sha256').update(right).digest()
-	return timingSafeEqual(a, b)
+async function equalText(left: string, right: string): Promise<boolean> {
+	const [a, b] = await Promise.all([sha256(left), sha256(right)])
+	return equalBytes(a, b)
 }
 
 function endpoint(value: unknown): string | undefined {
@@ -60,34 +66,10 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
 	const declared = Number(response.headers.get('content-length'))
 	if (Number.isFinite(declared) && declared > MAX_JSON_BYTES) throw new Error('Response too large')
 	const text = await readBoundedText(response.body, MAX_JSON_BYTES)
+	if (text === undefined) throw new Error('Missing or oversized response body')
 	const value = JSON.parse(text) as unknown
 	if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid JSON')
 	return value as Record<string, unknown>
-}
-
-async function readBoundedText(
-	body: ReadableStream<Uint8Array> | null,
-	maxBytes: number,
-): Promise<string> {
-	if (!body) throw new Error('Missing response body')
-	const reader = body.getReader()
-	const chunks: Buffer[] = []
-	let bytes = 0
-	try {
-		while (true) {
-			const chunk = await reader.read()
-			if (chunk.done) break
-			bytes += chunk.value.byteLength
-			if (bytes > maxBytes) {
-				await reader.cancel('Response too large')
-				throw new Error('Response too large')
-			}
-			chunks.push(Buffer.from(chunk.value))
-		}
-	} finally {
-		reader.releaseLock()
-	}
-	return Buffer.concat(chunks, bytes).toString('utf8')
 }
 
 function networkSignal(signal?: AbortSignal): AbortSignal {
@@ -115,7 +97,10 @@ function claimsAllowed(
 	return true
 }
 
-function principal(payload: JWTPayload, issuer: string): ManagementAccessPrincipal | undefined {
+async function principal(
+	payload: JWTPayload,
+	issuer: string,
+): Promise<ManagementAccessPrincipal | undefined> {
 	if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 1_024) {
 		return undefined
 	}
@@ -123,8 +108,9 @@ function principal(payload: JWTPayload, issuer: string): ManagementAccessPrincip
 		(value): value is string =>
 			typeof value === 'string' && value.length > 0 && value.length <= 256,
 	)
+	const [issuerDigest, subjectDigest] = await Promise.all([digest(issuer), digest(payload.sub)])
 	return Object.freeze({
-		subject: `oidc:${digest(issuer)}:${digest(payload.sub)}`,
+		subject: `oidc:${issuerDigest}:${subjectDigest}`,
 		...(displayName ? { displayName } : {}),
 	})
 }
@@ -165,11 +151,11 @@ export class OidcClient {
 		if (
 			!/^[A-Za-z0-9_-]{43}$/.test(state) ||
 			!/^[A-Za-z0-9_-]{43}$/.test(stateCookie) ||
-			!equalText(state, stateCookie)
+			!(await equalText(state, stateCookie))
 		) {
 			return { ok: false, reason: 'invalid_credentials' }
 		}
-		const key = digest(state)
+		const key = await digest(state)
 		const pending = this.pending.get(key)
 		this.pending.delete(key)
 		if (!pending || pending.expiresAt <= Date.now()) {
@@ -198,7 +184,7 @@ export class OidcClient {
 				if (!secret) return { ok: false, reason: 'unavailable' }
 				headers.set(
 					'authorization',
-					`Basic ${Buffer.from(`${this.config.clientId}:${secret}`).toString('base64')}`,
+					`Basic ${encodeBase64(utf8.encode(`${this.config.clientId}:${secret}`))}`,
 				)
 			}
 			const response = await fetch(discovery.tokenEndpoint, {
@@ -224,13 +210,13 @@ export class OidcClient {
 			})
 			if (
 				typeof verified.payload.nonce !== 'string' ||
-				!equalText(verified.payload.nonce, pending.nonce) ||
+				!(await equalText(verified.payload.nonce, pending.nonce)) ||
 				!authorizedPartyAllowed(verified.payload, this.config.clientId) ||
 				!claimsAllowed(verified.payload, this.config.requiredClaims)
 			) {
 				return { ok: false, reason: 'invalid_credentials' }
 			}
-			const identity = principal(verified.payload, this.config.issuer)
+			const identity = await principal(verified.payload, this.config.issuer)
 			return identity
 				? { ok: true, principal: identity, returnTo: pending.returnTo }
 				: { ok: false, reason: 'invalid_credentials' }
@@ -251,20 +237,20 @@ export class OidcClient {
 
 	private async startAuthorization(request: Request, returnTo: string): Promise<Response> {
 		const discovery = await this.discovery(request.signal)
+		const state = randomToken()
+		const verifier = randomToken()
+		const nonce = randomToken()
+		const [stateKey, challenge] = await Promise.all([digest(state), digest(verifier)])
 		this.prunePending()
 		while (this.pending.size >= MAX_PENDING) {
 			const oldest = this.pending.keys().next().value as string | undefined
 			if (!oldest) break
 			this.pending.delete(oldest)
 		}
-		const state = randomToken()
-		const verifier = randomToken()
-		const nonce = randomToken()
 		this.pending.set(
-			digest(state),
+			stateKey,
 			Object.freeze({ verifier, nonce, returnTo, expiresAt: Date.now() + PENDING_TTL_MS }),
 		)
-		const challenge = createHash('sha256').update(verifier).digest('base64url')
 		const location = new URL(discovery.authorizationEndpoint)
 		for (const [name, value] of Object.entries({
 			client_id: this.config.clientId,

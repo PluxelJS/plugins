@@ -71,7 +71,9 @@ mode/readiness UI and mutation authority. The simpler password and client-secret
 
 ## Credential and lifecycle rules
 
-Vault records remain versioned `management-account-v1` and `oidc-client-secret-v1` values. Password verification uses bounded async scrypt. TOTP verification serializes record mutation and persists `lastAcceptedCounter` before success. OIDC uses Authorization Code + PKCE with bounded discovery/token/JWKS IO.
+Vault records remain versioned `management-account-v1` and `oidc-client-secret-v1` values. New passwords use bounded WebCrypto PBKDF2-HMAC-SHA256 with 600,000 iterations and a 16-byte random salt. Records select the verifier by `algorithm`. Node can still verify the fixed-cost legacy scrypt record with its native implementation. Provision PBKDF2 credentials before moving an account to an engine without native scrypt.
+
+TOTP uses WebCrypto HMAC and commits `lastAcceptedCounter` before reporting success. OIDC uses Authorization Code + PKCE with bounded discovery/token/JWKS IO. In-memory session and commit mutations compute their SHA-256 keys synchronously to keep one-use operations atomic.
 
 Credential provisioning remains a transport-free domain service behind the setup target, with password setup, bounded TOTP
 enrollment/confirmation and confidential client-secret mutation. Without the setup View, deployments use public OIDC, bind credentials with the root-exported `AuthVaultSchema`, or reuse a provisioned writable Vault. `AuthConfig` remains the non-secret configuration authority. Bound records replace complete Vault records and are read-only; TOTP accounts require a writable store because verification commits the replay counter. The available services and artifacts determine this capability, not the headless build label.

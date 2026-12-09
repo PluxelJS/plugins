@@ -1,16 +1,24 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { decodeBase64Url, encodeBase64Url, equalBytes, randomToken, utf8 } from './crypto.ts'
 
+const PBKDF2_ITERATIONS = 600_000
 const SCRYPT_N = 32_768
 const SCRYPT_R = 8
 const SCRYPT_P = 1
-const SCRYPT_KEY_LENGTH = 32
+const KEY_LENGTH = 32
 const SCRYPT_MAX_MEMORY = 64 * 1024 * 1024
 const SALT_BYTES = 16
 const MAX_PASSWORD_BYTES = 1_024
 const MAX_ACTIVE_HASHES = 4
 const MAX_QUEUED_HASHES = 32
 
-export type PasswordRecord = Readonly<{
+type Pbkdf2Record = Readonly<{
+	algorithm: 'pbkdf2-sha256'
+	iterations: number
+	salt: string
+	hash: string
+}>
+
+type ScryptRecord = Readonly<{
 	algorithm: 'scrypt'
 	n: number
 	r: number
@@ -19,6 +27,8 @@ export type PasswordRecord = Readonly<{
 	salt: string
 	hash: string
 }>
+
+export type PasswordRecord = Pbkdf2Record | ScryptRecord
 
 export class PasswordInputError extends Error {
 	override name = 'PasswordInputError'
@@ -68,112 +78,121 @@ class HashAdmission {
 
 const admission = new HashAdmission()
 
-function passwordBytes(password: string): Buffer {
+function passwordBytes(password: string): Uint8Array<ArrayBuffer> {
 	if (typeof password !== 'string') throw new PasswordInputError('Password must be a string')
-	const bytes = Buffer.from(password, 'utf8')
+	const bytes = utf8.encode(password)
 	if (bytes.length === 0 || bytes.length > MAX_PASSWORD_BYTES) {
 		throw new PasswordInputError('Password length is outside the supported range')
 	}
 	return bytes
 }
 
-function derive(password: Buffer, record: PasswordRecord): Promise<Buffer> {
-	return admission.run(
-		() =>
-			new Promise<Buffer>((resolve, reject) => {
+function derive(password: Uint8Array<ArrayBuffer>, record: PasswordRecord): Promise<Uint8Array> {
+	return admission.run(async () => {
+		const salt = decodeBase64Url(record.salt)
+		if (record.algorithm === 'scrypt') {
+			// Legacy Node Vault records keep their verifier. Reprovision the account
+			// with PBKDF2 before moving a Vault to an engine without native scrypt.
+			const scrypt = globalThis.process?.getBuiltinModule?.('node:crypto')?.scrypt
+			if (!scrypt) throw new Error('Legacy password credentials require native scrypt.')
+			return new Promise<Uint8Array>((resolve, reject) => {
 				scrypt(
 					password,
-					Buffer.from(record.salt, 'base64url'),
-					record.keyLength,
+					salt,
+					KEY_LENGTH,
 					{
-						N: record.n,
-						r: record.r,
-						p: record.p,
+						N: SCRYPT_N,
+						r: SCRYPT_R,
+						p: SCRYPT_P,
 						maxmem: SCRYPT_MAX_MEMORY,
 					},
 					(error, key) => {
 						if (error) reject(error)
-						else resolve(Buffer.from(key))
+						else resolve(key)
 					},
 				)
-			}),
-	)
+			})
+		}
+		const key = await crypto.subtle.importKey('raw', password, 'PBKDF2', false, ['deriveBits'])
+		return new Uint8Array(
+			await crypto.subtle.deriveBits(
+				{
+					name: 'PBKDF2',
+					hash: 'SHA-256',
+					iterations: PBKDF2_ITERATIONS,
+					salt,
+				},
+				key,
+				KEY_LENGTH * 8,
+			),
+		)
+	})
 }
 
-export async function hashPassword(password: string): Promise<PasswordRecord> {
+export async function hashPassword(password: string): Promise<Pbkdf2Record> {
 	if (password.length < 12)
 		throw new PasswordInputError('Password must contain at least 12 characters')
 	const bytes = passwordBytes(password)
-	const record: PasswordRecord = {
-		algorithm: 'scrypt',
-		n: SCRYPT_N,
-		r: SCRYPT_R,
-		p: SCRYPT_P,
-		keyLength: SCRYPT_KEY_LENGTH,
-		salt: randomBytes(SALT_BYTES).toString('base64url'),
+	const record: Pbkdf2Record = {
+		algorithm: 'pbkdf2-sha256',
+		iterations: PBKDF2_ITERATIONS,
+		salt: randomToken(SALT_BYTES),
 		hash: '',
 	}
 	const hash = await derive(bytes, record)
-	return Object.freeze({ ...record, hash: hash.toString('base64url') })
+	return Object.freeze({ ...record, hash: encodeBase64Url(hash) })
 }
 
 export async function verifyPassword(password: string, record: PasswordRecord): Promise<boolean> {
-	let bytes: Buffer
+	const parsed = parsePasswordRecord(record)
+	if (!parsed) return false
+	let bytes: Uint8Array<ArrayBuffer>
 	try {
 		bytes = passwordBytes(password)
 	} catch {
 		return false
 	}
-	const expected = Buffer.from(record.hash, 'base64url')
-	const actual = await derive(bytes, record)
-	return expected.length === actual.length && timingSafeEqual(expected, actual)
+	const actual = await derive(bytes, parsed)
+	return equalBytes(decodeBase64Url(parsed.hash), actual)
 }
 
 export function parsePasswordRecord(value: unknown): PasswordRecord | undefined {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-	const record = value as Partial<Record<keyof PasswordRecord, unknown>>
+	const { algorithm, iterations, n, r, p, keyLength, salt, hash } = value as Record<string, unknown>
+	if (!validBase64Url(salt, SALT_BYTES) || !validBase64Url(hash, KEY_LENGTH)) return undefined
+	if (algorithm === 'pbkdf2-sha256' && iterations === PBKDF2_ITERATIONS)
+		return Object.freeze({ algorithm, iterations, salt, hash })
 	if (
-		record.algorithm !== 'scrypt' ||
-		record.n !== SCRYPT_N ||
-		record.r !== SCRYPT_R ||
-		record.p !== SCRYPT_P ||
-		record.keyLength !== SCRYPT_KEY_LENGTH ||
-		typeof record.salt !== 'string' ||
-		typeof record.hash !== 'string'
-	) {
+		algorithm !== 'scrypt' ||
+		n !== SCRYPT_N ||
+		r !== SCRYPT_R ||
+		p !== SCRYPT_P ||
+		keyLength !== KEY_LENGTH
+	)
 		return undefined
-	}
-	if (!/^[A-Za-z0-9_-]{22}$/.test(record.salt) || !/^[A-Za-z0-9_-]{43}$/.test(record.hash)) {
-		return undefined
-	}
-	const salt = Buffer.from(record.salt, 'base64url')
-	const hash = Buffer.from(record.hash, 'base64url')
-	if (
-		salt.length !== SALT_BYTES ||
-		hash.length !== SCRYPT_KEY_LENGTH ||
-		salt.toString('base64url') !== record.salt ||
-		hash.toString('base64url') !== record.hash
-	) {
-		return undefined
-	}
 	return Object.freeze({
 		algorithm: 'scrypt',
 		n: SCRYPT_N,
 		r: SCRYPT_R,
 		p: SCRYPT_P,
-		keyLength: SCRYPT_KEY_LENGTH,
-		salt: record.salt,
-		hash: record.hash,
+		keyLength: KEY_LENGTH,
+		salt,
+		hash,
 	})
+}
+
+function validBase64Url(value: unknown, size: number): value is string {
+	if (
+		typeof value !== 'string' ||
+		value.length !== Math.ceil((size * 4) / 3) ||
+		!/^[\w-]+$/.test(value)
+	)
+		return false
+	const bytes = decodeBase64Url(value)
+	return bytes.length === size && encodeBase64Url(bytes) === value
 }
 
 export function normalizeUsername(value: string): string | undefined {
 	const normalized = value.trim().toLowerCase()
 	return /^[a-z0-9][a-z0-9._@-]{0,63}$/.test(normalized) ? normalized : undefined
-}
-
-export function usernameMatches(candidate: string, expected: string): boolean {
-	const left = createHash('sha256').update(candidate).digest()
-	const right = createHash('sha256').update(expected).digest()
-	return timingSafeEqual(left, right)
 }

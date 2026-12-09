@@ -82,7 +82,7 @@ describe('Auth Workbench credential setup', () => {
 			await expect(
 				opened.api.confirmTotpDto({
 					enrollmentId: enrollment.enrollment.id,
-					code: generateTotpForTesting(enrollment.enrollment.secret),
+					code: await generateTotpForTesting(enrollment.enrollment.secret),
 				}),
 			).resolves.toEqual({
 				ok: true,

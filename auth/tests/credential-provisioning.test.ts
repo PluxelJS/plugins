@@ -99,7 +99,7 @@ describe('transport-free credential provisioning', () => {
 		await expect(
 			provisioning.confirmTotp({
 				enrollmentId: started.enrollment.id,
-				code: generateTotpForTesting(started.enrollment.secret),
+				code: await generateTotpForTesting(started.enrollment.secret),
 			}),
 		).resolves.toEqual({ ok: true })
 		expect(saveAccount).toHaveBeenCalledWith(

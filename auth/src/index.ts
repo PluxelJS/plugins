@@ -383,8 +383,8 @@ export class AuthPlugin extends BasePlugin {
 			try {
 				const current = this.account
 				if (current !== expected || !current.totp) return false
-				const counter = verifyTotp(token, current.totp)
-				if (counter === undefined) return false
+				const counter = await verifyTotp(token, current.totp)
+				if (counter === undefined || !this.active || this.account !== current) return false
 				const store = this.store
 				if (!store) return false
 				await store.saveAccount({

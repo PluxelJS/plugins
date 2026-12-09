@@ -34,6 +34,42 @@ it('checks the production root, host peer range, and subpath-only packages witho
 		expect(inspectPluginManifest(fields)).toMatchObject({ ok: false })
 })
 
+it('applies the same Node target preflight to registry metadata and installed package bytes', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'pluxel-package-targets-'))
+	try {
+		const manifest = {
+			name: 'fixture-targets',
+			peerDependencies: { '@pluxel/core': '*' },
+			exports: './entry.mjs',
+		}
+		await writeFile(join(root, 'entry.mjs'), 'throw new Error("must not execute")')
+		for (const targets of [
+			undefined,
+			['node', 'embedded'],
+			['cloudflare'],
+			[],
+			['node', 'node'],
+			['deno'],
+			null,
+		]) {
+			const candidate = { ...manifest, pluxel: { targets } }
+			await writeFile(join(root, 'package.json'), JSON.stringify(candidate))
+			if (targets === undefined || targets?.includes('embedded')) {
+				expect(inspectPluginManifest(candidate)).toMatchObject({ ok: true })
+				await expect(checkInstalledPlugin(root, manifest.name)).resolves.toBeUndefined()
+			} else {
+				expect(inspectPluginManifest(candidate)).toMatchObject({
+					ok: false,
+					reason: expect.stringContaining('pluxel.targets'),
+				})
+				await expect(checkInstalledPlugin(root, manifest.name)).rejects.toThrow('pluxel.targets')
+			}
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+})
+
 it('searches a configured scope on the server and returns only public candidate fields', async () => {
 	let url = '',
 		authorization = ''

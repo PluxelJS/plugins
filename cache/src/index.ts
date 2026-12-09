@@ -9,7 +9,8 @@ import {
 	BasePlugin,
 	Plugin,
 } from '@pluxel/core'
-import { createHash } from 'node:crypto'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { deserialize, serialize } from 'node:v8'
 import { waitFor } from '@pluxel/async/wait'
 import { singleflight, type Singleflight } from '@pluxel/async/singleflight'
@@ -1835,9 +1836,7 @@ function assertBackendValue(value: unknown): void {
 }
 
 function ownerAddressDigest(address: PluginNodeAddress): string {
-	return createHash('sha256')
-		.update(encodePluginNodeAddressBytes(parsePluginNodeAddress(address)))
-		.digest('hex')
+	return bytesToHex(sha256(encodePluginNodeAddressBytes(parsePluginNodeAddress(address))))
 }
 
 function readStoredCacheEntry<V>(

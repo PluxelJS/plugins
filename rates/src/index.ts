@@ -8,7 +8,8 @@ import {
 	pluginNodeAddressEqual,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import { createHash } from 'node:crypto'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import * as v from 'valibot'
 import { RatesBackend, type RatesBackendConsumeRequest } from './backend.ts'
 import {
@@ -396,9 +397,7 @@ function ownerAddressesEqual(
 }
 
 function ownerAddressDigest(address: PluginNodeAddress): string {
-	return createHash('sha256')
-		.update(encodePluginNodeAddressBytes(parsePluginNodeAddress(address)))
-		.digest('hex')
+	return bytesToHex(sha256(encodePluginNodeAddressBytes(parsePluginNodeAddress(address))))
 }
 
 function validateBackendDecision(

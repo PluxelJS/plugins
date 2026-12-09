@@ -1,4 +1,5 @@
 import { SessionStore } from './sessions.ts'
+import { readBoundedText } from './crypto.ts'
 
 const MAX_BODY_BYTES = 1_024
 
@@ -29,26 +30,10 @@ async function readTicket(request: Request): Promise<string | undefined> {
 	}
 	const declared = Number(request.headers.get('content-length'))
 	if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return undefined
-	if (!request.body) return undefined
-	const reader = request.body.getReader()
-	const chunks: Buffer[] = []
-	let size = 0
+	const text = await readBoundedText(request.body, MAX_BODY_BYTES)
+	if (text === undefined) return undefined
 	try {
-		while (true) {
-			const chunk = await reader.read()
-			if (chunk.done) break
-			size += chunk.value.byteLength
-			if (size > MAX_BODY_BYTES) {
-				await reader.cancel('Cookie commit body too large')
-				return undefined
-			}
-			chunks.push(Buffer.from(chunk.value))
-		}
-	} finally {
-		reader.releaseLock()
-	}
-	try {
-		const value = JSON.parse(Buffer.concat(chunks, size).toString('utf8')) as unknown
+		const value = JSON.parse(text) as unknown
 		if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
 		const record = value as Record<string, unknown>
 		const keys = Object.keys(record)

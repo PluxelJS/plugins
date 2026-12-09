@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { equalBytes, utf8 } from './crypto.ts'
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 const SECRET_BYTES = 20
@@ -29,7 +29,7 @@ function encodeBase32(bytes: Uint8Array): string {
 	return output
 }
 
-function decodeBase32(input: string): Buffer | undefined {
+function decodeBase32(input: string): Uint8Array<ArrayBuffer> | undefined {
 	if (!/^[A-Z2-7]{32}$/.test(input)) return undefined
 	let bits = 0
 	let value = 0
@@ -44,13 +44,17 @@ function decodeBase32(input: string): Buffer | undefined {
 			bits -= 8
 		}
 	}
-	return output.length === SECRET_BYTES ? Buffer.from(output) : undefined
+	return output.length === SECRET_BYTES ? new Uint8Array(output) : undefined
 }
 
-function tokenAt(secret: Buffer, counter: number): string {
-	const message = Buffer.alloc(8)
-	message.writeBigUInt64BE(BigInt(counter))
-	const digest = createHmac('sha1', secret).update(message).digest()
+function importSecret(secret: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+	return crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign'])
+}
+
+async function tokenAt(key: CryptoKey, counter: number): Promise<string> {
+	const message = new DataView(new ArrayBuffer(8))
+	message.setBigUint64(0, BigInt(counter))
+	const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, message))
 	const offset = digest[digest.length - 1]! & 0x0f
 	const value =
 		(((digest[offset]! & 0x7f) << 24) |
@@ -62,7 +66,7 @@ function tokenAt(secret: Buffer, counter: number): string {
 }
 
 export function createTotpSecret(): string {
-	return encodeBase32(randomBytes(SECRET_BYTES))
+	return encodeBase32(crypto.getRandomValues(new Uint8Array(SECRET_BYTES)))
 }
 
 export function totpProvisioningUri(input: {
@@ -82,28 +86,32 @@ export function totpProvisioningUri(input: {
 	return `otpauth://totp/${encodeURIComponent(label)}?${params}`
 }
 
-export function verifyTotp(
+export async function verifyTotp(
 	token: string,
 	record: Pick<TotpRecord, 'secret' | 'lastAcceptedCounter'>,
 	nowMs: number = Date.now(),
-): number | undefined {
+): Promise<number | undefined> {
 	if (!/^\d{6}$/.test(token)) return undefined
 	const secret = decodeBase32(record.secret)
 	if (!secret) return undefined
+	const key = await importSecret(secret)
+	const actual = utf8.encode(token)
 	const current = Math.floor(nowMs / 1_000 / PERIOD_SECONDS)
 	for (const counter of [current - 1, current, current + 1]) {
 		if (counter <= record.lastAcceptedCounter || counter < 0) continue
-		const expected = Buffer.from(tokenAt(secret, counter), 'ascii')
-		const actual = Buffer.from(token, 'ascii')
-		if (timingSafeEqual(expected, actual)) return counter
+		const expected = utf8.encode(await tokenAt(key, counter))
+		if (equalBytes(expected, actual)) return counter
 	}
 	return undefined
 }
 
-export function generateTotpForTesting(secret: string, nowMs: number = Date.now()): string {
+export async function generateTotpForTesting(
+	secret: string,
+	nowMs: number = Date.now(),
+): Promise<string> {
 	const decoded = decodeBase32(secret)
 	if (!decoded) throw new TypeError('Invalid TOTP secret')
-	return tokenAt(decoded, Math.floor(nowMs / 1_000 / PERIOD_SECONDS))
+	return tokenAt(await importSecret(decoded), Math.floor(nowMs / 1_000 / PERIOD_SECONDS))
 }
 
 export function parseTotpRecord(value: unknown): TotpRecord | undefined {

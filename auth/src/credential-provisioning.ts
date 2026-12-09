@@ -1,5 +1,5 @@
 import type { ConfigSnapshot } from '@pluxel/core'
-import { randomBytes } from 'node:crypto'
+import { randomToken } from './crypto.ts'
 import { Result } from '@pluxel/core/better-result'
 import type { AuthMode } from './config.ts'
 import type { LocalAccountRecord } from './credentials.ts'
@@ -83,7 +83,7 @@ export class CredentialProvisioning {
 			if (!oldest) break
 			this.enrollments.delete(oldest)
 		}
-		const id = randomBytes(24).toString('base64url')
+		const id = randomToken(24)
 		const secret = createTotpSecret()
 		const expiresAt = Date.now() + ENROLLMENT_TTL_MS
 		this.enrollments.set(id, {
@@ -122,10 +122,16 @@ export class CredentialProvisioning {
 			this.enrollments.delete(confirmation.enrollmentId)
 			return failure('enrollment_expired', 'The TOTP enrollment is invalid or expired.')
 		}
-		const counter = verifyTotp(confirmation.code, {
+		const counter = await verifyTotp(confirmation.code, {
 			secret: enrollment.secret,
 			lastAcceptedCounter: -1,
 		})
+		if (this.disposed) return failure('unavailable', 'Credential setup is closed.')
+		if (
+			this.enrollments.get(confirmation.enrollmentId) !== enrollment ||
+			enrollment.expiresAt <= Date.now()
+		)
+			return failure('enrollment_expired', 'The TOTP enrollment is invalid or expired.')
 		if (counter === undefined) {
 			return failure('verification_failed', 'The one-time code was not accepted.')
 		}

@@ -5,6 +5,7 @@ import { resolveExports, type PathConditions } from 'resolve-pkg-maps'
 import { satisfies, valid, validRange } from 'semver'
 import { EnvHttpProxyAgent, request } from 'undici'
 import { readPackageSourceDefinitions, type PluginSourceDefinition } from '@pluxel/host/sources'
+import { isCompatibleWithTarget, parsePluginTargets } from '@pluxel/core/plugin-targets'
 import { manifestAt } from './local-package.ts'
 import { isPackageName, record } from './package-document.ts'
 import type { ResolvedConfig } from './pnpm-engine.ts'
@@ -134,6 +135,17 @@ function relativeFile(path: unknown): path is string {
 export function inspectPluginManifest(
 	manifest: Record<string, unknown>,
 ): RegistryInspection['check'] {
+	let targets: ReturnType<typeof parsePluginTargets>
+	try {
+		targets = parsePluginTargets(record(manifest.pluxel) ? manifest.pluxel.targets : undefined)
+	} catch (error) {
+		return { ok: false, reason: (error as Error).message }
+	}
+	if (!isCompatibleWithTarget(targets, 'node'))
+		return {
+			ok: false,
+			reason: `Managed installation requires the node target. The package declares pluxel.targets ${JSON.stringify(targets)}.`,
+		}
 	const peer = record(manifest.peerDependencies)
 		? manifest.peerDependencies['@pluxel/core']
 		: undefined

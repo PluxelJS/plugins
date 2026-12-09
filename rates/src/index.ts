@@ -109,6 +109,7 @@ type RatesRuntime = {
 /** Validating caller-aware coordinator over a polymorphic atomic backend. */
 @Plugin(Rates, { displayName: 'Rates' })
 export class RatesPlugin extends Rates {
+	declare static readonly [CONFIG_SCHEMA]: never
 	private readonly runtime: RatesRuntime = {
 		active: false,
 		owners: new WeakMap(),

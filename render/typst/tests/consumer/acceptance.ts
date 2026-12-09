@@ -7,7 +7,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
 import { build } from 'vite'
-import { createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { it } from 'vitest'
 
 const run = promisify(execFile)
@@ -833,8 +833,7 @@ it('consumes isolated built source, editor, browser and native artifacts', async
 		configFile: false,
 		root: nativeChecker,
 		logLevel: 'error',
-		oxc: { decorator: { legacy: true } },
-		plugins: [createPluginSemanticsPlugin({ root: nativeChecker }).plugin as any],
+		plugins: [pluxel()],
 		build: {
 			ssr: join(nativeChecker, 'acceptance-native-runner.ts'),
 			outDir: 'run',

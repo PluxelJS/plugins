@@ -1,4 +1,4 @@
-import { createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
@@ -7,14 +7,8 @@ export default defineConfig({
 			{
 				// Lower the consumer in exactly the same way as a business plugin.
 				// Node's default package conditions select the built service and provider.
-				oxc: { decorator: { legacy: true } },
 				ssr: { external: true },
-				plugins: [
-					createPluginSemanticsPlugin({
-						root: process.cwd(),
-						include: ['**/bench/public-fixture.ts', '**/bench/catalog.bench.ts'],
-					}).plugin,
-				],
+				plugins: [pluxel({ include: ['**/bench/public-fixture.ts', '**/bench/catalog.bench.ts'] })],
 				test: {
 					name: 'public',
 					server: {

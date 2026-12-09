@@ -73,6 +73,9 @@
 		"pluginPackages": {
 			"@pluxel/plugin-playwright": "required"
 		},
-		"control": "./dist/control/manifest.json"
+		"control": "./dist/control/manifest.json",
+		"targets": [
+			"node"
+		]
 	}
 }

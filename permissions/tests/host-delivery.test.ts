@@ -43,7 +43,7 @@ it('uses the same permission decisions in native modules and a relocated standal
 import { pluxel } from '@pluxel/rolldown'
 for (const delivery of ['modules', 'standalone']) {
 	await build({ entry: 'app.ts', outDir: delivery, config: false,
-		plugins: [pluxel({ delivery, variant: 'headless', lint: false })] })
+		plugins: [pluxel({ delivery, variant: 'headless' })] })
 }`,
 		'native.mjs': `import { runHostApplication } from '@pluxel/host'
 import { serviceSharedPackages } from '@pluxel/services/sources'

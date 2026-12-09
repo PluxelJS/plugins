@@ -319,6 +319,12 @@ describe('@pluxel/plugin-redis', () => {
 		const failed = redisMock.makeClient()
 		const good = redisMock.makeClient()
 		failed.client.connect.mockRejectedValueOnce(new Error('offline'))
+		good.client.connect.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			good.state.open = true
+			good.state.ready = true
+			return good.client
+		})
 		redisMock.createClient
 			.mockImplementationOnce(() => failed.client)
 			.mockImplementationOnce(() => good.client)
@@ -327,7 +333,7 @@ describe('@pluxel/plugin-redis', () => {
 			initialConfig: { connections: { broken: {}, healthy: {} } },
 		})
 		const consumer = await host.start(RedisConsumer.nodeAddress())
-		await vi.waitFor(() => expect(failed.client.destroy).toHaveBeenCalledOnce())
+		expect(failed.client.destroy).toHaveBeenCalledOnce()
 		expect(host.isRunning(RedisPlugin.nodeAddress())).toBe(true)
 		expect(() => consumer.redis.connection('broken')).toThrow(
 			expect.objectContaining({ code: 'error' }),

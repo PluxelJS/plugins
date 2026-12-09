@@ -183,24 +183,33 @@ export class RedisPlugin extends Redis {
 		return this.connections.ids()
 	}
 
-	protected override init(): void {
+	protected override async init(signal: AbortSignal): Promise<void> {
 		this.active = true
 		this.ctx.effects.defer(() => this.deactivate(), {
 			tag: 'RedisConnectionCatalog',
 			phase: 'shutdown',
 		})
-		void this.connections.reconcile(this.config.connections)
+		const cancel = () => {
+			void this.connections.reconcile({})
+		}
+		signal.addEventListener('abort', cancel, { once: true })
+		try {
+			await this.connections.reconcile(this.config.connections)
+			signal.throwIfAborted()
+		} finally {
+			signal.removeEventListener('abort', cancel)
+		}
 		this.configs.onUpdate(this.config, async ({ desired }) => {
 			await this.connections.reconcile(desired.connections)
 		})
 		this.ctx.service(WorkbenchRef)?.publish(RedisWorkbench, {
-			connections: ({ signal }) => ({
+			connections: ({ signal: contentSignal }) => ({
 				subscribe: (changed) => this.connections.subscribe(changed),
-				load: () => ({ status: this.workbenchStatus(signal) }),
+				load: () => ({ status: this.workbenchStatus(contentSignal) }),
 				actions: {
-					ping: ({ connectionId, payload }) => this.pingRedis(signal, connectionId, payload),
+					ping: ({ connectionId, payload }) => this.pingRedis(contentSignal, connectionId, payload),
 					retry: async ({ connectionId }) => {
-						if (signal.aborted || !this.active)
+						if (contentSignal.aborted || !this.active)
 							return { ok: false, message: 'The Redis provider is no longer running.' }
 						const result = await this.connections.retry(connectionId)
 						return result?.state === 'ready'

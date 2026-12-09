@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Button, Code, Group, Paper, Select, Stack, Text, TextInput } from '@mantine/core'
 import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
 import { useMemo, useState, type FormEvent } from 'react'

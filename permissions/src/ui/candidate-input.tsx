@@ -1,4 +1,5 @@
-import { m, resolveLocale } from '#i18n'
+import { resolveLocale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	Code,
 	Combobox,

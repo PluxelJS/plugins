@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Box, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useMemo } from 'react'
 import { policySubjectsQuery, usePermissionLocale } from '../manager.scope.ts'

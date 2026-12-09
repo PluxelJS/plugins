@@ -1,5 +1,6 @@
 import { usePermissionLocale } from './manager.scope.ts'
-import { baseLocale, m, type Locale } from '#i18n'
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import { Alert, Button, Code, Group, Loader, Text } from '@mantine/core'
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import { formatScopeId } from '@pluxel/services/permissions'

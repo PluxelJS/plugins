@@ -16,7 +16,8 @@
 	"type": "module",
 	"types": "./dist/index.d.mts",
 	"imports": {
-		"#i18n": "./.pluxel/i18n/index.js"
+		"#i18n": "./.pluxel/i18n/index.js",
+		"#i18n/messages": "./.pluxel/i18n/messages.js"
 	},
 	"exports": {
 		".": {

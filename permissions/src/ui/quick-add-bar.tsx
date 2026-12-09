@@ -1,5 +1,6 @@
 import { usePermissionLocale } from './manager.scope.ts'
-import { baseLocale, m, type Locale } from '#i18n'
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	Alert,
 	Badge,

@@ -1,5 +1,6 @@
 import { managerScope, usePermissionLocale } from './manager.scope.ts'
-import { baseLocale, m, resolveLocale, type Locale } from '#i18n'
+import { baseLocale, resolveLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	ActionIcon,
 	Badge,

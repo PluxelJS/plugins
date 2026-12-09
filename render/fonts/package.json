@@ -68,7 +68,6 @@
 		"capnweb": "catalog:prod",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
-		"tinybase": "catalog:prod",
 		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",
@@ -81,8 +80,7 @@
 		"@tabler/icons-react": "catalog:icons",
 		"capnweb": "catalog:prod",
 		"react": "catalog:frontend",
-		"react-dom": "catalog:frontend",
-		"tinybase": "catalog:prod"
+		"react-dom": "catalog:frontend"
 	},
 	"peerDependenciesMeta": {
 		"@mantine/core": {
@@ -106,7 +104,9 @@
 		"artifactRoot": "dist",
 		"nodeArtifacts": true,
 		"workbenchArtifacts": true,
-		"tinybase": "10.1.0",
-		"control": "./dist/control/manifest.json"
+		"control": "./dist/control/manifest.json",
+		"targets": [
+			"node"
+		]
 	}
 }

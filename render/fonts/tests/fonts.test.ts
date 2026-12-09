@@ -434,9 +434,9 @@ describe('FontsPlugin', () => {
 	it('rejects malformed restored default preferences without rewriting them', async () => {
 		await using host = await createTestHost()
 		await host.start(FontsPlugin.nodeAddress())
-		const state = host.require(FontsPlugin.nodeAddress()).ctx.tinybase
-		const store = await state.open()
-		store.setValue('defaultFamily', true)
+		const state = host.require(FontsPlugin.nodeAddress()).ctx.state
+		const store = await state.open({ defaultFamily: true })
+		store.setState(() => ({ defaultFamily: true }))
 		await state.flush()
 		await host.stop(FontsPlugin.nodeAddress())
 		const failure = await host.commitExpectFail((change) => change.start(FontsPlugin.nodeAddress()))
@@ -447,7 +447,7 @@ describe('FontsPlugin', () => {
 				message: expect.stringContaining('Default font preference is corrupt'),
 			}),
 		)
-		expect(store.getValue('defaultFamily')).toBe(true)
+		expect(store.state.defaultFamily).toBe(true)
 	})
 
 	it('stores the default in the provider Store and persists reset across generations', async () => {
@@ -455,8 +455,8 @@ describe('FontsPlugin', () => {
 		await host.start(FontsPlugin.nodeAddress())
 		let fonts = host.require(FontsPlugin.nodeAddress())
 		await fonts.setPreferredFamily('monospace')
-		const store = await fonts.ctx.tinybase.open()
-		expect(store.getValue('defaultFamily')).toBe('monospace')
+		const store = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
+		expect(store.state.defaultFamily).toBe('monospace')
 		await host.restart(FontsPlugin.nodeAddress())
 		fonts = host.require(FontsPlugin.nodeAddress())
 		expect(fonts.defaultFont).toMatchObject({ preferredFamily: 'monospace', source: 'preference' })
@@ -464,8 +464,8 @@ describe('FontsPlugin', () => {
 		await host.restart(FontsPlugin.nodeAddress())
 		fonts = host.require(FontsPlugin.nodeAddress())
 		expect(fonts.defaultFont.preferredFamily).toBeUndefined()
-		const restored = await fonts.ctx.tinybase.open()
-		expect(restored.hasValue('defaultFamily')).toBe(false)
+		const restored = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
+		expect(restored.state.defaultFamily).toBeUndefined()
 	})
 
 	it('keeps the applied preference after a failed save and never retries the candidate', async () => {
@@ -500,13 +500,13 @@ describe('FontsPlugin', () => {
 		})
 		const fonts = await host.start(FontsPlugin.nodeAddress())
 		await fonts.setPreferredFamily('serif')
-		const store = await fonts.ctx.tinybase.open()
+		const store = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
 		fail = true
 		await expect(fonts.setPreferredFamily('monospace')).rejects.toMatchObject({
 			code: 'SAVE_FAILED',
 		})
 		expect(fonts.defaultFont).toMatchObject({ preferredFamily: 'serif', source: 'preference' })
-		expect(store.getValue('defaultFamily')).toBe('monospace')
+		expect(store.state.defaultFamily).toBe('monospace')
 		await expect(fonts.setPreferredFamily(null)).rejects.toMatchObject({ code: 'SAVE_FAILED' })
 		await expect(host.dispose()).rejects.toThrow(Error)
 		expect(attempts).toBe(1)

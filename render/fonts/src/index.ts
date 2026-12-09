@@ -7,12 +7,12 @@ import {
 	type Context,
 	BasePlugin,
 	Plugin,
-	type TinyBaseService,
+	type StateService,
 	defineServiceRef,
 } from '@pluxel/core'
 
 import { writeFileAtomic, type FsPromises } from '@pluxel/core/fs'
-import { type Store } from 'tinybase'
+import type { Store } from '@pluxel/core/store'
 import { RpcTarget } from 'capnweb'
 import { FontsConfig, type FontsPluginConfig } from './config.ts'
 import { FontsError, type FontsErrorCode } from './errors.ts'
@@ -38,7 +38,6 @@ import {
 } from './workbench-contracts.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
-const DEFAULT_FAMILY_VALUE = 'defaultFamily'
 const MANAGED_ID = /^[A-Za-z0-9_-]{43}$/
 const MAX_FILE_NAME_LENGTH = 255
 const MAX_FAMILY_LENGTH = 128
@@ -208,8 +207,8 @@ type DefaultFontState = {
 	configuredFamily?: string
 	preferredFamily?: string
 	storage?: FsPromises
-	tinybase?: TinyBaseService
-	store?: Store
+	state?: StateService
+	store?: Store<{ defaultFamily?: string }>
 	faulted: boolean
 	fault?: unknown
 	resolvedDefault?: Readonly<{ revision: number; snapshot: DefaultFontSnapshot }>
@@ -252,15 +251,15 @@ export class FontsPlugin extends BasePlugin {
 			this.config.defaultFamily === undefined
 				? undefined
 				: normalizeFamily(this.config.defaultFamily)
-		const tinybase = this.ctx.tinybase
-		const store = await tinybase.open()
+		const state = this.ctx.state
+		const store = await state.open<{ defaultFamily?: string }>({})
 		const preferredFamily = loadDefaultFamily(store)
 		this.defaults.systemFamilies.clear()
 		for (const family of systemFamilies) this.defaults.systemFamilies.add(family)
 		this.defaults.configuredFamily = configuredDefaultFamily
 		this.defaults.preferredFamily = preferredFamily
 		this.defaults.storage = storage
-		this.defaults.tinybase = tinybase
+		this.defaults.state = state
 		this.defaults.store = store
 		this.defaults.resolvedDefault = undefined
 		this.defaults.resolvedFamilies = undefined
@@ -297,7 +296,7 @@ export class FontsPlugin extends BasePlugin {
 				this.defaults.configuredFamily = undefined
 				this.defaults.preferredFamily = undefined
 				this.defaults.storage = undefined
-				this.defaults.tinybase = undefined
+				this.defaults.state = undefined
 				this.defaults.store = undefined
 				this.defaults.resolvedDefault = undefined
 				this.defaults.resolvedFamilies = undefined
@@ -611,19 +610,16 @@ export class FontsPlugin extends BasePlugin {
 			if (requested && !selected) {
 				throw new FontsError('FONT_NOT_FOUND', `Font family "${requested}" is not available`)
 			}
-			const { tinybase, store } = this.defaults
-			if (!tinybase || !store) {
+			const { state: preferences, store } = this.defaults
+			if (!preferences || !store) {
 				throw new FontsError('NOT_RUNNING', 'Font preferences belong to a stopped generation')
 			}
 			if (this.defaults.faulted) throw this.defaults.fault
 			this.assertManagedStateActive(state)
 			const previous = this.defaults.preferredFamily
-			store.transaction(() => {
-				if (selected === undefined) store.delValue(DEFAULT_FAMILY_VALUE)
-				else store.setValue(DEFAULT_FAMILY_VALUE, selected)
-			})
+			store.setState(() => (selected === undefined ? {} : { defaultFamily: selected }))
 			try {
-				await tinybase.flush()
+				await preferences.flush()
 			} catch (error) {
 				this.defaults.faulted = true
 				this.defaults.fault = error
@@ -1250,10 +1246,14 @@ function isMissingFile(error: unknown): boolean {
 	return !!error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'
 }
 
-function loadDefaultFamily(store: Store): string | undefined {
-	if (!store.hasValue(DEFAULT_FAMILY_VALUE)) return undefined
+function loadDefaultFamily(store: Store<{ defaultFamily?: string }>): string | undefined {
 	try {
-		const value = store.getValue(DEFAULT_FAMILY_VALUE)
+		const state = store.state
+		if (!state || typeof state !== 'object' || Array.isArray(state)) {
+			throw new TypeError('Default font preference must be an object')
+		}
+		const value = state.defaultFamily
+		if (value === undefined) return undefined
 		if (typeof value !== 'string' || normalizeFamily(value) !== value) {
 			throw new TypeError('Default font preference must be a normalized family name')
 		}

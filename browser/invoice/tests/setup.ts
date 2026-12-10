@@ -92,7 +92,7 @@ export async function setup(
 		})
 		return { host, consumer: host.require(Consumer.nodeAddress()), newContext }
 	} catch (error) {
-		await host.dispose()
+		await host.close()
 		throw error
 	}
 }

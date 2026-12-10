@@ -11,7 +11,7 @@ describe('ECharts render input admission', () => {
 				{ maxBytes: 1_024, maxNodes: 8, maxDepth: 16 },
 				unlimitedSignal,
 			),
-		).rejects.toMatchObject({ code: 'OPTION_TOO_LARGE' })
+		).rejects.toMatchObject({ code: 'option_too_large' })
 
 		await expect(
 			assertRenderDataBudget(
@@ -19,7 +19,7 @@ describe('ECharts render input admission', () => {
 				{ maxBytes: 8, maxNodes: 32, maxDepth: 16 },
 				unlimitedSignal,
 			),
-		).rejects.toMatchObject({ code: 'OPTION_TOO_LARGE' })
+		).rejects.toMatchObject({ code: 'option_too_large' })
 	})
 
 	it('rejects imperative values without evaluating accessors', async () => {
@@ -34,11 +34,11 @@ describe('ECharts render input admission', () => {
 
 		await expect(
 			assertRenderDataBudget([accessorOption], generousLimits, unlimitedSignal),
-		).rejects.toMatchObject({ code: 'WORKER_INPUT_UNSUPPORTED' })
+		).rejects.toMatchObject({ code: 'worker_input_unsupported' })
 		expect(getterCalled).toBe(false)
 		await expect(
 			assertRenderDataBudget([{ formatter: () => 'inline' }], generousLimits, unlimitedSignal),
-		).rejects.toMatchObject({ code: 'WORKER_INPUT_UNSUPPORTED' })
+		).rejects.toMatchObject({ code: 'worker_input_unsupported' })
 	})
 
 	it('cooperatively observes cancellation while measuring a long UTF-8 string', async () => {

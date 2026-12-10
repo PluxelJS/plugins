@@ -46,7 +46,7 @@ AST 识别结构，CST 与原文范围承担保真。无操作不写；文字编
 
 ## 章节正文往返
 
-Node.js 独立调用 `parseTypstDocument(source)` 和 `printTypstDocument(candidate)`。前者沿实际 CST/AST 边界读取受支持的字面量、块、标记和调用，返回规范化 Tiptap 树及输入字节映射。后者用同一组正文扩展的 schema 校验结构和属性，按节点生成原生 Typst。两端共用字面值校验及规范写法。错误使用 `INVALID_TYPST`、`UNSUPPORTED_SYNTAX` 或 `INVALID_DOCUMENT`，前两者带半开 UTF-8 源码区间，后者带树路径。 [转换入口](src/document/convert.ts) · [正文扩展](src/tiptap/document-extensions.ts)
+Node.js 独立调用 `parseTypstDocument(source)` 和 `printTypstDocument(candidate)`。前者沿实际 CST/AST 边界读取受支持的字面量、块、标记和调用，返回规范化 Tiptap 树及输入字节映射。后者用同一组正文扩展的 schema 校验结构和属性，按节点生成原生 Typst。两端共用字面值校验及规范写法。错误使用 `invalid_typst`、`unsupported_syntax` 或 `invalid_document`，前两者带半开 UTF-8 源码区间，后者带树路径。 [转换入口](src/document/convert.ts) · [正文扩展](src/tiptap/document-extensions.ts)
 
 可编辑章节使用实际 Typst 标签。图、标题和块公式的 `attrs.label` 以及引用的 `attrs.target` 都随正文往返。正文数学节点保存 `attrs.expression`，转换处理原生 Typst 数学子集。显式题注策略使用受检查的 metadata 结构，宿主可在同一模板中安装 `/source/library` 导出的 `referenceSource`。完整工程的 MiTeX 和 `report.latex` 由其独立的模板资源提供。
 
@@ -108,7 +108,7 @@ NodeModules 负责正式构建制品定位和替换生命周期。制品撤回�
 
 Worker 保留 NodeCompiler、最新成功 document 与文件内容索引。物理模板和动态文件快照分别映射到同一个稳定的、空目录上的 shadow VFS。未变化的模板文件不重复读取，内容变更使用 `mapShadow`，删除使用 `unmapShadow`。每次 compile 使用 `resetRead` 刷新读取缓存，`evictCache` 按年龄清理 memoized 计算。字体变化由调用方关闭并重开 session，避免同名字体缓存串扰。
 
-排队或文件准备期间取消只结束该请求。在途 native 计算取消会等待线程退出并关闭接纳，调用方随后释放会话，可重新 open。普通编译诊断保留原会话。无法确认退出时保留目录和该会话的容量占用，并报告 `EXECUTION_UNSETTLED`。
+排队或文件准备期间取消只结束该请求。在途 native 计算取消会等待线程退出并关闭接纳，调用方随后释放会话，可重新 open。普通编译诊断保留原会话。无法确认退出时保留目录和该会话的容量占用，并报告 `execution_unsettled`。
 
 原生绑定固定 typst.ts 源码版本，使用本包 `native/` 中可审查的最小补丁暴露 `NodeTypstDocument.navigation()` 与 `renderPage()`。它直接遍历本次 document 的 frame/span 和 introspector；不建立第二个编译器、语言服务或业务监听端口。构建产物由包携带，Plugin 从自己的包位置解析 native 路径并作为内部输入传给 Worker；缓存中的 extracted artifact 不自行猜包位置，不修改 node_modules，也不在主线程加载 binding。
 

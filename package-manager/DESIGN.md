@@ -6,9 +6,9 @@
 
 `prepareInstall` 和 `prepareMarketInstall` 用 pnpm 物化完整依赖图。每个 store 最多保留一份内存预览，有效期为十分钟。预览绑定候选目录、基础 revision、精确版本、SRI 和文件摘要。确认时重新核对候选字节并提交，跳过再次下载和运行构建脚本。停止插件、替换候选或提交其他安装变更都会使旧预览失效。
 
-`packageManagerCommands` 声明四个命令，`init()` 为当前节点绑定整组实现。对外端点由 Host 选择开放的成员并验证调用方，包管理 handler 直接委托当前代的 store。`prepare({ specs })` 成功时交付计划本身，无法生成计划时返回 `CommandRejectedError`，原因为 `prepare_failed`。`confirm({ planId })` 交付逐项回执，计划过期或已使用时，回执为 `ok: false` 且含 `INVALID_PLAN`。`install` 和 `remove` 也保留逐项结果。检查领域回执的 `ok` 和 `failed` 以确认每项变更的结果。[发布者](src/index.ts) · [输出 schema](src/command-contracts.ts)
+`packageManagerCommands` 声明四个命令，`init()` 为当前节点绑定整组实现。对外端点由 Host 选择开放的成员并验证调用方，包管理 handler 直接委托当前代的 store。`prepare({ specs })` 成功时交付计划本身，无法生成计划时返回 `CommandRejectedError`，原因为 `prepare_failed`。`confirm({ planId })` 交付逐项回执，计划过期或已使用时，回执为 `ok: false` 且含 `invalid_plan`。`install` 和 `remove` 也保留逐项结果。检查领域回执的 `ok` 和 `failed` 以确认每项变更的结果。[发布者](src/index.ts) · [输出 schema](src/command-contracts.ts)
 
-预览按实际要发布或补发的 wrapper 检查影响，也计入待撤回的旧入口。安装器从实际包的 `pluxel.control` 读取并校验清单快照，只用本包根入口声明推算导出变化。Host 提供已接纳定义的来源、默认节点和 fork 的运行状态，以及 Core 已解析的直接 required/optional 消费者。无清单、其他包的重导出、多个来源共用和来源未报告的定义分别保留未知变化。应用固定 import 已拥有同名包，或候选声明的定义已由本次发布之外的动态来源提供时，准备和立即安装都返回 `SOURCE_CONFLICT`。独立 store 的 `plan.hostImpact` 和 `plan.dependencyReview` 均为 `null`。
+预览按实际要发布或补发的 wrapper 检查影响，也计入待撤回的旧入口。安装器从实际包的 `pluxel.control` 读取并校验清单快照，只用本包根入口声明推算导出变化。Host 提供已接纳定义的来源、默认节点和 fork 的运行状态，以及 Core 已解析的直接 required/optional 消费者。无清单、其他包的重导出、多个来源共用和来源未报告的定义分别保留未知变化。应用固定 import 已拥有同名包，或候选声明的定义已由本次发布之外的动态来源提供时，准备和立即安装都返回 `source_conflict`。独立 store 的 `plan.hostImpact` 和 `plan.dependencyReview` 均为 `null`。
 
 控制清单的可选文件 `dependencies.json` 由编译器从本代 lowering 生成，每个可判定的具体定义记录包含 Part 的 required/optional 引用、提供的抽象 token 及可判定的 fork 能力。安装器按清单核对该文件的长度与摘要。缺文件或摘要错误会拒绝声明了该文件的制品；早期清单和未能静态判定的定义允许正常审阅，明确报告缺失项。
 
@@ -16,7 +16,7 @@ Host 将整批候选根声明与保留的来源合并，在同一已提交快照
 
 目标 Host 接纳制品并执行节点生命周期。同一份插件依赖声明可以对应不同的启动结果。例如 Otel 根据节点配置决定是否向 `ElysiaApp` 注册 Prometheus 路由。启动时缺少所需服务会进入该节点的生命周期报告，Workbench 在安装审阅中指出查询位置。[Otel 预览与启动对照](https://github.com/PluxelJS/pluxel/blob/main/engineering/records/host-deployment.md#otel-安装预览与启动2026-11-25)
 
-确认先复核候选字节，在原子保存安装选择的 rename 提交前，同步复核 catalog/policy revision 和相关节点、依赖、来源。过期或事实改变返回 `INVALID_PLAN`。Host 正在处理或已排队的图变更返回 `HOST_GRAPH_BUSY`，本次候选释放。若另一个入口在审阅期间损坏，修复需要扩大原范围，此时返回 `INVALID_PLAN`。保存成功后只操作审阅过的入口，回执按包核对实际发布或撤回结果。保存之后的来源接纳、节点启动或阻塞继续由 Host 报告。[Host 来源事实](https://github.com/PluxelJS/pluxel/blob/main/engineering/HOST.md)
+确认先复核候选字节，在原子保存安装选择的 rename 提交前，同步复核 catalog/policy revision 和相关节点、依赖、来源。过期或事实改变返回 `invalid_plan`。Host 正在处理或已排队的图变更返回 `host_graph_busy`，本次候选释放。若另一个入口在审阅期间损坏，修复需要扩大原范围，此时返回 `invalid_plan`。保存成功后只操作审阅过的入口，回执按包核对实际发布或撤回结果。保存之后的来源接纳、节点启动或阻塞继续由 Host 报告。[Host 来源事实](https://github.com/PluxelJS/pluxel/blob/main/engineering/HOST.md)
 
 pnpm 负责 registry、凭据、代理和下载。默认忽略构建脚本、允许列表为空，最短发布时间为 24 小时。启用脚本时需显式列出可运行脚本的包名，准备阶段就可能执行这些脚本。受管请求支持 npm 包名及版本、范围或 dist-tag。[公开配置和调用方式](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/package-manager.md)
 
@@ -28,7 +28,7 @@ pnpm 负责 registry、凭据、代理和下载。默认忽略构建脚本、允
 
 ## 写者与生命周期
 
-初始化先用 `requirePluginSource` 核对部署的来源目录。store 通过原子创建 `.writer` 获得跨进程写权限；已有写者时返回 `PACKAGE_STORE_WRITER_CONFLICT`。启动会核对安装记录、路径边界、内部入口、slot 字节和公开入口。异常退出留下的锁由操作者离线核实并清除。原生引擎调用前还会核对调度环境中的首个非空 workspace-dir 与实际安装目录，避免写入调用方的工作区。
+初始化先用 `requirePluginSource` 核对部署的来源目录。store 通过原子创建 `.writer` 获得跨进程写权限；已有写者时返回 `package_store_writer_conflict`。启动会核对安装记录、路径边界、内部入口、slot 字节和公开入口。异常退出留下的锁由操作者离线核实并清除。原生引擎调用前还会核对调度环境中的首个非空 workspace-dir 与实际安装目录，避免写入调用方的工作区。
 
 初始化、安装变更与快照共用串行队列。调用时捕获请求，卸载时在写队列里核对审阅的 revision。每个 Workbench 文档拥有自己的查询和 RPC 资源，关闭文档后已接纳的安装继续执行。插件关闭时拒绝新操作，等待已接纳的原生安装和写锁释放。发布成功表示入口已就绪，Vite 的即时接纳、原生宿主的下次启动和插件运行状态分别由 Host 报告。
 

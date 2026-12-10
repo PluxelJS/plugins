@@ -1,7 +1,7 @@
 import type { ConfigSnapshot } from '@pluxel/core'
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from 'jose'
-import type { ManagementAccessPrincipal } from '@pluxel/services/management/access'
-import type { OidcAuthMode } from './config.ts'
+import type { ManagementProviderPrincipal } from '@pluxel/services/management/access'
+import type { AuthOidcMode } from './config.ts'
 import { readCookie } from './sessions.ts'
 import {
 	encodeBase64,
@@ -17,7 +17,7 @@ const MAX_PENDING = 128
 const PENDING_TTL_MS = 10 * 60_000
 const MAX_JSON_BYTES = 64 * 1_024
 const NETWORK_TIMEOUT_MS = 7_500
-const CALLBACK_PATH = '/__pluxel/admin-access/oidc/callback'
+const CALLBACK_PATH = '/__pluxel/management-access/oidc/callback'
 
 type Discovery = Readonly<{
 	issuer: string
@@ -34,7 +34,7 @@ type PendingAuthorization = Readonly<{
 }>
 
 export type OidcCallbackResult =
-	| Readonly<{ ok: true; principal: ManagementAccessPrincipal; returnTo: string }>
+	| Readonly<{ ok: true; principal: ManagementProviderPrincipal; returnTo: string }>
 	| Readonly<{ ok: false; reason: 'unavailable' | 'invalid_credentials' }>
 
 async function sha256(value: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -86,7 +86,7 @@ function claimValues(value: unknown): readonly string[] {
 
 function claimsAllowed(
 	payload: JWTPayload,
-	required: ConfigSnapshot<OidcAuthMode>['requiredClaims'],
+	required: ConfigSnapshot<AuthOidcMode>['requiredClaims'],
 ): boolean {
 	if (!required) return true
 	for (const [name, expected] of Object.entries(required)) {
@@ -100,7 +100,7 @@ function claimsAllowed(
 async function principal(
 	payload: JWTPayload,
 	issuer: string,
-): Promise<ManagementAccessPrincipal | undefined> {
+): Promise<ManagementProviderPrincipal | undefined> {
 	if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 1_024) {
 		return undefined
 	}
@@ -136,7 +136,7 @@ export class OidcClient {
 	private readonly pending = new Map<string, PendingAuthorization>()
 
 	constructor(
-		private readonly config: ConfigSnapshot<OidcAuthMode>,
+		private readonly config: ConfigSnapshot<AuthOidcMode>,
 		private readonly readClientSecret: () => string | undefined,
 	) {}
 

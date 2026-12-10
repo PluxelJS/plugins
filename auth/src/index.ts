@@ -1,14 +1,15 @@
 import type { Workbench } from '@pluxel/workbench'
 import type {
 	ManagementAccess,
-	ManagementAccessPrincipal,
+	ManagementProviderPrincipal,
 	ManagementAccessProvider,
 	ManagementAccessProviderStatus,
 	ManagementAccessRequestContext,
 	ManagementAuthenticationProviderSession,
 	ManagementAuthenticationProviderStep,
 } from '@pluxel/services/management/access'
-import { CONFIG_SCHEMA, BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import {
 	authenticatedSession,
 	FixedAuthenticationSession,
@@ -29,9 +30,18 @@ import { AuthWorkbench, type AuthCredentialSetupMode, type AuthSetupSnapshot } f
 const WorkbenchRef = defineServiceRef<Workbench>()
 const ManagementAccessRef = defineServiceRef<ManagementAccess>()
 export { AuthConfig } from './config.ts'
-export type { AuthPluginConfig, AuthMode, OidcAuthMode } from './config.ts'
+export type { AuthPluginConfig, AuthMode, AuthOidcMode } from './config.ts'
 
-const OIDC_START_PATH = '/__pluxel/admin-access/oidc/start' as const
+const OIDC_START_PATH = '/__pluxel/management-access/oidc/start' as const
+
+export class AuthStoppedError extends Error {
+	override readonly name = 'AuthStoppedError'
+	readonly code = 'auth_stopped'
+
+	constructor() {
+		super('AuthPlugin is not running')
+	}
+}
 
 function failed(code: 'access_unavailable'): FixedAuthenticationSession {
 	return new FixedAuthenticationSession(Object.freeze({ kind: 'failed', code }))
@@ -172,7 +182,7 @@ export class AuthPlugin extends BasePlugin {
 	}
 
 	private setupSnapshot(): AuthSetupSnapshot {
-		if (!this.active) throw new Error('AuthPlugin is not running')
+		if (!this.active) throw new AuthStoppedError()
 		const mode = this.config.mode
 		if (mode.type === 'oidc' && mode.clientKind === 'public') {
 			return Object.freeze({ mode: 'oidc-public', state: 'configured' })
@@ -198,7 +208,7 @@ export class AuthPlugin extends BasePlugin {
 		signal: AbortSignal,
 	): AuthSetupTarget {
 		const store = this.store
-		if (!this.active || !store) throw new Error('AuthPlugin is not running')
+		if (!this.active || !store) throw new AuthStoppedError()
 		const provisioning = new CredentialProvisioning(
 			this.config.mode,
 			store,
@@ -253,7 +263,7 @@ export class AuthPlugin extends BasePlugin {
 
 		const account = this.account!
 		const identity = account.normalizedUsername
-		const principal: ManagementAccessPrincipal = Object.freeze({
+		const principal: ManagementProviderPrincipal = Object.freeze({
 			subject: `local:${identity}`,
 			displayName: account.username,
 		})

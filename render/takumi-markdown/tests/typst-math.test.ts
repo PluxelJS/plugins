@@ -3,7 +3,7 @@ import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { TakumiPlugin } from '@pluxel/plugin-takumi'
-import { createTestHost, type RawPluginConfig } from '@pluxel/test'
+import { createTestHost, type PluginTestRawConfig } from '@pluxel/test'
 import { TypstPlugin } from '@pluxel/plugin-typst'
 import { defineHastPlugin } from 'satteri'
 import { describe, expect, it } from 'vitest'
@@ -17,7 +17,7 @@ class Consumer extends BasePlugin {
 	}
 }
 
-async function fixture(options: { typst?: boolean; config?: RawPluginConfig } = {}) {
+async function fixture(options: { typst?: boolean; config?: PluginTestRawConfig } = {}) {
 	const host = await createTestHost({ services: [nodeModules(), workers()] })
 	await host.commit((change) => {
 		change.catalog.add([TakumiPlugin, TakumiMarkdownPlugin, Consumer])
@@ -46,7 +46,7 @@ describe('optional Typst math in Markdown', () => {
 		const withMath = host.require(Consumer.nodeAddress()).markdown.createRenderer()
 		await expect(withMath.render(source)).rejects.toMatchObject({
 			name: 'MarkdownError',
-			code: 'FORMULA_INVALID',
+			code: 'formula_invalid',
 		})
 		const compiled = await withMath.render('$x^2$', { width: 96, height: 48 })
 		expect(compiled.byteLength).toBeGreaterThan(0)
@@ -97,8 +97,8 @@ describe('optional Typst math in Markdown', () => {
 		expect(rejected.error.reason).toBe('invalid_formula')
 		await expect(renderer.render('$sqrt($')).rejects.toMatchObject({
 			name: 'MarkdownError',
-			code: 'FORMULA_COMPILE_FAILED',
-			cause: expect.objectContaining({ code: 'COMPILE_FAILED' }),
+			code: 'formula_compile_failed',
+			cause: expect.objectContaining({ code: 'compile_failed' }),
 		})
 		const recovered = await renderer.render('$x^2$', { width: 96, height: 48 })
 		expect(recovered.byteLength).toBeGreaterThan(0)
@@ -186,10 +186,10 @@ describe('optional Typst math in Markdown', () => {
 	)
 
 	it.each([
-		{ config: { maxFormulaCharacters: 1 }, source: '$xx$', code: 'FORMULA_TOO_LARGE' },
-		{ config: { maxFormulas: 1 }, source: '$x$ $y$', code: 'FORMULA_TOO_LARGE' },
-		{ config: { maxSvgBytes: 1 }, source: '$x$', code: 'SVG_TOO_LARGE' },
-		{ config: { maxTotalSvgBytes: 1 }, source: '$x$', code: 'SVG_TOO_LARGE' },
+		{ config: { maxFormulaCharacters: 1 }, source: '$xx$', code: 'formula_too_large' },
+		{ config: { maxFormulas: 1 }, source: '$x$ $y$', code: 'formula_too_large' },
+		{ config: { maxSvgBytes: 1 }, source: '$x$', code: 'svg_too_large' },
+		{ config: { maxTotalSvgBytes: 1 }, source: '$x$', code: 'svg_too_large' },
 	])('enforces math budget $config', async ({ config, source, code }) => {
 		await using host = await fixture({ typst: true, config: { math: config } })
 		await using renderer = host.require(Consumer.nodeAddress()).markdown.createRenderer()
@@ -231,7 +231,7 @@ describe('optional Typst math in Markdown', () => {
 		await started
 		await host.commit((change) => change.stop(TypstPlugin.nodeAddress()))
 		expect(aborted).toBe(true)
-		expect(await pending).toMatchObject({ code: 'NOT_RUNNING' })
+		expect(await pending).toMatchObject({ code: 'stopped' })
 		expect(() => renderer.render('$x$')).toThrow('Plugin owner stopped')
 	})
 })

@@ -111,7 +111,7 @@ describe('document session ownership', () => {
 			{ files: ['second.json'], template: source.root },
 		])
 		await expect(instance.exportPdf(first.revision)).rejects.toMatchObject({
-			code: 'STALE_REVISION',
+			code: 'stale_revision',
 		})
 	})
 
@@ -121,7 +121,7 @@ describe('document session ownership', () => {
 			return fail
 				? {
 						ok: false,
-						code: 'COMPILE_FAILED',
+						code: 'compile_failed',
 						diagnostics: [{ severity: 'error', message: 'invalid document' }],
 					}
 				: output()
@@ -129,10 +129,10 @@ describe('document session ownership', () => {
 		await instance.initialize(await template(), async () => [], {})
 		const first = await instance.update({ files: {} })
 		fail = true
-		await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'COMPILE_FAILED' })
+		await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'compile_failed' })
 		await expect(
 			instance.update({ files: { '/inputs/data': { kind: 'json', value: NaN } } }),
-		).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+		).rejects.toMatchObject({ code: 'invalid_input' })
 		expect([...(await instance.exportPdf(first.revision))]).toEqual([2, 3])
 		fail = false
 		const recovered = await instance.update({ files: {} })
@@ -240,9 +240,9 @@ describe('document session ownership', () => {
 		await setImmediate()
 		expect(closed).toBe(false)
 		await access(input.root)
-		await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'CLOSED' })
+		await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'closed' })
 		executionStopped.resolve()
-		expect(await rejection).toMatchObject({ code: 'CLOSED' })
+		expect(await rejection).toMatchObject({ code: 'closed' })
 		await closing
 		expect(released).toBe(1)
 		await expect(access(dirname(input.root))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -288,7 +288,7 @@ describe('document session ownership', () => {
 	it('retains resources and closes access when worker exit cannot be confirmed', async () => {
 		let root = ''
 		let released = 0
-		const failure = new WorkerTaskError('EXECUTION_UNSETTLED', 'worker exit unconfirmed')
+		const failure = new WorkerTaskError('execution_unsettled', 'worker exit unconfirmed')
 		const instance = session(
 			async (input) => {
 				root = input.root
@@ -301,7 +301,7 @@ describe('document session ownership', () => {
 		await instance.initialize(await template(), async () => [], {})
 		try {
 			await expect(instance.update({ files: {} })).rejects.toBe(failure)
-			await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'CLOSED' })
+			await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'closed' })
 			await expect(instance.dispose()).rejects.toMatchObject({ cause: failure })
 			await expect(instance.dispose()).rejects.toThrow(dirname(root))
 			expect(released).toBe(0)
@@ -353,7 +353,7 @@ it('serializes page reads with updates and checks revision when each queued read
 	const firstImage = await image
 	expect(firstImage.revision).toBe(first.revision)
 	const next = await update
-	expect(await stale).toMatchObject({ code: 'STALE_REVISION' })
+	expect(await stale).toMatchObject({ code: 'stale_revision' })
 	const nextImage = await instance.renderPage({ revision: next.revision, page: 1 })
 	expect(nextImage.revision).toBe(next.revision)
 	expect(renders).toBe(2)
@@ -383,5 +383,5 @@ it('cancels an active page render with the same terminal session semantics as up
 	await entered.promise
 	controller.abort(new Error('stop rendering'))
 	expect(await rendering).toMatchObject({ message: 'stop rendering' })
-	await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'CLOSED' })
+	await expect(instance.update({ files: {} })).rejects.toMatchObject({ code: 'closed' })
 })

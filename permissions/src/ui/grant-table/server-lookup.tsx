@@ -1,10 +1,10 @@
+import type { Perm } from '@pluxel/services/permissions'
 import { m } from '#i18n/messages'
 import { Badge, Button, Code, Group, Paper, Select, Stack, Text, TextInput } from '@mantine/core'
 import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
 import { useMemo, useState, type FormEvent } from 'react'
 import type {
-	PermissionAction,
-	PermissionEffect,
+	PermissionCatalogAction,
 	PermissionGrant,
 	PermissionOwner,
 	PermissionScope,
@@ -85,7 +85,7 @@ export function TruncatedServerGrantsLookup({
 	onDraftChange,
 }: {
 	readonly owner: PermissionOwner
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly writable: boolean
@@ -98,7 +98,7 @@ export function TruncatedServerGrantsLookup({
 	const [prefixInput, setPrefixInput] = useState('')
 	const [submitted, setSubmitted] = useState<{
 		readonly definition?: string
-		readonly effect?: PermissionEffect
+		readonly effect?: Perm.ActionEffect
 		readonly patternPrefix?: string
 	}>({})
 
@@ -129,7 +129,7 @@ export function TruncatedServerGrantsLookup({
 	const query = grantsQuery.useQuery({
 		refresh,
 		owner,
-		...(definitionAddr ? { definition: definitionAddr } : {}),
+		...(definitionAddr ? { plugin: definitionAddr } : {}),
 		...(submitted.effect ? { effect: submitted.effect } : {}),
 		...(submitted.patternPrefix ? { patternPrefix: submitted.patternPrefix } : {}),
 		...(cursorState.cursor ? { cursor: cursorState.cursor } : {}),

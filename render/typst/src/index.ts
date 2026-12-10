@@ -1,4 +1,5 @@
-import { CONFIG_SCHEMA, BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { NodeModules, defineNodeModule } from '@pluxel/services/node'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
@@ -6,7 +7,7 @@ import { NativeCompilerClient } from './native-client.js'
 import { resolveNativeBinding } from './native-binding.ts'
 import { TypstConfig } from './config.ts'
 import type { TypstTemplate } from './contracts.ts'
-import { TypstError } from './errors.ts'
+import { TypstError, TypstStoppedError } from './errors.ts'
 import { DocumentSession, type TypstSession } from './session.ts'
 import { createTypstOperation, type TypstOperationOptions } from './operation.ts'
 import type { TypstSvgOptions } from './svg.ts'
@@ -48,7 +49,7 @@ export class TypstPlugin extends BasePlugin {
 		this.generation = generation
 		this.ctx.effects.defer(
 			async () => {
-				generation.controller.abort(new TypstError('CLOSED', 'TypstPlugin generation stopped'))
+				generation.controller.abort(new TypstStoppedError('TypstPlugin generation stopped'))
 				this.generation = undefined
 				await Promise.allSettled(generation.svg)
 			},
@@ -78,11 +79,11 @@ export class TypstPlugin extends BasePlugin {
 	/** Trusted Typst source to caller-owned SVG bytes; no session is retained. Requires Workers. */
 	async renderSvg(source: string, options: TypstSvgOptions = {}): Promise<Uint8Array> {
 		const generation = this.generation
-		if (!generation) throw new TypstError('CLOSED', 'TypstPlugin is not running')
+		if (!generation) throw new TypstStoppedError('TypstPlugin is not running')
 		if (typeof source !== 'string' || source.length === 0)
-			throw new TypstError('INVALID_INPUT', 'renderSvg requires non-empty Typst source')
+			throw new TypstError('invalid_input', 'renderSvg requires non-empty Typst source')
 		if (source.length > this.config.maxInputBytes)
-			throw new TypstError('LIMIT_EXCEEDED', 'Typst source exceeds the input byte limit')
+			throw new TypstError('limit_exceeded', 'Typst source exceeds the input byte limit')
 		const controller = new AbortController()
 		const operation = createTypstOperation(options, [
 			generation.controller.signal,
@@ -94,13 +95,13 @@ export class TypstPlugin extends BasePlugin {
 			const requestedOutputBytes =
 				options.maxOutputBytes === undefined ? this.config.maxOutputBytes : options.maxOutputBytes
 			if (!Number.isSafeInteger(requestedOutputBytes) || requestedOutputBytes <= 0)
-				throw new TypstError('INVALID_INPUT', 'maxOutputBytes must be a positive safe integer')
+				throw new TypstError('invalid_input', 'maxOutputBytes must be a positive safe integer')
 			const maxOutputBytes = Math.min(requestedOutputBytes, this.config.maxOutputBytes)
 			operation.signal.throwIfAborted()
 			const owner = this.ctx.caller ?? this.ctx
 			cleanup = owner.effects.defer(
 				async () => {
-					controller.abort(new TypstError('CLOSED', 'Typst SVG caller stopped'))
+					controller.abort(new TypstStoppedError('Typst SVG caller stopped'))
 					await pending?.catch(() => {})
 				},
 				{ tag: 'typst-svg' },
@@ -137,9 +138,9 @@ export class TypstPlugin extends BasePlugin {
 	async open(template: TypstTemplate, options: TypstOperationOptions = {}): Promise<TypstSession> {
 		const generation = this.generation
 		const artifact = generation?.compiler
-		if (!generation || !artifact) throw new TypstError('CLOSED', 'Typst compiler is not running')
+		if (!generation || !artifact) throw new TypstStoppedError('Typst compiler is not running')
 		if (generation.sessions.size >= this.config.maxSessions)
-			throw new TypstError('BUSY', 'Typst session capacity is full')
+			throw new TypstError('busy', 'Typst session capacity is full')
 		const client = new NativeCompilerClient(artifact.url, generation.bindingPath)
 		let ownerCleanup: { cancel(): void } | undefined
 		const session = new DocumentSession(
@@ -158,7 +159,7 @@ export class TypstPlugin extends BasePlugin {
 			})
 			await session.initialize(template, (signal) => this.readFonts(signal), options)
 			if (generation.controller.signal.aborted || !artifact.active)
-				throw new TypstError('CLOSED', 'Typst compiler was withdrawn during open')
+				throw new TypstStoppedError('Typst compiler was withdrawn during open')
 			return session
 		} catch (cause) {
 			try {
@@ -176,12 +177,12 @@ export class TypstPlugin extends BasePlugin {
 		const snapshot = this.fonts.portableFonts
 		const bytes = snapshot.fonts.reduce((sum, font) => sum + font.byteLength, 0)
 		if (bytes > this.config.maxFontBytes || snapshot.fonts.length > this.config.maxFiles)
-			throw new TypstError('LIMIT_EXCEEDED', 'Typst font snapshot exceeds configured limits')
+			throw new TypstError('limit_exceeded', 'Typst font snapshot exceeds configured limits')
 		const fonts: Uint8Array[] = []
 		for (const font of snapshot.fonts) {
 			if (font.family)
 				throw new TypstError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'Typst fonts must use embedded family names; Canvas family aliases are not supported',
 				)
 			fonts.push(await this.fonts.readPortableFont(font.id, { signal }))
@@ -191,7 +192,7 @@ export class TypstPlugin extends BasePlugin {
 }
 
 export { TypstConfig } from './config.ts'
-export { TypstError } from './errors.ts'
+export { TypstError, TypstStoppedError } from './errors.ts'
 export type { TypstPluginConfig } from './config.ts'
 export type { ResourceSource, TypstFiles, TypstTemplate } from './contracts.ts'
 export type { TypstDiagnostic, TypstErrorCode } from './errors.ts'

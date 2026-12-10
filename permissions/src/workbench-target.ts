@@ -1,8 +1,7 @@
-import type { WorkbenchPrincipal } from '@pluxel/workbench'
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue, type WorkbenchPrincipal } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { PermissionEditReceipt, PermissionEditResult } from './contracts.ts'
-import type { Permissions } from './index.ts'
+import type { PermissionsPlugin } from './index.ts'
 import { fields } from './input.ts'
 import type { PermissionsWorkbenchApi, PermissionWriteDto } from './workbench.ts'
 
@@ -33,13 +32,13 @@ interface CandidateAccess {
 }
 
 export class PermissionsWorkbenchTarget extends RpcTarget implements PermissionsWorkbenchApi {
-	readonly #permissions: Permissions
+	readonly #permissions: PermissionsPlugin
 	readonly #signal: AbortSignal
 	readonly #writable: boolean
 	readonly #candidates: CandidateAccess
 
 	constructor(
-		permissions: Permissions,
+		permissions: PermissionsPlugin,
 		access: 'none' | 'read' | 'write',
 		signal: AbortSignal,
 		candidates: CandidateAccess,
@@ -61,7 +60,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 			writable: this.#writable,
 			...(this.#candidates.available() && { candidates: true as const }),
 		}
-		assertWorkbenchDto(dto, 'Permissions access')
+		assertWorkbenchPortableValue(dto, 'Permissions access')
 		return dto
 	}
 
@@ -105,7 +104,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	listGrantsDto(input: Input<'listGrantsDto'>) {
 		return this.#read(() => {
 			if (input !== undefined)
-				fields(input, ' owner definition effect patternPrefix cursor ', 'grants list')
+				fields(input, ' owner plugin effect patternPrefix cursor ', 'grants list')
 			return this.#permissions.listGrants({ ...input, signal: this.#signal })
 		})
 	}
@@ -155,7 +154,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	subjectRoleSummaryDto(input: Input<'subjectRoleSummaryDto'>) {
 		return this.#read(() => {
 			fields(input, ' subjectKey scopes ', 'subject role summary')
-			return this.#permissions.subjectRoleSummary({ ...input, signal: this.#signal })
+			return this.#permissions.getSubjectRoleSummary({ ...input, signal: this.#signal })
 		})
 	}
 
@@ -239,7 +238,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		this.#signal.throwIfAborted()
 		const value = await operation()
 		this.#signal.throwIfAborted()
-		assertWorkbenchDto(value, 'Permissions snapshot')
+		assertWorkbenchPortableValue(value, 'Permissions snapshot')
 		return value
 	}
 
@@ -253,9 +252,9 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 				)
 			: {
 					ok: false,
-					error: { code: 'FORBIDDEN', message: 'Current management session is read-only.' },
+					error: { code: 'forbidden', message: 'Current management session is read-only.' },
 				}
-		assertWorkbenchDto(result, 'Permissions mutation result')
+		assertWorkbenchPortableValue(result, 'Permissions mutation result')
 		return result
 	}
 }

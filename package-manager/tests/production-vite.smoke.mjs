@@ -176,7 +176,7 @@ try {
 				assert.ok(created.ok)
 				const stale = await installer.confirmInstall(first.id)
 				assert.equal(stale.ok, false)
-				assert.equal(stale.failed[0].code, 'INVALID_PLAN')
+				assert.equal(stale.failed[0].code, 'invalid_plan')
 				const snapshot = await installer.snapshot()
 				assert.equal(
 					snapshot.packages.find(({ name }) => name === 'fixture-a').installedVersion,
@@ -323,10 +323,10 @@ try {
 				const app = await readFile(`${root}/app.mjs`, 'utf8')
 				await writeFile(
 					`${root}/app.mjs`,
-					"import {workbenchService} from '@pluxel/workbench/service'; import {workbenchHttp} from '@pluxel/workbench/http';\n" +
+					"import {workbenchService} from '@pluxel/workbench/service'; import {workbenchShellHttp} from '@pluxel/workbench/shell';\n" +
 						app.replace(
 							'services:[elysia(), commands(), nodeModules(), workers()]',
-							"services:[elysia(), commands(), nodeModules(), workers(),workbenchService(),workbenchHttp({uiBasePath:'/admin'})]",
+							"services:[elysia(), commands(), nodeModules(), workers(),workbenchService(),workbenchShellHttp({uiBasePath:'/admin'})]",
 						),
 				)
 				const controller = new AbortController()

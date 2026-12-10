@@ -20,11 +20,11 @@ describe('restricted Typst math formula', () => {
 			'"string literal"',
 		]) {
 			expect(() => validateTypstMathFormula(source, 128)).toThrow(
-				expect.objectContaining({ code: 'FORMULA_INVALID' }),
+				expect.objectContaining({ code: 'formula_invalid' }),
 			)
 		}
 		expect(() => validateTypstMathFormula('x'.repeat(129), 128)).toThrow(
-			expect.objectContaining({ code: 'FORMULA_TOO_LARGE' }),
+			expect.objectContaining({ code: 'formula_too_large' }),
 		)
 	})
 
@@ -45,7 +45,7 @@ describe('restricted Typst math formula', () => {
 		expect(() => validateTypstMathFormula('', 128)).toThrow(MarkdownError)
 	})
 
-	it.each(['LIMIT_EXCEEDED', 'COMPILE_FAILED'])(
+	it.each(['limit_exceeded', 'compile_failed'])(
 		'preserves unknown provider failures with the %s code',
 		async (code) => {
 			const config = v.parse(TakumiMarkdownConfig, {})

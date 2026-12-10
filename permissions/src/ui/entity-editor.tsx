@@ -1,10 +1,10 @@
 import { m } from '#i18n/messages'
 import { Paper, Text } from '@mantine/core'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionRoleOverview,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { RoleWorkspace } from './entity-editor/role-workspace.tsx'
 import { SubjectWorkspace } from './entity-editor/subject-workspace.tsx'
@@ -35,7 +35,7 @@ export function EntityEditor({
 	readonly roles: readonly ProjectedRole[]
 	readonly baselineRoles: readonly PermissionRoleOverview[]
 	readonly roleNameMap: ReadonlyMap<string, string>
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly writable: boolean
@@ -43,7 +43,7 @@ export function EntityEditor({
 	readonly policyRevision: number
 	readonly subjectLabels: Readonly<Record<string, string>>
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onDraftChange(next: StagingDraft): void
 	onSelect(selection: EntitySelection): void
 	onRefresh(): void
@@ -129,7 +129,7 @@ function ExistingEntityEditor({
 	readonly roles: readonly ProjectedRole[]
 	readonly baselineRoles: readonly PermissionRoleOverview[]
 	readonly roleNameMap: ReadonlyMap<string, string>
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly writable: boolean
@@ -137,7 +137,7 @@ function ExistingEntityEditor({
 	readonly policyRevision: number
 	readonly subjectLabels: Readonly<Record<string, string>>
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onDraftChange(next: StagingDraft): void
 	onSelect(selection: EntitySelection): void
 	onRefresh(): void

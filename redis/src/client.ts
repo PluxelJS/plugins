@@ -1,7 +1,6 @@
 import type { Workbench } from '@pluxel/workbench'
 import {
 	BasePlugin,
-	CONFIG_SCHEMA,
 	createKeyedReconciler,
 	secret,
 	type KeyedItemContext,
@@ -10,6 +9,7 @@ import {
 	type Context,
 	defineServiceRef,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import {
@@ -90,9 +90,9 @@ export interface RedisConnection {
 	readonly scripts: RedisScripts
 }
 
-export class RedisNotRunningError extends Error {
-	override name = 'RedisNotRunningError'
-	readonly code = 'REDIS_NOT_RUNNING'
+export class RedisStoppedError extends Error {
+	override readonly name = 'RedisStoppedError'
+	readonly code = 'redis_stopped'
 
 	constructor() {
 		super('Redis capability belongs to a stopped provider or consumer.')
@@ -100,8 +100,8 @@ export class RedisNotRunningError extends Error {
 }
 
 export class RedisConnectionNotFoundError extends Error {
-	override name = 'RedisConnectionNotFoundError'
-	readonly code = 'REDIS_CONNECTION_NOT_FOUND'
+	override readonly name = 'RedisConnectionNotFoundError'
+	readonly code = 'redis_connection_not_found'
 
 	constructor(readonly connectionId: string) {
 		super(`Redis connection "${connectionId}" is not configured.`)
@@ -109,8 +109,8 @@ export class RedisConnectionNotFoundError extends Error {
 }
 
 export class RedisConnectionError extends Error {
-	override name = 'RedisConnectionError'
-	readonly code = 'REDIS_CONNECTION_ERROR'
+	override readonly name = 'RedisConnectionError'
+	readonly code = 'redis_connection_error'
 
 	constructor(
 		readonly connectionId: string,
@@ -171,7 +171,7 @@ export class RedisPlugin extends Redis {
 		if (existing) return existing
 		const handle = new RedisConnectionHandle(id, () => {
 			if (!this.active || !owner.active || this.owners.get(owner.context) !== owner)
-				throw new RedisNotRunningError()
+				throw new RedisStoppedError()
 			return this.connections.require(id).client
 		})
 		owner.handles.set(id, handle)
@@ -258,7 +258,7 @@ export class RedisPlugin extends Redis {
 		const ended = () =>
 			setStatus({
 				state: 'error',
-				code: 'CONNECTION_CLOSED',
+				code: 'connection_closed',
 				message: 'The Redis connection closed.',
 			})
 		const onError = (error: Error) => {
@@ -267,7 +267,7 @@ export class RedisPlugin extends Redis {
 			if (/^(WRONGPASS|NOAUTH)\b/u.test(error.message)) {
 				setStatus({
 					state: 'error',
-					code: 'AUTHENTICATION_FAILED',
+					code: 'authentication_failed',
 					message: 'Redis rejected the configured credentials.',
 				})
 			} else {
@@ -316,7 +316,7 @@ export class RedisPlugin extends Redis {
 	}
 
 	private workbenchStatus(signal: AbortSignal): RedisWorkbenchStatus {
-		if (signal.aborted || !this.active) throw new RedisNotRunningError()
+		if (signal.aborted || !this.active) throw new RedisStoppedError()
 		return {
 			connections: this.connections.ids().map((id) => {
 				const status = this.connections.status(id)!
@@ -362,7 +362,7 @@ export class RedisPlugin extends Redis {
 		const context = this.ctx.caller ?? this.ctx
 		let owner = this.owners.get(context)
 		if (owner) {
-			if (!owner.active) throw new RedisNotRunningError()
+			if (!owner.active) throw new RedisStoppedError()
 			return owner
 		}
 		owner = { active: true, context, handles: new Map() }
@@ -376,13 +376,13 @@ export class RedisPlugin extends Redis {
 			})
 		} catch {
 			this.releaseOwner(owner)
-			throw new RedisNotRunningError()
+			throw new RedisStoppedError()
 		}
 		return owner
 	}
 
 	private assertRunning(): void {
-		if (!this.active) throw new RedisNotRunningError()
+		if (!this.active) throw new RedisStoppedError()
 	}
 
 	private releaseOwner(owner: RedisOwnerState): void {

@@ -1,9 +1,9 @@
 import { resolveLocale } from '#i18n'
 import { formatPluginDefinitionReference } from '@pluxel/core'
-import { formatScopeId } from '@pluxel/services/permissions'
+import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import { createWorkbenchRenderer, type WorkbenchQueryFamilyResource } from '@pluxel/workbench/react'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionOwner,
 	PermissionOwnerPolicy,
 	PermissionWorkspaceOverview,
@@ -38,7 +38,7 @@ export const workspaceOverviewQuery: WorkbenchQueryFamilyResource<
 
 export interface ActionCatalogSnapshot {
 	readonly catalogRevision: number
-	readonly items: readonly PermissionAction[]
+	readonly items: readonly PermissionCatalogAction[]
 }
 
 function releaseCapnweb(value: unknown): void {
@@ -55,7 +55,7 @@ export const allActionsQuery: WorkbenchQueryFamilyResource<
 	({ api }, { refresh, locale }: Refresh & { readonly locale?: string }) => ({
 		queryKey: ['permissions', 'all-actions', refresh, locale ?? null],
 		queryFn: async () => {
-			const items: PermissionAction[] = []
+			const items: PermissionCatalogAction[] = []
 			let cursor: string | null = null
 			let catalogRevision = 0
 			do {
@@ -170,8 +170,10 @@ export const candidatesQuery = managerScope.queryFamily(
 			input.action
 				? [formatPluginDefinitionReference(input.action.definition), input.action.action]
 				: null,
-			input.scopes?.map(({ definition, key, value }) => [formatScopeId(definition, key), value]) ??
-				[],
+			input.scopes?.map(({ definition, key, value }) => [
+				formatPermissionScopeId(definition, key),
+				value,
+			]) ?? [],
 		],
 		queryFn: () => api.searchCandidatesDto(input),
 	}),
@@ -202,8 +204,10 @@ export const subjectRoleSummaryQuery = managerScope.queryFamily(
 			'subject-role-summary',
 			refresh,
 			input.subjectKey,
-			input.scopes?.map(({ definition, key, value }) => [formatScopeId(definition, key), value]) ??
-				[],
+			input.scopes?.map(({ definition, key, value }) => [
+				formatPermissionScopeId(definition, key),
+				value,
+			]) ?? [],
 		],
 		queryFn: () => api.subjectRoleSummaryDto(input),
 	}),
@@ -224,7 +228,7 @@ export const grantsQuery: WorkbenchQueryFamilyResource<
 					? `role:${input.owner.roleId}`
 					: `subject:${input.owner.subjectKey}`
 				: null,
-			input.definition ? formatPluginDefinitionReference(input.definition) : null,
+			input.plugin ? formatPluginDefinitionReference(input.plugin) : null,
 			input.effect ?? null,
 			input.patternPrefix ?? null,
 			input.cursor ?? null,

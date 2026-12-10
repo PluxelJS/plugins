@@ -10,9 +10,9 @@ import {
 	formatPluginNodeReference,
 } from '@pluxel/core'
 import {
-	allOf,
-	createContext,
-	definePerm,
+	allOfScopes,
+	createPermContext,
+	definePluginPermissions,
 	Perm,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
@@ -24,7 +24,7 @@ import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { Miniflare } from 'miniflare'
 import { expect, it, vi } from 'vitest'
-import { BASE_ROLE_ID, Permissions } from '../src/index.ts'
+import { BASE_ROLE_ID, PermissionsPlugin } from '../src/index.ts'
 import { PermissionsDatabase } from '../src/database.ts'
 import { storeSelector } from '../src/policy-input.ts'
 import {
@@ -81,16 +81,16 @@ class D1Consumer extends BasePlugin {
 	can(subjectKey: string, project: string) {
 		return this.perm.can(
 			d1Perms.actions['example.read'],
-			createContext(subjectKey, { scopes: [this.project.of(project)] }),
+			createPermContext(subjectKey, { scopes: [this.project.of(project)] }),
 		)
 	}
 
 	admin(subjectKey: string) {
-		return this.perm.can(d1Perms.actions['example.admin'], createContext(subjectKey))
+		return this.perm.can(d1Perms.actions['example.admin'], createPermContext(subjectKey))
 	}
 }
 
-const d1Perms = definePerm.plugin(D1Consumer, {
+const d1Perms = definePluginPermissions(D1Consumer, {
 	scopes: {
 		scope: { type: String },
 		domain: { type: BigInt },
@@ -106,7 +106,7 @@ const d1Perms = definePerm.plugin(D1Consumer, {
 })
 
 @Plugin()
-class DuplicatePermissions extends Permissions {}
+class DuplicatePermissions extends PermissionsPlugin {}
 
 it('boots the initial migration with base-role checks and confirms SQLite query plans', async () => {
 	using db = new DatabaseSync(':memory:')
@@ -224,7 +224,7 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 
 it('reuses the default SQLite owner and preserves legacy row identities across Host restarts', async () => {
 	await using directory = await createDiskFixture({})
-	const node = Permissions.nodeAddress()
+	const node = PermissionsPlugin.nodeAddress()
 	const services = () => [sqlite(libsql({ directory: directory.path })), installPermissions()]
 	{
 		await using host = await createTestHost({ services: services() })
@@ -270,7 +270,7 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 	{
 		await using host = await createTestHost({ services: services() })
 		const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
-		expect(permissions.status()).toMatchObject({ policyRevision: 19, enforce: true })
+		expect(permissions.getStatus()).toMatchObject({ policyRevision: 19, enforce: true })
 		expect(await consumer.can('legacy:42', 'legacy-project')).toBe(true)
 		expect(await consumer.can('legacy:42', 'other-project')).toBe(false)
 		const { items } = await permissions.listGrants()
@@ -323,7 +323,7 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 
 it('keeps the current SQLite writer after a duplicate official provider cannot reserve the slot', async () => {
 	await using directory = await createDiskFixture({})
-	const node = Permissions.nodeAddress()
+	const node = PermissionsPlugin.nodeAddress()
 	const currentOwner = formatPluginNodeReference(node)
 	const duplicate = DuplicatePermissions.nodeAddress()
 	const duplicateOwner = formatPluginNodeReference(duplicate)
@@ -346,11 +346,11 @@ it('keeps the current SQLite writer after a duplicate official provider cannot r
 	using activation = vi.spyOn(PolicyStore.prototype, 'activate')
 	const failed = await host.commitExpectFail((change) => change.start(duplicate))
 	expect(failed.lifecycleReport.issues).toContainEqual(
-		expect.objectContaining({ kind: 'start-failed' }),
+		expect.objectContaining({ kind: 'start_failed' }),
 	)
 	expect(routed).toEqual([currentOwner, duplicateOwner])
 	expect(activation).not.toHaveBeenCalled()
-	expect(permissions.status().policyRevision).toBe(1)
+	expect(permissions.getStatus().policyRevision).toBe(1)
 	const updated = await permissions.setGrant({ ...grant, effect: 'deny', expectedRevision: 1 })
 	expect(updated.isOk() && updated.value.policyRevision).toBe(2)
 	expect(await consumer.can('existing:writer', 'any')).toBe(false)
@@ -358,7 +358,7 @@ it('keeps the current SQLite writer after a duplicate official provider cannot r
 
 it('maps each old SQLite fork file to a separate default owner while retaining policy isolation', async () => {
 	await using legacy = await createDiskFixture({})
-	const node = Permissions.nodeAddress()
+	const node = PermissionsPlugin.nodeAddress()
 	const defaultOwner = formatPluginNodeReference(node)
 	const library = libsql({ directory: legacy.path })
 	const diskFile = (owner: string, lineage: string) =>
@@ -403,7 +403,7 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 			initialConfig: { superSubjects: [`legacy:${forkId}`] },
 		})
 		const consumer = await host.start(D1Consumer.nodeAddress())
-		expect(permissions.status().policyRevision).toBe(1)
+		expect(permissions.getStatus().policyRevision).toBe(1)
 		expect(await permissions.listGrants()).toMatchObject({
 			items: [{ grantId: 1, effect, selector: [] }],
 		})
@@ -411,7 +411,7 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 		expect(await consumer.admin('legacy:east')).toBe(forkId === 'east')
 		expect(await consumer.admin('legacy:west')).toBe(forkId === 'west')
 		expect(
-			await permissions.subjectRoleSummary(
+			await permissions.getSubjectRoleSummary(
 				{ subjectKey: 'legacy:east' },
 				{ outranks: { subjectKey: 'legacy:west' } },
 			),
@@ -494,7 +494,7 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 	})
 	try {
 		const binding = await runtime.getD1Database('DB')
-		const node = Permissions.nodeAddress()
+		const node = PermissionsPlugin.nodeAddress()
 		const owner = formatPluginNodeReference(node)
 		await migrateD1(binding, {
 			owner,
@@ -523,11 +523,11 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 					selector: project.eq(`set-${i}`),
 				})),
 				...Array.from({ length: 101 }, (_, i) => ({
-					kind: 'assign-role' as const,
+					kind: 'set-membership' as const,
 					subjectKey: `member-${i}`,
-					roleId,
+					role: { kind: 'role' as const, roleId },
 					selector: i
-						? allOf(project.eq(`set-${i}`), domain.eq(11122233344455566677n))
+						? allOfScopes(project.eq(`set-${i}`), domain.eq(11122233344455566677n))
 						: project.eq('set-0'),
 				})),
 				{
@@ -587,9 +587,9 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 					selector: project.eq('alpha'),
 				},
 				{
-					kind: 'assign-role',
+					kind: 'set-membership',
 					subjectKey: 'd1:mod',
-					roleRef: 'mod',
+					role: { kind: 'new-role', ref: 'mod' },
 					selector: project.eq('alpha'),
 				},
 			],
@@ -684,7 +684,7 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 		reads.wait(fence.promise, aborter.signal).catch((error: unknown) => error),
 	)
 	expect(running).toBe(32)
-	await expect(reads.run(async () => {})).rejects.toMatchObject({ reason: 'OVERLOADED' })
+	await expect(reads.run(async () => {})).rejects.toMatchObject({ reason: 'overloaded' })
 	const reason = new Error('cancel read')
 	aborter.abort(reason)
 	expect(await Promise.all(waiters)).toEqual(waiters.map(() => reason))
@@ -698,7 +698,7 @@ it('limits read throughput and shares queue capacity with cancelable fence waite
 	await Promise.all([...active, queued])
 	expect(queuedRan).toBe(true)
 	await reads.stop()
-	await expect(reads.run(async () => {})).rejects.toMatchObject({ reason: 'NOT_READY' })
+	await expect(reads.run(async () => {})).rejects.toMatchObject({ reason: 'not_ready' })
 })
 
 it('separates numeric role keys from subject keys even when only one entry fits', async () => {
@@ -800,7 +800,7 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
 	const [permissions, consumer] = await host.start([
-		Permissions.nodeAddress(),
+		PermissionsPlugin.nodeAddress(),
 		D1Consumer.nodeAddress(),
 	])
 	const definition = D1Consumer.address()
@@ -849,7 +849,7 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 		expectedRevision: 1,
 	})
 	expect(cycle3.isErr() && cycle3.error).toMatchObject({
-		code: 'INVALID_POLICY',
+		code: 'invalid_policy',
 		field: 'parents',
 	})
 
@@ -861,7 +861,7 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 			{ kind: 'create-role', ref: 'y', name: 'Y', parents: [{ kind: 'new-role', ref: 'x' }] },
 		],
 	})
-	expect(newCycle.isErr() && newCycle.error.code).toBe('INVALID_POLICY')
+	expect(newCycle.isErr() && newCycle.error.code).toBe('invalid_policy')
 
 	// Reject self-loop, base role parent, base role child, duplicate ref, unknown ref.
 	for (const bad of [
@@ -888,7 +888,7 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 		}),
 	]) {
 		const res = await bad
-		expect(res.isErr() && res.error.code).toBe('INVALID_POLICY')
+		expect(res.isErr() && res.error.code).toBe('invalid_policy')
 	}
 
 	// Reject update-grant colliding with another existing grant on the same owner/pattern/selector.
@@ -899,21 +899,21 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 		changes: [{ kind: 'update-grant', grantId: readGrant.grantId, pattern: 'example.admin' }],
 	})
 	expect(collision.isErr() && collision.error).toMatchObject({
-		code: 'INVALID_POLICY',
+		code: 'invalid_policy',
 		field: 'changes[0]',
 	})
 
 	// Revision stayed untouched at 1 throughout all rejected mutations.
-	expect(permissions.status().policyRevision).toBe(1)
+	expect(permissions.getStatus().policyRevision).toBe(1)
 
 	// Populate > 50 subjects to verify listPolicySubjects keyset pagination, query, and roleId filter.
 	const seedSubjects = await permissions.applyChanges({
 		expectedRevision: 1,
 		changes: [
 			...Array.from({ length: 55 }, (_, i) => ({
-				kind: 'assign-role' as const,
+				kind: 'set-membership' as const,
 				subjectKey: `user:${String(i).padStart(2, '0')}`,
-				roleId: i % 2 === 0 ? a! : b!,
+				role: { kind: 'role' as const, roleId: i % 2 === 0 ? a! : b! },
 			})),
 			{
 				kind: 'set-grant',

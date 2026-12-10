@@ -5,7 +5,7 @@ import type {
 	PermissionInheritedGrant,
 	PermissionOwnerPolicy,
 	PermissionRoleOverview,
-	PolicyRoleRef,
+	PermissionRoleRef,
 } from '../../contracts.ts'
 import { ownerRefKey, roleRefKey } from './keys.ts'
 import {
@@ -30,8 +30,8 @@ import type {
 
 function buildParentGraph(
 	roles: readonly Pick<ProjectedRole, 'ref' | 'parents' | 'status'>[],
-): Map<string, readonly PolicyRoleRef[]> {
-	const graph = new Map<string, readonly PolicyRoleRef[]>()
+): Map<string, readonly PermissionRoleRef[]> {
+	const graph = new Map<string, readonly PermissionRoleRef[]>()
 	for (const role of roles) {
 		if (role.status === 'removed') continue
 		graph.set(roleRefKey(role.ref), role.parents)
@@ -45,8 +45,8 @@ function buildParentGraph(
  */
 export function wouldCreateCycle(
 	roles: readonly Pick<ProjectedRole, 'ref' | 'parents' | 'status'>[],
-	childRef: PolicyRoleRef,
-	candidateParentRef: PolicyRoleRef,
+	childRef: PermissionRoleRef,
+	candidateParentRef: PermissionRoleRef,
 ): boolean {
 	const childKey = roleRefKey(childRef)
 	const candidateKey = roleRefKey(candidateParentRef)
@@ -73,12 +73,12 @@ export function wouldCreateCycle(
 
 export function getReachableAncestors(
 	roles: readonly Pick<ProjectedRole, 'ref' | 'parents' | 'status'>[],
-	startRef: PolicyRoleRef,
-): readonly PolicyRoleRef[] {
+	startRef: PermissionRoleRef,
+): readonly PermissionRoleRef[] {
 	const graph = buildParentGraph(roles)
 	const startKey = roleRefKey(startRef)
 	const visited = new Set<string>([startKey])
-	const result: PolicyRoleRef[] = []
+	const result: PermissionRoleRef[] = []
 	const queue: string[] = [startKey]
 	while (queue.length > 0) {
 		const current = queue.shift()!
@@ -129,7 +129,7 @@ function resolveOwnerLabel(
 }
 
 function resolveRoleRefLabel(
-	ref: PolicyRoleRef,
+	ref: PermissionRoleRef,
 	roleNameMap: ReadonlyMap<string, string>,
 	locale: Locale,
 ): string {
@@ -443,7 +443,7 @@ export function applyDraftToRoles(
 		const isRemoved = deletedSet.has(role.roleId)
 		const update = draft.updatedRoles[role.roleId]
 		const stagedParents = draft.roleParents[role.roleId]
-		const parents: readonly PolicyRoleRef[] = stagedParents
+		const parents: readonly PermissionRoleRef[] = stagedParents
 			? stagedParents
 			: role.parentIds
 					.filter((pid) => !deletedSet.has(pid))

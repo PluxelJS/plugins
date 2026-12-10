@@ -3,6 +3,9 @@ import type { PluginSourceImpact, PluginSourcePublication } from '@pluxel/host/s
 import type { PackageHostImpact } from './contracts.ts'
 
 export class PackageSourceConflict extends Error {
+	override readonly name = 'PackageSourceConflict'
+	readonly code = 'source_conflict'
+
 	constructor(
 		readonly input: string,
 		reference: string,

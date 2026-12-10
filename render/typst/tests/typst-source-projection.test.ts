@@ -47,7 +47,7 @@ describe('source projection and localized edits', () => {
 			state.edit({ path: current.path, baseRevision: current.revision, document: invalid }),
 		).toMatchObject({
 			ok: false,
-			issues: [{ code: 'SYNTAX_ERROR', path: 'body' }],
+			issues: [{ code: 'syntax_error', path: 'body' }],
 		})
 		expect(state.revision).toBe(1)
 		expect(state.open('body').source).toBe('Edited')
@@ -210,7 +210,7 @@ describe('source projection and localized edits', () => {
 		})
 		expect(result).toMatchObject({
 			ok: false,
-			issues: [{ code: 'UNSUPPORTED_EDIT', message: expect.stringContaining('binding') }],
+			issues: [{ code: 'unsupported_edit', message: expect.stringContaining('binding') }],
 		})
 		expect(state.revision).toBe(0)
 		expect(state.open('body.typ').source).toBe(files['body.typ'])
@@ -247,7 +247,7 @@ describe('source projection and localized edits', () => {
 			components.edit({ path: old.path, baseRevision: old.revision, document: next }),
 		).toMatchObject({
 			ok: false,
-			issues: [{ code: 'UNSUPPORTED_EDIT', message: expect.stringContaining('binding') }],
+			issues: [{ code: 'unsupported_edit', message: expect.stringContaining('binding') }],
 		})
 		expect(components.revision).toBe(0)
 	})
@@ -418,7 +418,7 @@ describe('source projection and localized edits', () => {
 		expect(all(p.document).find((node) => node.attrs?.role === 'invalid')?.attrs?.source).toBe(
 			'#text[未闭合',
 		)
-		expect(p.diagnostics[0]?.code).toBe('SYNTAX_ERROR')
+		expect(p.diagnostics[0]?.code).toBe('syntax_error')
 		expect(
 			edit(source, (doc) => {
 				all(doc).find((node) => node.attrs?.role === 'invalid')!.attrs!.source += ']'
@@ -699,7 +699,7 @@ describe('source projection and localized edits', () => {
 		components[0]!.attrs!.props = { title: 'replacement', count: -1 }
 		expect(state.edit({ path, baseRevision, document })).toMatchObject({
 			ok: false,
-			issues: [{ code: 'UNSUPPORTED_EDIT', message: expect.stringContaining('parameter title') }],
+			issues: [{ code: 'unsupported_edit', message: expect.stringContaining('parameter title') }],
 		})
 		expect(state.open(path).source).toBe(source)
 		components[0]!.attrs!.props = { count: -2 }
@@ -968,7 +968,7 @@ describe('source projection and localized edits', () => {
 			})
 			editor.view.dispatch(transaction)
 			expect(state.snapshot().files['main.typ']).toBe(source + '\n// external')
-			expect(issues.some((issue) => issue.code === 'CONFLICT')).toBe(true)
+			expect(issues.some((issue) => issue.code === 'conflict')).toBe(true)
 		} finally {
 			editor.destroy()
 		}

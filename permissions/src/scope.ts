@@ -3,17 +3,20 @@ import {
 	parsePluginDefinitionReference,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
-import { formatScopeId, type PermissionEngine } from '@pluxel/services/permissions'
-import type { SerializedScopeSelector, SerializedScopeTerm } from './contracts.ts'
+import {
+	formatPermissionScopeId,
+	type Perm,
+	type PermissionEngine,
+} from '@pluxel/services/permissions'
+import type { PermissionScopeSelectorDto, PermissionScopeTermDto } from './contracts.ts'
 import { fields, textKey } from './input.ts'
 
-export type ScopeValue = string | number | bigint
-export type ContextValues = ReturnType<PermissionEngine.Scopes['contextValues']>
+export type ContextValues = ReturnType<PermissionEngine.ScopeCatalog['contextValues']>
 
 export interface ScopeTerm {
 	readonly ordinal: number
-	readonly values: readonly ScopeValue[]
-	readonly set?: ReadonlySet<ScopeValue>
+	readonly values: readonly Perm.ScopeValue[]
+	readonly set?: ReadonlySet<Perm.ScopeValue>
 }
 
 interface StoredSelectorTerm {
@@ -24,7 +27,7 @@ interface StoredSelectorTerm {
 
 const MAX_VALUES = 128
 
-export function encodeStoredSelector(input: SerializedScopeSelector): string {
+export function encodeStoredSelector(input: PermissionScopeSelectorDto): string {
 	return JSON.stringify(
 		input.map((term) =>
 			term.definition !== undefined
@@ -39,12 +42,12 @@ export function encodeStoredSelector(input: SerializedScopeSelector): string {
 }
 
 export function compileSelector(
-	scopes: PermissionEngine.Scopes,
-	input: SerializedScopeSelector,
+	scopes: PermissionEngine.ScopeCatalog,
+	input: PermissionScopeSelectorDto,
 ): readonly ScopeTerm[] | undefined {
 	const terms: ScopeTerm[] = []
 	for (const { definition, key, values } of input) {
-		const scope = scopes.scope(formatScopeId(definition, key))
+		const scope = scopes.scope(formatPermissionScopeId(definition, key))
 		if (!scope) return undefined
 		const decoded = values.map(scope.codec.decodeText)
 		terms.push({
@@ -65,10 +68,10 @@ export function matchesScope(terms: readonly ScopeTerm[], context: ContextValues
 }
 
 /** Stored selectors can refer to offline keys, but their structure must still be valid. */
-export function storedSelector(json: string): SerializedScopeSelector {
+export function storedSelector(json: string): PermissionScopeSelectorDto {
 	const input: unknown = JSON.parse(json)
 	if (!Array.isArray(input)) throw new TypeError('Stored selector must be an array')
-	const terms: SerializedScopeTerm[] = []
+	const terms: PermissionScopeTermDto[] = []
 	let previous: string | undefined
 	for (const term of input as StoredSelectorTerm[]) {
 		fields(term, ' definition key values ', 'stored scope term')
@@ -79,7 +82,7 @@ export function storedSelector(json: string): SerializedScopeSelector {
 				throw new TypeError('Stored scope definition must be a string')
 			definition = parsePluginDefinitionReference(term.definition)
 		}
-		const scopeId = formatScopeId(definition, key)
+		const scopeId = formatPermissionScopeId(definition, key)
 		if (previous !== undefined && previous >= scopeId)
 			throw new TypeError('Stored scope keys must be sorted and unique')
 		previous = scopeId

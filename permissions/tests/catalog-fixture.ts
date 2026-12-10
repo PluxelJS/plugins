@@ -1,20 +1,17 @@
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import type { PermissionEngine } from '@pluxel/services/permissions'
-import type { ScopeValue } from '../../../packages/services/src/permissions/codec.ts'
 import {
 	CommittedScopeCatalog,
 	type CommittedScope,
 } from '../../../packages/services/src/permissions/scope.ts'
-import {
-	scopeIdentity,
-	type ScopeDef,
-} from '../../../packages/services/src/permissions/definition.ts'
+import { scopeIdentity } from '../../../packages/services/src/permissions/definition.ts'
+import type { Perm } from '../../../packages/services/src/permissions/token.ts'
 
 export {
-	rootScope as fixtureScope,
-	plugin as fixturePluginPermissions,
+	defineRootPermissionScope as fixtureScope,
+	definePluginPermissions as fixturePluginPermissions,
 } from '../../../packages/services/src/permissions/define.mts'
-export { createContext } from '../../../packages/services/src/permissions/context.ts'
+export { createPermContext } from '../../../packages/services/src/permissions/context.ts'
 
 /** Supplies committed snapshots to the isolated policy engine and benchmark. */
 export class CatalogFixture {
@@ -28,7 +25,7 @@ export class CatalogFixture {
 		this.catalog = this.publish(0)
 	}
 
-	addScope<Value extends ScopeValue>(scope: ScopeDef<Value>): ScopeDef<Value> {
+	addScope<Value extends Perm.ScopeValue>(scope: Perm.Scope<Value>): Perm.Scope<Value> {
 		const scopeId = scope.scopeId
 		const ordinal = this.#scopes.get(scopeId)?.ordinal ?? this.#scopes.size
 		this.#scopes.set(scopeId, {
@@ -71,7 +68,7 @@ export class CatalogFixture {
 		return (this.catalog = {
 			catalogRevision,
 			// The fixture runs source modules directly. Both declarations describe the same facade.
-			scopes: new CommittedScopeCatalog(this.#scopes) as unknown as PermissionEngine.Scopes,
+			scopes: new CommittedScopeCatalog(this.#scopes) as unknown as PermissionEngine.ScopeCatalog,
 			action: (definition, action) =>
 				all.find((item) => item.action === action && keyOf(item) === definition),
 			actions: (definition) =>

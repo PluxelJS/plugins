@@ -72,7 +72,7 @@ describe('ECharts worker rendering', () => {
 		)
 		expect(imageCountResponse).toMatchObject({
 			ok: false,
-			error: { code: 'IMAGE_SOURCE_TOO_LARGE' },
+			error: { code: 'image_source_too_large' },
 		})
 
 		const imageBytesResponse = await run(
@@ -86,7 +86,7 @@ describe('ECharts worker rendering', () => {
 		)
 		expect(imageBytesResponse).toMatchObject({
 			ok: false,
-			error: { code: 'IMAGE_SOURCE_TOO_LARGE' },
+			error: { code: 'image_source_too_large' },
 		})
 	})
 
@@ -104,7 +104,7 @@ describe('ECharts worker rendering', () => {
 
 		expect(response).toMatchObject({
 			ok: false,
-			error: { code: 'OUTPUT_TOO_LARGE' },
+			error: { code: 'output_too_large' },
 		})
 	})
 })

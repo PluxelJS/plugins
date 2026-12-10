@@ -1,5 +1,5 @@
 import type {
-	ManagementAccessPrincipal,
+	ManagementProviderPrincipal,
 	ManagementAuthenticationCookieCommit,
 	ManagementAuthenticationProviderSession,
 	ManagementAuthenticationProviderStep,
@@ -196,7 +196,7 @@ export class PasswordAuthenticationSession implements ManagementAuthenticationPr
 }
 
 export function authenticatedSession(
-	principal: ManagementAccessPrincipal,
+	principal: ManagementProviderPrincipal,
 	logout?: () => ManagementAuthenticationCookieCommit | undefined,
 	authorizationSignal?: AbortSignal,
 ): FixedAuthenticationSession {

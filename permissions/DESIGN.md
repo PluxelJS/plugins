@@ -1,6 +1,6 @@
 # 官方 Permissions 提供方
 
-每个 Host root 持有权限目录及引擎插槽。官方 `Permissions` 节点接入默认 provider 模式，持有 SQLite 策略、缓存、写入恢复和管理入口。可信入口构造主体与维度，业务插件登记动作并在受保护操作前调用 `Perm`。公开调用见[权限指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/permissions.md)。
+每个 Host root 持有权限目录及引擎插槽。官方 `PermissionsPlugin` 节点接入默认 provider 模式，持有 SQLite 策略、缓存、写入恢复和管理入口。可信入口构造主体与维度，业务插件登记动作并在受保护操作前调用 `Perm`。公开调用见[权限指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/permissions.md)。
 
 ## 裁决、继承与有效期
 
@@ -13,7 +13,7 @@
 
 组继承采用静态全局 DAG（`permission_role_parents`），写入时执行全图无环检测，快照发布时预计算每个角色的传递祖先 `roleAncestors`。在 [`compiler.ts`](src/compiler.ts) 构建主体的 `MembershipIndex` 时，每条直接成员绑定 `{ roleId, selector, expiresAt }` 静态展平为 `[roleId, ...ancestors]`，共享同一 `selector` 与 `expiresAt`，并复用同角色取最晚有效期的去重逻辑。`RoleMembership` 结构、`evaluateHot`、`canFromRoles`、`bindPolicy` 和 `AccessView` 热路径核心循环零额外开销。`referencedRoleIds` 自动包含祖先角色，因此修改角色继承关系或删除角色时仅精准驱逐受影响的缓存主体。
 
-官方实例保存 `slot.provide(runtime)` 返回的 `PermissionEngine.Decisions`，用它实现管理方的 `can(address, context)` 与 `access(context)`。该入口绑定本代引擎，Host 把 `{ definition, action }` 解析到已提交目录。有效视图对离线地址判为 `false`，请求取消传播原始原因，策略、目录、运行代或有效期失效后的视图判定抛 `STALE_VIEW`。预演放行当前有效动作，管理方通过插件的 `explain` 取得真实策略原因。
+官方实例保存 `slot.provide(runtime)` 返回的 `PermissionEngine.Decisions`，用它实现管理方的 `can(address, context)` 与 `access(context)`。该入口绑定本代引擎，Host 把 `{ definition, action }` 解析到已提交目录。有效视图对离线地址判为 `false`，请求取消传播原始原因，策略、目录、运行代或有效期失效后的视图判定抛 `stale_view`。预演放行当前有效动作，管理方通过插件的 `explain` 取得真实策略原因。
 
 引擎的 `cached.can` 和 `cached.access` 使用当前驻留的策略快照、已编译的主体与角色索引。单动作检查只要求足以裁决该动作的索引。显式角色已经表态时可以跳过基础组和较低等级。更高等级的缺失索引可改变结果，同级的缺失索引可推翻允许，两者都需要冷读。超级主体和预演模式的 `access` 直接返回无期限放行视图，不触发冷读；其他常规视图绑定仍需全部适用角色。缺少必要索引或尚未就绪时，引擎返回 `undefined`，Host 把完整的取消信号交给常规读取。两条路径共用裁决和视图绑定逻辑，冷读通过队列、写入栅栏和版本检查装载策略。
 
@@ -21,7 +21,7 @@
 
 对一个角色，适用的成员绑定取最晚有效期。视图 `expiresAt` 取激活角色的合并有效期和命中授权桶有效期的最早值。若胜出层只含临时拒绝，`explain().decision.until` 取这些拒绝的最晚有效期。每条角色拒绝的有效期由该角色合并有效期和授权有效期的较早值决定。永久拒绝省略 `until`。到达截止时间即失效。
 
-`subjectRoleSummary` 返回有效角色（继承激活的角色带 `inheritedFromRoleId`）、最高的非空角色等级和按需计算的等级比较结果。整数 0 提供实际等级，`null` 表示无等级。超级主体比较先于数值等级，同级双方均未占优。
+`getSubjectRoleSummary` 返回有效角色（继承激活的角色带 `inheritedFromRoleId`）、最高的非空角色等级和按需计算的等级比较结果。整数 0 提供实际等级，`null` 表示无等级。超级主体比较先于数值等级，同级双方均未占优。
 
 ## 内核与缓存
 
@@ -36,7 +36,7 @@
 
 Owner 以全局永久、单键永久、带锚点的复合或临时记录、全局临时记录四个入口索引。成员索引采用相同路径。索引通过 Scope ordinal 直接查找 posting。锚点选择每个 term 中最大原子频率最低的 term，平手比较候选数和 Scope ordinal。一个锚点的所有候选值均进入 posting。每个 posting 只保留剩余 Scope 条件和期限。最多四个候选用数组比较，更多候选用 `Set`。
 
-可信会话、事件或作业以 `createContext(subjectKey, options?)` 构造原生身份。维度条目由静态 `scope.of(value)` 构造。上下文可在多个 Host 中复用，各自的已提交目录将定义映射为本地序号，按自己的策略裁决。命令入口通过 `permContext.of(context)` 传入可信上下文，Host 每次合成调用、身份、期限和插件停止信号。业务方法用该上下文附加资源维度，通过 `Perm.can` 或 `Perm.access` 完成裁决后访问资源。提供方通过 Scope 表读取原生维度值，为缓存之外的超大 Owner 查询才将事件编码为 DTO。永久授权和绑定可跳过时钟读取。主体直授已经裁决时，单动作检查立即返回。需要角色裁决时，按最高有效裁决等级归并该级的授权与拒绝。事件视图按等级绑定授权，单独永久角色可复用编译好的全局授权层，仅为包含期限的层保存期限数组。角色摘要按需构造并冻结角色投影。比较两个主体时，在同一次有效性检查中采用两个绑定较早的截止时间。
+可信会话、事件或作业以 `createPermContext(subjectKey, options?)` 构造原生身份。维度条目由静态 `scope.of(value)` 构造。上下文可在多个 Host 中复用，各自的已提交目录将定义映射为本地序号，按自己的策略裁决。命令入口通过 `permContext.of(context)` 传入可信上下文，Host 每次合成调用、身份、期限和插件停止信号。业务方法用该上下文附加资源维度，通过 `Perm.can` 或 `Perm.access` 完成裁决后访问资源。提供方通过 Scope 表读取原生维度值，为缓存之外的超大 Owner 查询才将事件编码为 DTO。永久授权和绑定可跳过时钟读取。主体直授已经裁决时，单动作检查立即返回。需要角色裁决时，按最高有效裁决等级归并该级的授权与拒绝。事件视图按等级绑定授权，单独永久角色可复用编译好的全局授权层，仅为包含期限的层保存期限数组。角色摘要按需构造并冻结角色投影。比较两个主体时，在同一次有效性检查中采用两个绑定较早的截止时间。
 
 位容器按非零 word 数和跨度采用空值、对象内联、连续交错数组或有序稀疏数组。稠密条件为 `2 * span <= 3 * count`。小稀疏采用线性查找，其余二分。归并时分别保留允许位、拒绝位和已裁决位。事件视图同步复用同一策略版本。Host 检查运行代、目录与截止时间并验证批量动作，提供方报告策略发布是否仍然有效。视图通过动作 `ordinal` 直接 O(1) 定位槽位与位偏移；没有适用授权层时直接采用动作的默认许可，导出完整位图时复制默认位。存在授权层时提供方优先内联缓存前两个 word，跨更多 word 时按 word 序号延迟建稠密数组缓存。
 
@@ -50,24 +50,24 @@ Owner 以全局永久、单键永久、带锚点的复合或临时记录、全�
 
 角色等级、非空备注与基础组保护由 API 与 SQLite CHECK / 触发器共同校验。`permission_role_parents` 外键级联删除，成员外键级联，角色删除在同批次显式清理多态授权。列表按权威记录分页，游标绑定节点代际、查询参数及对应版本。`listPolicySubjects` 通过索引 keyset 分页列出已有策略的主体；`getWorkspaceOverview` 与 `getOwnerPolicy` 为管理端提供聚合只读视图。按范围查看和清理使用单键单值的冗余列和部分索引。按 ID 可以撤销复合范围及离线记录。
 
-持久化和管理面共用 `SerializedScopeSelector` 对象数组。键及候选文本分别按字典序排列并去重。空数组用空摘要，其他 Selector 对规范 JSON 的 UTF-8 字节做同步 SHA-256。整数和大整数经 codec 编码为文本。权威表保存动作与范围名称，运行期 ordinal 随节点构建。
+持久化和管理面共用 `PermissionScopeSelectorDto` 对象数组。键及候选文本分别按字典序排列并去重。空数组用空摘要，其他 Selector 对规范 JSON 的 UTF-8 字节做同步 SHA-256。整数和大整数经 codec 编码为文本。权威表保存动作与范围名称，运行期 ordinal 随节点构建。
 
 写入先在串行队列检查预期版本；调用方传入的 `signal` 在排队等待期间可立即取消并跳过数据库批次，批次一旦开始则等待提交完成以保留真实回执。D1 每条语句保留 100 参数内的余量，一个编辑用单次原子批次提交。每条写语句，包括末尾递增 revision，均匹配当前 revision 与 writer epoch。提交确认后同步发布版本及 Owner 失效，角色重命名、改备注和改等级仅替换角色快照。无变化批次沿用原版本。角色删除与继承变更按 `referencedRoleIds` 精准驱逐受影响主体与角色缓存。
 
 写入期间，已足以裁决的缓存来源可同步读取稳定版本。需要碰库的读取等待栅栏，醒来重新绑定。冷读按 Owner、policy revision、catalog revision 和 write sequence 合并，并在发布缓存前再次核对。每节点最多 32 个并发持久化读取，读队列、共享装载订阅者和栅栏合计 1,024 个等待位置，写队列 128。取消会释放当前调用的等待，其他订阅者可继续共享冷加载。
 
-提交结果未知时立即失效视图、清空 Owner 缓存并进入 `NOT_READY`。恢复通过新 epoch 废除迟到写批次并读取权威角色、继承边与 revision，成功后重新接纳请求。启动先预留 Host 引擎插槽，再激活 SQLite writer epoch。停止时 Host 关闭接纳，释放预留并取消本代在途裁决，运行时等待已经开始的 I/O 收束。新的已接纳引擎在 Host 提交后提供裁决。
+提交结果未知时立即失效视图、清空 Owner 缓存并进入 `not_ready`。恢复通过新 epoch 废除迟到写批次并读取权威角色、继承边与 revision，成功后重新接纳请求。启动先预留 Host 引擎插槽，再激活 SQLite writer epoch。停止时 Host 关闭接纳，释放预留并取消本代在途裁决，运行时等待已经开始的 I/O 收束。新的已接纳引擎在 Host 提交后提供裁决。
 
 ## Workbench 管理面
 
 Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限，事件与 selector DTO 由同一管理入口解码。动作解释和批量解释调用本地地址入口，授权写入通过 `target: { definition, pattern }` 指定目标，精确范围通过 `{ scopeId, value }` 指定。
 
-页面文案由包内的 inlang 词条生成。动作、维度与候选查询透传会话语言，候选源按主体或 `scopeId` 精确路由（`scopeCandidates` 返回原生维度值并由目录 codec 编码校验）且支持 `Disposable` 注销。切换语言时，已选候选用原查询重新读取展示文本并按规范身份匹配，表单和草稿继续使用原主体键或资源值。
+页面文案由包内的 inlang 词条生成。动作、维度与候选查询透传会话语言，候选源按主体或 `scopeId` 精确路由（`definePermissionScopeCandidates` 返回原生维度值并由目录 codec 编码校验）且支持 `Disposable` 注销。切换语言时，已选候选用原查询重新读取展示文本并按规范身份匹配，表单和草稿继续使用原主体键或资源值。
 
 前端（[src/ui/](src/ui)）采用主从暂存编辑器架构：
 
 - **查询层（[manager.scope.ts](src/ui/manager.scope.ts)）**：通过 `workspaceOverviewDto`、`ownerPolicyDto`、`listPolicySubjectsDto` 和按语言一次性缓存全量目录的 `allActionsQuery` 驱动 0 ms 本地检索与筛选。
-- **不可变暂存引擎（[staging.ts](src/ui/staging.ts)）**：跨角色与主体暂存新建角色（确定性 `ref`）、改名/改备注/批量拖拽重排 Rank、继承边变更（带客户端 `wouldCreateCycle` 环检测）、规则与成员绑定的新增/原地修改/撤销，支持单条还原、Diff 预览并编译为一次原子 `applyChangesDto` 提交；提交失败（如 `REVISION_CONFLICT`）保留草稿。
+- **不可变暂存引擎（[staging.ts](src/ui/staging.ts)）**：跨角色与主体暂存新建角色（确定性 `ref`）、改名/改备注/批量拖拽重排 Rank、继承边变更（带客户端 `wouldCreateCycle` 环检测）、规则与成员绑定的新增/原地修改/撤销，支持单条还原、Diff 预览并编译为一次原子 `applyChangesDto` 提交；提交失败（如 `revision_conflict`）保留草稿。
 - **主从编辑与矩阵视图**：左侧实体导航（[sidebar.tsx](src/ui/sidebar.tsx)）支持按 Rank 拖拽重排与继承树视图、角色计数及候选搜索主体；右侧主编辑区（[entity-editor.tsx](src/ui/entity-editor.tsx)、[grant-table.tsx](src/ui/grant-table.tsx)、[quick-add-bar.tsx](src/ui/quick-add-bar.tsx)）提供行内效果/情境/有效期编辑、批量工具条、继承规则覆写与底部常驻多选快捷添加条（支持锁定情境）；多组矩阵（[matrix-view.tsx](src/ui/matrix-view.tsx)）与暂存草稿共享状态；模拟测试（[explain-drawer.tsx](src/ui/explain-drawer.tsx)）与范围维护（[maintenance-drawer.tsx](src/ui/maintenance-drawer.tsx)）以右侧滑出抽屉呈现。
 
 ## 验证入口

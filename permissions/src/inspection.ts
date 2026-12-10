@@ -1,17 +1,16 @@
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import {
 	PermissionEngineError,
+	type Perm,
 	type PermissionEngine,
-	type PermissionText,
 } from '@pluxel/services/permissions'
 import { patternsOf, type ActionSlot } from './catalog.ts'
 import { expiry, specificity } from './compiler.ts'
 import {
 	BASE_ROLE_ID,
-	type PermissionAction,
+	type PermissionCatalogAction,
 	type PermissionBatchExplainResult,
 	type PermissionDecision,
-	type PermissionEffect,
 	type PermissionExplanation,
 	type PermissionGrant,
 	type PermissionInheritedGrant,
@@ -43,7 +42,7 @@ const OWNER_POLICY_LIMIT = 500
 export function publicAction(
 	{ definition, definitionKey, action, defaultEffect, label, description, scopes }: ActionSlot,
 	locale: string | undefined,
-): PermissionAction {
+): PermissionCatalogAction {
 	const target = `action ${definitionKey} ${action}`
 	return {
 		definition: structuredClone(definition),
@@ -56,7 +55,7 @@ export function publicAction(
 }
 
 function resolveText(
-	value: PermissionText,
+	value: Perm.Text,
 	target: string,
 	kind: 'label' | 'description',
 	locale: string | undefined,
@@ -74,7 +73,7 @@ function resolveText(
 }
 
 export function publicScope(
-	scope: ReturnType<PermissionEngine.Scopes['list']>[number],
+	scope: ReturnType<PermissionEngine.ScopeCatalog['list']>[number],
 	locale: string | undefined,
 ): PermissionScope {
 	const result: {
@@ -139,7 +138,7 @@ export function effectivePermissions(
 	function describe(view: AccessView) {
 		request.signal?.throwIfAborted()
 		const words = view.allowedWords()
-		const result: PermissionAction[] = []
+		const result: PermissionCatalogAction[] = []
 		for (const action of runtime.catalog.entries(definition)) {
 			if (!words || (words[action.word]! & action.bit) !== 0)
 				result.push(publicAction(action, locale))
@@ -174,10 +173,10 @@ export async function subjectRoleSummary(
 		const summary = actual.roleSummary(target)
 		if (summary) return summary
 	}
-	throw new PermissionEngineError(
-		'POLICY_BUSY',
-		'Permissions policy changed repeatedly during subject comparison',
-	)
+	throw new PermissionEngineError({
+		reason: 'policy_busy',
+		message: 'Permissions policy changed repeatedly during subject comparison',
+	})
 }
 
 interface Source {
@@ -197,7 +196,7 @@ type ScopeStatus = 'matched' | 'scope-mismatch' | 'unregistered-scope' | 'expire
 
 function status(
 	row: StoredGrant | StoredMembership,
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	request: RequestKeys,
 	now: number,
 ): ScopeStatus {
@@ -253,7 +252,7 @@ function shouldReplaceActivated(previous: ActivatedRole | undefined, next: Activ
 function collectActive(
 	memberships: readonly StoredMembership[],
 	snapshot: PolicySnapshot,
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	request: RequestKeys,
 	now: number,
 ): Map<number, ActivatedRole> {
@@ -658,19 +657,19 @@ function explanationDecision(
 	action: ActionSlot | undefined,
 	superSubject: boolean,
 	winning: Source | undefined,
-	defaultEffect: PermissionEffect,
+	defaultEffect: Perm.ActionEffect,
 ): PermissionDecision {
 	if (!action) return { allowed: false, reason: 'undeclared' }
-	if (superSubject) return { allowed: true, reason: 'super-subject' }
+	if (superSubject) return { allowed: true, reason: 'super_subject' }
 	if (!winning)
 		return defaultEffect === 'allow'
 			? { allowed: true, reason: 'default' }
-			: { allowed: false, reason: 'default-deny' }
+			: { allowed: false, reason: 'default_deny' }
 	if (winning.row.effect === 'allow') return { allowed: true, reason: 'rule' }
 	const expiresAt = until(winning)
 	return {
 		allowed: false,
-		reason: 'explicit-deny',
+		reason: 'explicit_deny',
 		...(expiresAt !== Infinity ? { until: expiresAt } : {}),
 	}
 }

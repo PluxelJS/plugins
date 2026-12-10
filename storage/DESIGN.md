@@ -55,5 +55,5 @@ local 覆盖 bucket create/exists、version state `Off`、listing、typed/stream
 copy/move 和 single/batch delete。additional `x-amz-*` headers 随 object 保存。
 
 presigned URL、启用/暂停 versioning、version listing、version-specific copy/delete、SSE-C 和 replacement tagging 抛
-`S3UnsupportedOperationError`，稳定 code 为 `S3_UNSUPPORTED_OPERATION`。只有实现提供相同 observable semantics 并有测试时，
+`S3UnsupportedOperationError`，稳定 code 为 `s3_unsupported_operation`。只有实现提供相同 observable semantics 并有测试时，
 才能将一项改为 supported。

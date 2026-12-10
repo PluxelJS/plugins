@@ -1,9 +1,9 @@
-import { plugin, defineHostApplication, fromEnv, type HostApplicationFactory } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv, type NodeApplication } from '@pluxel/host'
 import { PlaywrightPlugin } from '@pluxel/plugin-playwright'
 import { InvoicePlugin } from '@pluxel/plugin-invoice'
 import { InvoiceConsumer } from './consumer.ts'
 
-const application: HostApplicationFactory = defineHostApplication((startup) => ({
+const application: NodeApplication = defineHostApplication((startup) => ({
 	coreConfig: { vault: { backend: 'bindings' } },
 	plugins: [
 		plugin(PlaywrightPlugin, {

@@ -46,8 +46,8 @@ export function createEChartsWorkerHandler(
 				cause instanceof EChartsError
 					? cause
 					: cause instanceof CanvasError
-						? new EChartsError('RENDER_FAILED', cause.message, { cause })
-						: new EChartsError('RENDER_FAILED', 'Apache ECharts worker rendering failed', {
+						? new EChartsError('render_failed', cause.message, { cause })
+						: new EChartsError('render_failed', 'Apache ECharts worker rendering failed', {
 								cause,
 							})
 			return { ok: false, error: { code: error.code, message: error.message } }

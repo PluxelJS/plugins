@@ -16,7 +16,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type {
 	PermissionMembership,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../../contracts.ts'
 import { CandidateInput } from '../candidate-input.tsx'
 import {
@@ -76,13 +76,13 @@ export function RoleMembersSection({
 	readonly refresh: number
 	readonly truncated: boolean
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onDraftChange(next: StagingDraft): void
 	onSelectSubject(subjectKey: string): void
 }) {
 	const locale = usePermissionLocale()
 	const [subjectKey, setSubjectKey] = useState('')
-	const [selector, setSelector] = useState<SerializedScopeSelector>([])
+	const [selector, setSelector] = useState<PermissionScopeSelectorDto>([])
 	const [expiryPreset, setExpiryPreset] = useState('permanent')
 	const [customMinutes, setCustomMinutes] = useState<number | string>(60)
 	const [error, setError] = useState<string>()
@@ -161,7 +161,7 @@ export function RoleMembersSection({
 
 	function updateMember(
 		row: ProjectedMembershipRow,
-		patch: { readonly selector?: SerializedScopeSelector; readonly expiresAt?: number | null },
+		patch: { readonly selector?: PermissionScopeSelectorDto; readonly expiresAt?: number | null },
 	) {
 		if (row.localId) {
 			onDraftChange(stageUpdateAddedMembership(draft, row.localId, patch))

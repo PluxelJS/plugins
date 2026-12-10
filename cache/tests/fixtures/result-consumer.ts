@@ -1,6 +1,6 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
-import { Cache, type CacheNamespace } from '../../src/index.ts'
+import { Cache, type CacheScope } from '../../src/index.ts'
 
 export type Account = Readonly<{ id: string; name: string }>
 
@@ -30,7 +30,7 @@ export class AccountSource extends BasePlugin {
 
 @Plugin()
 export class CachedAccounts extends BasePlugin {
-	private accounts!: CacheNamespace
+	private accounts!: CacheScope
 
 	constructor(
 		private readonly cache: Cache,

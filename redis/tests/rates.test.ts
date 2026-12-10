@@ -174,12 +174,12 @@ describe('@pluxel/plugin-redis rates backend', () => {
 			const redis = host.require(FakeRatesRedisPlugin.nodeAddress()).fake
 			redis.reply = [-1, 'token-bucket', 10, 60_000, 20]
 			await expect(limiter.consume('user')).rejects.toMatchObject({
-				code: 'RATES_POLICY_CONFLICT',
+				code: 'rates_policy_conflict',
 				active: { algorithm: 'token-bucket', limit: 10, windowMs: 60_000, burst: 20 },
 				requested: policies[1],
 			})
 			redis.reply = [-2]
-			await expect(limiter.consume('other')).rejects.toMatchObject({ code: 'RATES_UNAVAILABLE' })
+			await expect(limiter.consume('other')).rejects.toMatchObject({ code: 'rates_unavailable' })
 		}
 	})
 })

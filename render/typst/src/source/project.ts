@@ -1638,7 +1638,7 @@ export function projectTypstSource(input: TypstSourceProjectionInput): TypstPars
 		references,
 		editable: parsed.errors.length === 0,
 		diagnostics: parsed.errors.map((error) => ({
-			code: 'SYNTAX_ERROR',
+			code: 'syntax_error',
 			severity: 'error',
 			path: input.path,
 			revision: input.revision,

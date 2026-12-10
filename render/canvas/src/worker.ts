@@ -5,6 +5,7 @@ import {
 } from '@napi-rs/canvas'
 import {
 	CanvasError,
+	CanvasStoppedError,
 	type CanvasWorkerAdapter,
 	type CanvasWorkerSnapshot,
 	type DecodeImageOptions,
@@ -29,17 +30,17 @@ export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): Canva
 	const schedulerOwner = scheduler.createOwner()
 	let active = true
 	const requireActive = (): void => {
-		if (!active) throw new CanvasError('NOT_RUNNING', 'Canvas worker adapter is closed')
+		if (!active) throw new CanvasStoppedError('Canvas worker adapter is closed')
 	}
 	const adapter: CanvasWorkerAdapter = {
 		snapshot: normalized,
 		async close() {
 			if (!active) {
-				await scheduler.close(new CanvasError('NOT_RUNNING', 'Canvas worker adapter is closed'))
+				await scheduler.close(new CanvasStoppedError('Canvas worker adapter is closed'))
 				return
 			}
 			active = false
-			await scheduler.close(new CanvasError('NOT_RUNNING', 'Canvas worker adapter is closed'))
+			await scheduler.close(new CanvasStoppedError('Canvas worker adapter is closed'))
 		},
 		createCanvas(width, height) {
 			requireActive()
@@ -67,12 +68,12 @@ export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): Canva
 		},
 		decodeImageInto(image, data, options = {}) {
 			if (!active) {
-				return Promise.reject(new CanvasError('NOT_RUNNING', 'Canvas worker adapter is closed'))
+				return Promise.reject(new CanvasStoppedError('Canvas worker adapter is closed'))
 			}
 			if (!(image instanceof NativeImage)) {
 				return Promise.reject(
 					new CanvasError(
-						'INVALID_IMAGE',
+						'invalid_image',
 						'decodeImageInto() requires a worker-local Canvas Image',
 					),
 				)
@@ -81,7 +82,7 @@ export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): Canva
 		},
 		decodeImage(data, options = {}) {
 			if (!active) {
-				return Promise.reject(new CanvasError('NOT_RUNNING', 'Canvas worker adapter is closed'))
+				return Promise.reject(new CanvasStoppedError('Canvas worker adapter is closed'))
 			}
 			return decodeImage(new NativeImage(), data, normalized, scheduler, schedulerOwner, options)
 		},
@@ -98,23 +99,23 @@ async function decodeImage(
 	options: DecodeImageOptions,
 ): Promise<NativeImage> {
 	if (!(data instanceof Uint8Array) || data.byteLength <= 0) {
-		throw new CanvasError('INVALID_IMAGE', 'decodeImage() requires non-empty Uint8Array data')
+		throw new CanvasError('invalid_image', 'decodeImage() requires non-empty Uint8Array data')
 	}
 	if (data.byteLength > snapshot.limits.maxImageBytes) {
 		throw new CanvasError(
-			'IMAGE_BYTES_EXCEEDED',
+			'image_bytes_exceeded',
 			`Encoded image is ${data.byteLength} bytes; the configured limit is ${snapshot.limits.maxImageBytes}`,
 		)
 	}
 	const dataOwnership = resolveImageDataOwnership(options)
 	if (options.signal !== undefined && !isAbortSignal(options.signal)) {
-		throw new CanvasError('INVALID_IMAGE', 'signal must be an AbortSignal')
+		throw new CanvasError('invalid_image', 'signal must be an AbortSignal')
 	}
 	const signal = options.signal ?? neverAbortSignal
 	return scheduler.run(schedulerOwner, signal, async (hold): Promise<NativeImage> => {
 		const source = dataOwnership === 'owned' ? data : Buffer.from(data)
 		const task = decodeNativeImageInto(image, source).catch((cause: unknown) => {
-			throw new CanvasError('INVALID_IMAGE', 'Native image decoder rejected the image data', {
+			throw new CanvasError('invalid_image', 'Native image decoder rejected the image data', {
 				cause,
 			})
 		})
@@ -183,7 +184,7 @@ function abortReason(signal: AbortSignal): Error {
 		: new DOMException('Image decode aborted', 'AbortError')
 }
 
-export { CanvasError } from './contracts.ts'
+export { CanvasError, CanvasStoppedError } from './contracts.ts'
 export type {
 	CanvasErrorCode,
 	CanvasResourceLimits,

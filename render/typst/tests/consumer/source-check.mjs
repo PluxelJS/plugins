@@ -600,9 +600,9 @@ try {
 		requestOrder.lateAfterFailure,
 	]) {
 		assert.equal(result.status, 409)
-		assert.equal(result.value.code, 'CONFLICT')
+		assert.equal(result.value.code, 'conflict')
 	}
-	assert.equal(requestOrder.failure.value.code, 'COMPILE_FAILED')
+	assert.equal(requestOrder.failure.value.code, 'compile_failed')
 	checks.push('真实HTTP拒绝迟到和同修订异内容快照，失败编译仍保留源码接纳顺序')
 	checks.push(...(await checkApplicationForm(page, output)))
 	checks.push(...(await checkWorkspace(page, output, checkTheme)))

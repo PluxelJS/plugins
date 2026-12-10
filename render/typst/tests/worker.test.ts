@@ -130,7 +130,7 @@ Report
 		const result = compileTypst({ revision: 1, root, entry: 'main.typ', maxOutputBytes: 8_000_000 })
 		expect(result).toMatchObject({
 			ok: false,
-			code: 'COMPILE_FAILED',
+			code: 'compile_failed',
 			diagnostics: expect.arrayContaining([
 				expect.objectContaining({
 					severity: 'error',
@@ -155,7 +155,7 @@ Report
 		expect(compileTypst({ revision: 1, root, entry: 'main.typ', maxOutputBytes: 1 })).toMatchObject(
 			{
 				ok: false,
-				code: 'LIMIT_EXCEEDED',
+				code: 'limit_exceeded',
 			},
 		)
 	})
@@ -225,18 +225,18 @@ it('renders retained pages and exact gradient crops without compiling again, wit
 			{ region: { x: 90, y: 0, width: 20, height: 10 } },
 		]) {
 			expect(() => renderTypstPage({ ...options, ...extra })).toThrow(
-				expect.objectContaining({ code: 'INVALID_INPUT' }),
+				expect.objectContaining({ code: 'invalid_input' }),
 			)
 		}
 		expect(() => renderTypstPage({ ...options, maxOutputBytes: 1 })).toThrow(
-			expect.objectContaining({ code: 'LIMIT_EXCEEDED' }),
+			expect.objectContaining({ code: 'limit_exceeded' }),
 		)
 		expect(() => renderTypstPage({ ...options, scale: 9 })).toThrow(
-			expect.objectContaining({ code: 'LIMIT_EXCEEDED' }),
+			expect.objectContaining({ code: 'limit_exceeded' }),
 		)
 		expect(compileTypst({ ...input, revision: 11 }).ok).toBe(true)
 		expect(() => renderTypstPage(options)).toThrow(
-			expect.objectContaining({ code: 'STALE_REVISION' }),
+			expect.objectContaining({ code: 'stale_revision' }),
 		)
 		await writeFile(join(root, 'template', 'main.typ'), '#missing()')
 		expect(compileTypst({ ...input, revision: 12 }).ok).toBe(false)
@@ -303,6 +303,6 @@ it('bounds the complete raster even for a small crop, then allows a lower scale'
 		region: { x: 0, y: 0, width: 10, height: 10 },
 		maxOutputBytes: 8_000_000,
 	}
-	expect(() => renderTypstPage(input)).toThrow(expect.objectContaining({ code: 'LIMIT_EXCEEDED' }))
+	expect(() => renderTypstPage(input)).toThrow(expect.objectContaining({ code: 'limit_exceeded' }))
 	expect(renderTypstPage({ ...input, scale: 0.5 })).toMatchObject({ width: 5, height: 5 })
 })

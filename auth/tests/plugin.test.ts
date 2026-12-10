@@ -1,4 +1,4 @@
-import { AdminAccess } from '@pluxel/services/management/access'
+import { ManagementAccessAuthority } from '@pluxel/services/management/access'
 import { elysia } from '@pluxel/services/elysia'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { describe, expect, it } from 'vitest'
@@ -15,7 +15,7 @@ describe('AuthPlugin lifecycle', () => {
 			await host.start(AuthPlugin.nodeAddress(), {
 				initialConfig: { mode: { type: 'password' } },
 			})
-			expect(await host.ctx.service(AdminAccess)?.describe()).toEqual({
+			expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toEqual({
 				policy: 'provider-or-local-recovery',
 				provider: {
 					id: '@pluxel/plugin-auth',
@@ -25,7 +25,7 @@ describe('AuthPlugin lifecycle', () => {
 				},
 			})
 			await host.stop(AuthPlugin.nodeAddress())
-			expect(await host.ctx.service(AdminAccess)?.describe()).toEqual({
+			expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toEqual({
 				policy: 'provider-or-local-recovery',
 				provider: null,
 			})
@@ -50,7 +50,7 @@ describe('AuthPlugin lifecycle', () => {
 					},
 				},
 			})
-			expect(await host.ctx.service(AdminAccess)?.describe()).toMatchObject({
+			expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toMatchObject({
 				provider: { method: 'oidc', ready: true },
 			})
 		}

@@ -19,7 +19,7 @@ type Resolution =
 // Explicit selections and existing managed packages have fixed versions throughout the search.
 export async function resolvePluginDependencies(
 	roots: Selected,
-	market: Pick<PackageMarketClient, 'release' | 'releases'>,
+	market: Pick<PackageMarketClient, 'getRelease' | 'listReleases'>,
 	installed: readonly ManagedPackage[],
 ): Promise<Resolution> {
 	const versions = new Map<string, string[]>()
@@ -34,12 +34,12 @@ export async function resolvePluginDependencies(
 		const cursors = new Set<string>()
 		let cursor: string | undefined
 		do {
-			const page = await market.releases(parent.marketId, name, {
+			const page = await market.listReleases(parent.marketId, name, {
 				registry: parent.registry,
 				limit: 50,
 				cursor,
 			})
-			if (page.ok === false && page.error.code === 'NOT_INDEXED' && !cursor) break
+			if (page.ok === false && page.error.code === 'not_indexed' && !cursor) break
 			if (page.ok === false)
 				throw new Error(`${name}, required by ${parent.name}: ${page.error.message}`)
 			for (const release of page.value.releases) values.add(release.version)
@@ -136,8 +136,13 @@ export async function resolvePluginDependencies(
 			const key = JSON.stringify([parent.marketId, parent.registry, name, version])
 			let release = releases.get(key)
 			if (!release) {
-				const read = await market.release(parent.marketId, name, version, parent.registry)
-				if (read.ok === false && read.error.code === 'NOT_INDEXED') continue
+				const read = await market.getRelease({
+					marketId: parent.marketId,
+					name,
+					version,
+					registry: parent.registry,
+				})
+				if (read.ok === false && read.error.code === 'not_indexed') continue
 				if (read.ok === false)
 					throw new Error(`${name}@${version}, required by ${parent.name}: ${read.error.message}`)
 				const { integrity, pluginPackages, peerDependencies } = read.value

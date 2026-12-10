@@ -1,3 +1,4 @@
+import type { Perm } from '@pluxel/services/permissions'
 import { m } from '#i18n/messages'
 import {
 	ActionIcon,
@@ -13,11 +14,10 @@ import {
 } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type {
-	PermissionAction,
-	PermissionEffect,
+	PermissionCatalogAction,
 	PermissionInheritedGrant,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../../contracts.ts'
 import { ExpiryBadgePicker } from '../expiry-picker.tsx'
 import { usePermissionLocale } from '../manager.scope.ts'
@@ -50,7 +50,7 @@ export function DirectGrantRow({
 	onRevokeOrUndo,
 }: {
 	readonly row: ProjectedGrantRow
-	readonly meta: PermissionAction | undefined
+	readonly meta: PermissionCatalogAction | undefined
 	readonly isOffline: boolean
 	readonly overridesInherited?: boolean
 	readonly writable: boolean
@@ -58,11 +58,11 @@ export function DirectGrantRow({
 	readonly groupByPlugin: boolean
 	readonly scopes: readonly PermissionScope[]
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onToggleSelect(): void
 	onUpdate(patch: {
-		readonly selector?: SerializedScopeSelector
-		readonly effect?: PermissionEffect
+		readonly selector?: PermissionScopeSelectorDto
+		readonly effect?: Perm.ActionEffect
 		readonly expiresAt?: number | null
 	}): void
 	onUndoEdit(): void
@@ -247,14 +247,14 @@ export function InheritedGrantRow({
 	onOverride,
 }: {
 	readonly entry: PermissionInheritedGrant
-	readonly meta: PermissionAction | undefined
+	readonly meta: PermissionCatalogAction | undefined
 	readonly fromName: string
 	readonly scopes: readonly PermissionScope[]
 	readonly writable: boolean
 	readonly groupByPlugin?: boolean
 	readonly overriddenBy?: ProjectedGrantRow
 	onJumpToRole(selection: EntitySelection): void
-	onOverride(effect: PermissionEffect): void
+	onOverride(effect: Perm.ActionEffect): void
 }) {
 	const locale = usePermissionLocale()
 	const g = entry.grant

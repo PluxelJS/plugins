@@ -31,7 +31,7 @@ export async function assertRenderDataBudget(
 		bytes += value
 		if (!Number.isSafeInteger(bytes) || bytes > limits.maxBytes) {
 			throw new EChartsError(
-				'OPTION_TOO_LARGE',
+				'option_too_large',
 				`ECharts option exceeds the configured ${limits.maxBytes} byte budget`,
 			)
 		}
@@ -41,13 +41,13 @@ export async function assertRenderDataBudget(
 		const current = stack.pop()!
 		if (++nodes > limits.maxNodes) {
 			throw new EChartsError(
-				'OPTION_TOO_LARGE',
+				'option_too_large',
 				`ECharts option exceeds the configured ${limits.maxNodes} value budget`,
 			)
 		}
 		if (current.depth > limits.maxDepth) {
 			throw new EChartsError(
-				'OPTION_TOO_LARGE',
+				'option_too_large',
 				`ECharts option exceeds the configured ${limits.maxDepth} level depth budget`,
 			)
 		}
@@ -67,7 +67,7 @@ export async function assertRenderDataBudget(
 		}
 		if (typeof value !== 'object') {
 			throw new EChartsError(
-				'WORKER_INPUT_UNSUPPORTED',
+				'worker_input_unsupported',
 				'ECharts options must contain only declarative structured-clone-compatible data',
 			)
 		}
@@ -75,7 +75,7 @@ export async function assertRenderDataBudget(
 		seen.add(value)
 		if (value instanceof SharedArrayBuffer) {
 			throw new EChartsError(
-				'WORKER_INPUT_UNSUPPORTED',
+				'worker_input_unsupported',
 				'ECharts options must not contain shared mutable memory',
 			)
 		}
@@ -86,7 +86,7 @@ export async function assertRenderDataBudget(
 		if (ArrayBuffer.isView(value)) {
 			if (value.buffer instanceof SharedArrayBuffer) {
 				throw new EChartsError(
-					'WORKER_INPUT_UNSUPPORTED',
+					'worker_input_unsupported',
 					'ECharts options must not contain shared mutable memory',
 				)
 			}
@@ -95,7 +95,7 @@ export async function assertRenderDataBudget(
 		}
 		if (!Array.isArray(value) && !isPlainRecord(value)) {
 			throw new EChartsError(
-				'WORKER_INPUT_UNSUPPORTED',
+				'worker_input_unsupported',
 				'ECharts options must use plain objects, arrays, typed arrays, and scalar values',
 			)
 		}
@@ -103,7 +103,7 @@ export async function assertRenderDataBudget(
 		for (const symbol of Object.getOwnPropertySymbols(value)) {
 			if (Object.getOwnPropertyDescriptor(value, symbol)?.enumerable) {
 				throw new EChartsError(
-					'WORKER_INPUT_UNSUPPORTED',
+					'worker_input_unsupported',
 					'ECharts options must not contain enumerable symbol properties',
 				)
 			}
@@ -112,7 +112,7 @@ export async function assertRenderDataBudget(
 			const descriptor = Object.getOwnPropertyDescriptor(value, key)!
 			if (!('value' in descriptor)) {
 				throw new EChartsError(
-					'WORKER_INPUT_UNSUPPORTED',
+					'worker_input_unsupported',
 					'ECharts options must not contain accessor properties',
 				)
 			}

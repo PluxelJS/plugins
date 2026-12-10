@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
@@ -39,7 +39,7 @@ it('uses declared package identities and observed lifecycles, including subpaths
 			from({ kind: 'source-entry', sourceSpace: 'app', path: 'renderer' }),
 		],
 	}))
-	const host = { management: { catalog: { snapshot } } } as unknown as WorkbenchHostFacade
+	const host = { management: { catalog: { snapshot } } } as unknown as WorkbenchShellFacade
 	const usage = await readPackageUsage(host)
 	expect(snapshot).toHaveBeenCalledTimes(1)
 	expect(usage).toMatchObject([

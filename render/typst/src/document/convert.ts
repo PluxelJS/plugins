@@ -22,14 +22,14 @@ import { InvalidBodyDocument, writeTypstBody, type DocumentPath } from './body-w
 
 export type TypstDocumentIssue =
 	| {
-			readonly code: 'INVALID_TYPST' | 'UNSUPPORTED_SYNTAX'
+			readonly code: 'invalid_typst' | 'unsupported_syntax'
 			/** Half-open UTF-8 byte range in the supplied chapter. */
 			readonly from: number
 			readonly to: number
 			readonly message: string
 	  }
 	| {
-			readonly code: 'INVALID_DOCUMENT'
+			readonly code: 'invalid_document'
 			readonly path: DocumentPath
 			readonly message: string
 	  }
@@ -337,7 +337,7 @@ export function parseTypstDocument(source: string): TypstDocumentResult<{
 		return {
 			ok: false,
 			issues: [
-				{ code: 'INVALID_TYPST', from: 0, to: 0, message: 'Expected a Typst source string' },
+				{ code: 'invalid_typst', from: 0, to: 0, message: 'Expected a Typst source string' },
 			],
 		}
 	if (!source.isWellFormed()) {
@@ -347,7 +347,7 @@ export function parseTypstDocument(source: string): TypstDocumentResult<{
 			ok: false,
 			issues: [
 				{
-					code: 'INVALID_TYPST',
+					code: 'invalid_typst',
 					from: offset,
 					to: offset,
 					message: 'Expected well-formed Unicode',
@@ -360,7 +360,7 @@ export function parseTypstDocument(source: string): TypstDocumentResult<{
 		return {
 			ok: false,
 			issues: parsed.errors.map(({ message, range: [from, to] }) => ({
-				code: 'INVALID_TYPST',
+				code: 'invalid_typst',
 				from,
 				to,
 				message,
@@ -379,7 +379,7 @@ export function parseTypstDocument(source: string): TypstDocumentResult<{
 			const [from, to] = error.range
 			return {
 				ok: false,
-				issues: [{ code: 'UNSUPPORTED_SYNTAX', from, to, message: error.message }],
+				issues: [{ code: 'unsupported_syntax', from, to, message: error.message }],
 			}
 		}
 		if (error instanceof InvalidBodyDocument) {
@@ -394,7 +394,7 @@ export function parseTypstDocument(source: string): TypstDocumentResult<{
 			const [from, to] = found ? [found.from, found.to] : parsed.cst.range
 			return {
 				ok: false,
-				issues: [{ code: 'UNSUPPORTED_SYNTAX', from, to, message: error.message }],
+				issues: [{ code: 'unsupported_syntax', from, to, message: error.message }],
 			}
 		}
 		throw error
@@ -414,7 +414,7 @@ export function printTypstDocument(candidate: unknown): TypstDocumentResult<{
 		if (error instanceof InvalidBodyDocument)
 			return {
 				ok: false,
-				issues: [{ code: 'INVALID_DOCUMENT', path: error.path, message: error.message }],
+				issues: [{ code: 'invalid_document', path: error.path, message: error.message }],
 			}
 		throw error
 	}

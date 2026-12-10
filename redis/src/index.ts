@@ -3,7 +3,7 @@ export {
 	RedisConfig,
 	RedisConnectionError,
 	RedisConnectionNotFoundError,
-	RedisNotRunningError,
+	RedisStoppedError,
 	RedisPlugin,
 } from './client.ts'
 export type {
@@ -18,8 +18,8 @@ export { RedisRatesBackendConfig, RedisRatesBackendPlugin } from './rates-backen
 export type { RedisRatesBackendPluginConfig } from './rates-backend.ts'
 export { defineRedisScript, RedisScriptDecodeError, RedisScripts } from './scripts.ts'
 export type {
-	DefineRawRedisScriptOptions,
-	DefineRedisScriptOptions,
+	RedisRawScriptOptions,
+	RedisScriptOptions,
 	RedisScriptCall,
 	RedisScriptDefinition,
 	RedisScriptRunner,

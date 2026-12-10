@@ -15,7 +15,7 @@ import {
 	UnstyledButton,
 } from '@mantine/core'
 import { useState, type DragEvent, type FormEvent } from 'react'
-import type { PolicyRoleRef } from '../../contracts.ts'
+import type { PermissionRoleRef } from '../../contracts.ts'
 import { usePermissionLocale } from '../manager.scope.ts'
 import { roleRefKey, type ProjectedRole } from '../staging.ts'
 import { compareNatural, IconArrowDown, IconArrowUp, IconGrip, IconPlus } from '../support.tsx'
@@ -267,7 +267,7 @@ export function CreateRolePopover({
 		readonly name: string
 		readonly rank: number | null
 		readonly description: string | null
-		readonly parents: readonly PolicyRoleRef[]
+		readonly parents: readonly PermissionRoleRef[]
 	}): void
 }) {
 	const locale = usePermissionLocale()
@@ -287,9 +287,9 @@ export function CreateRolePopover({
 		if (!trimmed) return
 		const parsedRank =
 			noRank || typeof rank !== 'number' || !Number.isSafeInteger(rank) || rank < 0 ? null : rank
-		const parents: PolicyRoleRef[] = parentKeys
+		const parents: PermissionRoleRef[] = parentKeys
 			.map((k) => roles.find((r) => r.key === k)?.ref)
-			.filter((ref): ref is PolicyRoleRef => ref !== undefined)
+			.filter((ref): ref is PermissionRoleRef => ref !== undefined)
 		onCreate({
 			name: trimmed,
 			rank: parsedRank,

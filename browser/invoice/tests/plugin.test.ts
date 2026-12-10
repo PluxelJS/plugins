@@ -128,7 +128,7 @@ it.each(['length', 'tool_calls'])('rejects incomplete/model-tool responses: %s',
 	)
 	const { host, consumer } = await setup()
 	await using _owned = host
-	await expect(consumer.extract()).rejects.toMatchObject({ code: 'VLM_RESPONSE' })
+	await expect(consumer.extract()).rejects.toMatchObject({ code: 'vlm_response' })
 })
 
 it.each(['{} trailing prose', '{"number":123}', '```json\n{"kind":"unsupported"}\n``` trailing'])(
@@ -142,7 +142,7 @@ it.each(['{} trailing prose', '{"number":123}', '```json\n{"kind":"unsupported"}
 		)
 		const { host, consumer } = await setup()
 		await using _owned = host
-		await expect(consumer.extract()).rejects.toMatchObject({ code: 'VLM_RESPONSE' })
+		await expect(consumer.extract()).rejects.toMatchObject({ code: 'vlm_response' })
 	},
 )
 
@@ -165,7 +165,7 @@ it('accepts a whole JSON fence and bounds HTTP diagnostics', async () => {
 	await using _owned = host
 	expect(await consumer.extract()).toMatchObject({ status: 'extracted' })
 	await expect(consumer.extract()).rejects.toMatchObject({
-		code: 'VLM_HTTP',
+		code: 'vlm_http',
 		httpStatus: 401,
 		message: 'Invoice model request failed',
 	})
@@ -178,13 +178,13 @@ it('rejects oversized model bodies', async () => {
 	)
 	const { host, consumer } = await setup()
 	await using _owned = host
-	await expect(consumer.extract()).rejects.toMatchObject({ code: 'VLM_RESPONSE' })
+	await expect(consumer.extract()).rejects.toMatchObject({ code: 'vlm_response' })
 })
 
 it('requires explicit VLM configuration only for recognition', async () => {
 	const { host, consumer } = await setup({})
 	await using _owned = host
-	await expect(consumer.extract()).rejects.toMatchObject({ code: 'VLM_NOT_CONFIGURED' })
+	await expect(consumer.extract()).rejects.toMatchObject({ code: 'vlm_not_configured' })
 	await expect(consumer.verify({ ...invoice, number: 'bad' })).rejects.toBeInstanceOf(TypeError)
 })
 
@@ -206,9 +206,9 @@ it.each([Consumer, InvoicePlugin])(
 		await using _owned = host
 		const pending = consumer.extract().catch((error: unknown) => error)
 		await entered.promise
-		await expect(consumer.extract()).rejects.toMatchObject({ code: 'BUSY' })
+		await expect(consumer.extract()).rejects.toMatchObject({ code: 'busy' })
 		await host.stop(owner.nodeAddress())
-		expect(await pending).toMatchObject({ code: 'NOT_RUNNING' })
+		expect(await pending).toMatchObject({ code: 'stopped' })
 	},
 )
 
@@ -224,7 +224,7 @@ it('enforces total recognition timeout and caller cancellation', async () => {
 	)
 	const { host, consumer } = await setup({ vlm: settings, timeoutMs: 1000 })
 	await using _owned = host
-	await expect(consumer.extract()).rejects.toMatchObject({ code: 'TIMEOUT' })
+	await expect(consumer.extract()).rejects.toMatchObject({ code: 'timeout' })
 	const reason = new Error('cancelled')
 	await expect(consumer.extract(image, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason)
 })

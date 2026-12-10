@@ -1,6 +1,6 @@
 import { type PluginConstructor, BasePlugin, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
-import { createTestHost, type TestHost, type RawPluginConfig } from '@pluxel/test'
+import { createTestHost, type TestHost, type PluginTestRawConfig } from '@pluxel/test'
 import * as v from 'valibot'
 import { describe, expect, it } from 'vitest'
 import { GlobalFonts } from '@napi-rs/canvas'
@@ -32,7 +32,7 @@ class CanvasFontAdminConsumer extends BasePlugin {
 async function startCanvasFixture(
 	host: TestHost<boolean>,
 	plugins: readonly PluginConstructor[],
-	initialConfig?: RawPluginConfig,
+	initialConfig?: PluginTestRawConfig,
 ): Promise<void> {
 	await host.commit((change) => {
 		change.catalog.add(plugins)
@@ -122,13 +122,13 @@ describe('CanvasPlugin', () => {
 				text.prepareText({
 					text: 'x'.repeat(snapshot.textLimits.maxTextCharacters + 1),
 				}),
-			).toThrowError(expect.objectContaining({ code: 'TEXT_TOO_LARGE' }))
+			).toThrowError(expect.objectContaining({ code: 'text_too_large' }))
 			expect(workerCanvas.snapshot.font.cssFamily).toBe(snapshot.font.cssFamily)
 			expect(Object.isFrozen(workerCanvas.snapshot.limits)).toBe(true)
 			expect(Object.isFrozen(workerCanvas.snapshot.decodeLimits)).toBe(true)
 			expect(capability.workerSnapshot).toBe(snapshot)
 			expect(() => workerCanvas.createCanvas(snapshot.limits.maxWidth + 1, 1)).toThrowError(
-				expect.objectContaining({ code: 'DIMENSIONS_EXCEEDED' }),
+				expect.objectContaining({ code: 'dimensions_exceeded' }),
 			)
 
 			const singleDecode = createCanvasWorkerAdapter({
@@ -137,13 +137,13 @@ describe('CanvasPlugin', () => {
 			})
 			const activeDecode = singleDecode.decodeImage(encoded)
 			await expect(singleDecode.decodeImage(encoded)).rejects.toMatchObject({
-				code: 'DECODE_BUSY',
+				code: 'decode_busy',
 			})
 			await expect(activeDecode).resolves.toMatchObject({ width: 24, height: 12 })
 			await singleDecode.close()
 			await singleDecode.close()
 			await expect(singleDecode.decodeImage(encoded)).rejects.toMatchObject({
-				code: 'NOT_RUNNING',
+				code: 'stopped',
 			})
 			let finalDecodeSettled = false
 			const finalDecode = workerCanvas.decodeImage(encoded)
@@ -154,7 +154,7 @@ describe('CanvasPlugin', () => {
 			expect(finalDecodeSettled).toBe(true)
 			await expect(finalDecode).resolves.toMatchObject({ width: 24, height: 12 })
 			expect(() => workerCanvas.createCanvas(1, 1)).toThrowError(
-				expect.objectContaining({ code: 'NOT_RUNNING' }),
+				expect.objectContaining({ code: 'stopped' }),
 			)
 		}
 	})
@@ -215,7 +215,7 @@ describe('CanvasPlugin', () => {
 				capability.decodeImage(await source.encode('png'), {
 					dataOwnership: 'shared' as 'owned',
 				}),
-			).rejects.toMatchObject({ code: 'INVALID_IMAGE' })
+			).rejects.toMatchObject({ code: 'invalid_image' })
 		}
 	})
 
@@ -266,7 +266,7 @@ describe('CanvasPlugin', () => {
 
 			expect(() =>
 				host.require(CanvasTestConsumer.nodeAddress()).canvas.prepareTextSync({ text: '12345' }),
-			).toThrow(expect.objectContaining<Partial<CanvasError>>({ code: 'TEXT_TOO_LARGE' }))
+			).toThrow(expect.objectContaining<Partial<CanvasError>>({ code: 'text_too_large' }))
 		}
 	})
 
@@ -288,16 +288,16 @@ describe('CanvasPlugin', () => {
 				capability.decodeImage(new Uint8Array([1]), { signal: controller.signal }),
 			).rejects.toThrow('request closed')
 			await expect(capability.decodeImage(new Uint8Array([1, 2, 3]))).rejects.toMatchObject({
-				code: 'INVALID_IMAGE',
+				code: 'invalid_image',
 			})
 			expect(() => capability.createCanvasSync(101, 1)).toThrow(
-				expect.objectContaining<Partial<CanvasError>>({ code: 'DIMENSIONS_EXCEEDED' }),
+				expect.objectContaining<Partial<CanvasError>>({ code: 'dimensions_exceeded' }),
 			)
 			expect(() => capability.createCanvasSync(50, 50)).toThrow(
-				expect.objectContaining<Partial<CanvasError>>({ code: 'PIXELS_EXCEEDED' }),
+				expect.objectContaining<Partial<CanvasError>>({ code: 'pixels_exceeded' }),
 			)
 			await expect(capability.decodeImage(new Uint8Array(5))).rejects.toMatchObject({
-				code: 'IMAGE_BYTES_EXCEEDED',
+				code: 'image_bytes_exceeded',
 			})
 		}
 	})

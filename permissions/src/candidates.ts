@@ -1,41 +1,38 @@
 import { parsePluginDefinitionAddress, type Context } from '@pluxel/core'
-import type {
-	PermissionEngine,
-	ScopeCatalogEntry,
-	ScopeDef,
-	ScopeValue,
-} from '@pluxel/services/permissions'
+import type { PermissionEngine, Perm } from '@pluxel/services/permissions'
 import { parseAction } from './catalog.ts'
 import type {
-	PermissionCandidate,
 	PermissionCandidateHandle,
-	PermissionCandidateQuery,
-	PermissionCandidates,
 	PermissionCandidateSearchContext,
-	PermissionCandidateSource,
+	PermissionCandidateProvider,
 	PermissionScopeCandidateQuery,
 	PermissionScopeCandidateRegistration,
 	PermissionSubjectCandidate,
 	PermissionSubjectCandidateQuery,
 	PermissionSubjectCandidateResult,
-	PermissionSubjectCandidateSource,
-	PermissionTypedScopeCandidate,
-	PermissionTypedScopeCandidateResult,
-	PermissionTypedScopeCandidateSource,
+	PermissionSubjectCandidateSearch,
+	PermissionScopeCandidate,
+	PermissionScopeCandidateResult,
+	PermissionScopeCandidateSearch,
 } from './contracts.ts'
+import type {
+	PermissionCandidateDto,
+	PermissionCandidateQuery,
+	PermissionCandidates,
+} from './workbench-contract.ts'
 import { fields, integer, textKey } from './input.ts'
 
 const maxCandidates = 40
 const maxQueryLength = 256
 
 interface SubjectEntry {
-	readonly search: PermissionSubjectCandidateSource
+	readonly search: PermissionSubjectCandidateSearch
 	readonly signal: AbortSignal
 }
 
 interface ScopeEntry {
 	readonly scopeId: string
-	readonly search: PermissionTypedScopeCandidateSource<any>
+	readonly search: PermissionScopeCandidateSearch<any>
 	readonly signal: AbortSignal
 }
 
@@ -45,22 +42,24 @@ interface Registration {
 }
 
 /** Bind a typed candidate handler to a scope definition. */
-export function scopeCandidates<Value extends ScopeValue>(
-	scope: ScopeDef<Value>,
-	search: PermissionTypedScopeCandidateSource<Value>,
+export function definePermissionScopeCandidates<Value extends Perm.ScopeValue>(
+	scope: Perm.Scope<Value>,
+	search: PermissionScopeCandidateSearch<Value>,
 ): PermissionScopeCandidateRegistration<Value> {
 	if (!scope || typeof scope !== 'object' || !('scopeId' in scope)) {
-		throw new TypeError('scopeCandidates requires a permission scope declaration or key')
+		throw new TypeError(
+			'definePermissionScopeCandidates requires a permission scope declaration or key',
+		)
 	}
 	if (typeof search !== 'function') {
-		throw new TypeError('scopeCandidates requires a search function')
+		throw new TypeError('definePermissionScopeCandidates requires a search function')
 	}
 	return Object.freeze({ scope, search })
 }
 
 function candidateQuery(
 	input: PermissionCandidateQuery,
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 ): PermissionCandidateQuery {
 	if (input?.kind !== 'subject' && input?.kind !== 'scope')
 		throw new TypeError('Invalid permission candidate kind')
@@ -119,7 +118,7 @@ async function readScopeSource(
 	entry: ScopeEntry,
 	query: PermissionScopeCandidateQuery,
 	context: PermissionCandidateSearchContext,
-): Promise<PermissionTypedScopeCandidateResult<ScopeValue> | undefined> {
+): Promise<PermissionScopeCandidateResult<Perm.ScopeValue> | undefined> {
 	const signal = AbortSignal.any([context.signal, entry.signal])
 	if (signal.aborted) return undefined
 	try {
@@ -134,7 +133,7 @@ async function readScopeSource(
 	}
 }
 
-function readSubjectCandidate(item: PermissionSubjectCandidate): PermissionCandidate {
+function readSubjectCandidate(item: PermissionSubjectCandidate): PermissionCandidateDto {
 	fields(item, ' subjectKey label description ', 'permission candidate')
 	const label = textKey(item.label, 'candidate label')
 	const display =
@@ -149,9 +148,9 @@ function readSubjectCandidate(item: PermissionSubjectCandidate): PermissionCandi
 }
 
 function readScopeCandidate(
-	item: PermissionTypedScopeCandidate<ScopeValue>,
-	scope: ScopeCatalogEntry,
-): PermissionCandidate {
+	item: PermissionScopeCandidate<Perm.ScopeValue>,
+	scope: PermissionEngine.ScopeCatalogEntry,
+): PermissionCandidateDto {
 	fields(item, ' value label description ', 'permission candidate')
 	const label = textKey(item.label, 'candidate label')
 	const display =
@@ -162,7 +161,7 @@ function readScopeCandidate(
 	return { kind: 'scope', scopeId: scope.scopeId, value, ...display }
 }
 
-/** Registrations belong to one Permissions generation and their registering callers. */
+/** Registrations belong to one PermissionsPlugin generation and their registering callers. */
 export class CandidateDirectory {
 	private readonly registrations = new Set<Registration>()
 	private readonly subjectSources = new Set<SubjectEntry>()
@@ -172,7 +171,7 @@ export class CandidateDirectory {
 		return this.subjectSources.size > 0 || this.scopeSources.size > 0
 	}
 
-	register(source: PermissionCandidateSource, owner: Context): PermissionCandidateHandle {
+	register(source: PermissionCandidateProvider, owner: Context): PermissionCandidateHandle {
 		fields(source, ' subjects scopes ', 'permission candidate source')
 		const { subjects, scopes } = source
 		if (subjects !== undefined && typeof subjects !== 'function') {
@@ -248,10 +247,10 @@ export class CandidateDirectory {
 	async search(
 		input: PermissionCandidateQuery,
 		context: PermissionCandidateSearchContext,
-		scopes: PermissionEngine.Scopes,
+		scopes: PermissionEngine.ScopeCatalog,
 	): Promise<PermissionCandidates> {
 		const query = candidateQuery(input, scopes)
-		const items: PermissionCandidate[] = []
+		const items: PermissionCandidateDto[] = []
 		const identities = new Set<string>()
 		let hint: string | undefined
 

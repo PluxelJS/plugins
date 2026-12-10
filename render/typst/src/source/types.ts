@@ -16,18 +16,18 @@ export interface TypstSourcePatch extends TypstSourceRange {
 }
 export interface TypstSourceDiagnostic extends TypstSourceRange {
 	code:
-		| 'INVALID_SOURCE'
-		| 'SYNTAX_ERROR'
-		| 'UNSUPPORTED_EDIT'
-		| 'INVALID_EDIT'
-		| 'DUPLICATE_LABEL'
-		| 'UNRESOLVED_REFERENCE'
-		| 'CONFLICT'
-		| 'READ_ONLY'
-		| 'INVALID_PATH'
-		| 'INVALID_PATCH'
-		| 'NOT_FOUND'
-		| 'NO_HISTORY'
+		| 'invalid_source'
+		| 'syntax_error'
+		| 'unsupported_edit'
+		| 'invalid_edit'
+		| 'duplicate_label'
+		| 'unresolved_reference'
+		| 'conflict'
+		| 'read_only'
+		| 'invalid_path'
+		| 'invalid_patch'
+		| 'not_found'
+		| 'no_history'
 	message: string
 	path: string
 	revision: number

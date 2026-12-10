@@ -24,5 +24,5 @@ assert.deepEqual(
 
 const unsafe = await fetch(new URL('/__pluxel-test/typst/error/unsafe', origin))
 assert.equal(unsafe.status, 200)
-assert.deepEqual(await unsafe.json(), { code: 'FORMULA_INVALID' })
+assert.deepEqual(await unsafe.json(), { code: 'formula_invalid' })
 console.log('Verified Markdown math and unsafe formula rejection')

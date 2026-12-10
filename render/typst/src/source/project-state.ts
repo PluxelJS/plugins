@@ -33,12 +33,12 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const HISTORY_LIMIT = 100
 
 export class TypstSourceProjectError extends Error {
+	override readonly name = 'TypstSourceProjectError'
 	constructor(
-		readonly code: 'INVALID_PATH' | 'NOT_FOUND' | 'INVALID_SOURCE',
+		readonly code: 'invalid_path' | 'not_found' | 'invalid_source',
 		message: string,
 	) {
 		super(message)
-		this.name = 'TypstSourceProjectError'
 	}
 }
 
@@ -54,20 +54,20 @@ function validPath(path: string): boolean {
 
 function copyFiles(input: TypstSourceFiles): Files {
 	if (!input || typeof input !== 'object' || Array.isArray(input))
-		throw new TypstSourceProjectError('INVALID_SOURCE', 'files must be a project-relative file map')
+		throw new TypstSourceProjectError('invalid_source', 'files must be a project-relative file map')
 	const files: Files = Object.create(null)
 	for (const [path, value] of Object.entries(input)) {
 		if (!validPath(path))
-			throw new TypstSourceProjectError('INVALID_PATH', `Invalid project file path: ${path}`)
+			throw new TypstSourceProjectError('invalid_path', `Invalid project file path: ${path}`)
 		if (typeof value === 'string') {
 			if (!value.isWellFormed())
 				throw new TypstSourceProjectError(
-					'INVALID_SOURCE',
+					'invalid_source',
 					`${path}: text contains an unpaired surrogate`,
 				)
 			files[path] = value
 		} else if (value instanceof Uint8Array) files[path] = Uint8Array.from(value)
-		else throw new TypstSourceProjectError('INVALID_SOURCE', `${path}: expected text or Uint8Array`)
+		else throw new TypstSourceProjectError('invalid_source', `${path}: expected text or Uint8Array`)
 	}
 	validateFileTree(files)
 	return files
@@ -78,7 +78,7 @@ function validateFileTree(files: TypstSourceFiles) {
 		let separator = path.indexOf('/')
 		while (separator >= 0) {
 			if (Object.hasOwn(files, path.slice(0, separator)))
-				throw new TypstSourceProjectError('INVALID_PATH', `${path}: a parent path is a file`)
+				throw new TypstSourceProjectError('invalid_path', `${path}: a parent path is a file`)
 			separator = path.indexOf('/', separator + 1)
 		}
 	}
@@ -87,28 +87,28 @@ function validateFileTree(files: TypstSourceFiles) {
 function writableFileSet(files: TypstSourceFiles, paths: readonly string[]): Set<string> {
 	if (!Array.isArray(paths))
 		throw new TypstSourceProjectError(
-			'INVALID_PATH',
+			'invalid_path',
 			'writablePaths must be an array of file paths',
 		)
 	const writable = new Set(paths)
 	for (const path of writable) {
 		if (!validPath(path) || !Object.hasOwn(files, path))
-			throw new TypstSourceProjectError('INVALID_PATH', `Writable path does not exist: ${path}`)
+			throw new TypstSourceProjectError('invalid_path', `Writable path does not exist: ${path}`)
 	}
 	return writable
 }
 
 function textFile(files: TypstSourceFiles, path: string): string {
 	if (!validPath(path))
-		throw new TypstSourceProjectError('INVALID_PATH', `Invalid project file path: ${path}`)
+		throw new TypstSourceProjectError('invalid_path', `Invalid project file path: ${path}`)
 	if (!Object.hasOwn(files, path))
-		throw new TypstSourceProjectError('NOT_FOUND', `File does not exist: ${path}`)
+		throw new TypstSourceProjectError('not_found', `File does not exist: ${path}`)
 	const value = files[path]
 	if (typeof value === 'string') return value
 	try {
 		return decoder.decode(value)
 	} catch {
-		throw new TypstSourceProjectError('INVALID_SOURCE', `${path}: file is not valid UTF-8 text`)
+		throw new TypstSourceProjectError('invalid_source', `${path}: file is not valid UTF-8 text`)
 	}
 }
 
@@ -191,7 +191,7 @@ export function createTypstSourceProjectState(
 	const checkRevision = (base: number) =>
 		base === revision
 			? undefined
-			: issue('CONFLICT', `Source revision ${base} is stale; current revision is ${revision}`)
+			: issue('conflict', `Source revision ${base} is stale; current revision is ${revision}`)
 	const currentProjection = (path: string): TypstParsedProjection => {
 		const source = textFile(files, path)
 		let cached = cache.get(path)
@@ -236,7 +236,7 @@ export function createTypstSourceProjectState(
 			if ((counts.get(label.label) ?? 0) > 1)
 				diagnostics.push(
 					issue(
-						'DUPLICATE_LABEL',
+						'duplicate_label',
 						`Label <${label.label}> has multiple source declarations`,
 						label.path,
 						label.from,
@@ -247,7 +247,7 @@ export function createTypstSourceProjectState(
 			if (!counts.has(reference.label))
 				diagnostics.push({
 					...issue(
-						'UNRESOLVED_REFERENCE',
+						'unresolved_reference',
 						`No static declaration for @${reference.label}; bibliography or generated targets are checked by Typst`,
 						reference.path,
 						reference.from,
@@ -295,7 +295,7 @@ export function createTypstSourceProjectState(
 		const from = action === 'undo' ? past : future
 		const to = action === 'undo' ? future : past
 		const changes = from.pop()
-		if (!changes) return fail('NO_HISTORY', `No source transaction to ${action}`)
+		if (!changes) return fail('no_history', `No source transaction to ${action}`)
 		const next: Files = Object.assign(Object.create(null), files)
 		for (const { path, before, after } of changes) {
 			const value = action === 'undo' ? before : after
@@ -314,7 +314,7 @@ export function createTypstSourceProjectState(
 		patches: readonly TypstSourcePatch[],
 		createFiles?: TypstSourceFiles,
 	): TypstSourceResult<EditCandidate> => {
-		if (!Array.isArray(patches)) return fail('INVALID_PATCH', 'patches must be an array')
+		if (!Array.isArray(patches)) return fail('invalid_patch', 'patches must be an array')
 		const next: Files = Object.assign(Object.create(null), files)
 		const changes: Change[] = []
 		if (createFiles !== undefined) {
@@ -326,7 +326,7 @@ export function createTypstSourceProjectState(
 				throw error
 			}
 			for (const path of Object.keys(created)) {
-				if (Object.hasOwn(files, path)) return fail('CONFLICT', 'File already exists', path)
+				if (Object.hasOwn(files, path)) return fail('conflict', 'File already exists', path)
 			}
 			try {
 				Object.assign(next, created)
@@ -342,16 +342,16 @@ export function createTypstSourceProjectState(
 		for (const patch of patches) {
 			if (!patch || !validPath(patch.path))
 				return fail(
-					'INVALID_PATH',
+					'invalid_path',
 					'Patch requires a canonical project-relative path',
 					patch?.path ?? '',
 				)
 			if (!Object.hasOwn(files, patch.path))
-				return fail('NOT_FOUND', 'Patch file does not exist', patch.path)
+				return fail('not_found', 'Patch file does not exist', patch.path)
 			if (writable && !writable.has(patch.path))
-				return fail('READ_ONLY', 'File is read-only', patch.path)
+				return fail('read_only', 'File is read-only', patch.path)
 			if (typeof patch.text !== 'string' || !patch.text.isWellFormed())
-				return fail('INVALID_PATCH', 'Patch text must be well-formed Unicode', patch.path)
+				return fail('invalid_patch', 'Patch text must be well-formed Unicode', patch.path)
 			const list = byPath.get(patch.path) ?? []
 			list.push(patch)
 			byPath.set(patch.path, list)
@@ -370,7 +370,7 @@ export function createTypstSourceProjectState(
 				const patch = sorted[index]
 				if (!boundary(bytes, patch.from) || !boundary(bytes, patch.to) || patch.to < patch.from)
 					return fail(
-						'INVALID_PATCH',
+						'invalid_patch',
 						'Patch range must use complete UTF-8 character boundaries',
 						path,
 						patch.from,
@@ -379,7 +379,7 @@ export function createTypstSourceProjectState(
 				const previous = sorted[index - 1]
 				if (previous && (patch.from < previous.to || patch.from === previous.from))
 					return fail(
-						'INVALID_PATCH',
+						'invalid_patch',
 						'Patch ranges overlap or have an ambiguous insertion order',
 						path,
 						patch.from,
@@ -413,7 +413,7 @@ export function createTypstSourceProjectState(
 		to: string,
 	): TypstSourceResult<TypstSourcePatch[]> => {
 		if (typeof to !== 'string' || !to || !to.isWellFormed())
-			return fail('INVALID_EDIT', 'Label must be non-empty well-formed text')
+			return fail('invalid_edit', 'Label must be non-empty well-formed text')
 		const labelSource = `<${to}>`
 		const parsedLabel = projectTypstSource({
 			path: 'label.typ',
@@ -428,14 +428,14 @@ export function createTypstSourceProjectState(
 			parsedLabel.labels[0].from !== 0 ||
 			parsedLabel.labels[0].to !== encoder.encode(labelSource).length
 		)
-			return fail('INVALID_EDIT', 'Expected one native Typst label name')
+			return fail('invalid_edit', 'Expected one native Typst label name')
 		const labels = values.flatMap((value) => value.labels)
 		const declarations = labels.filter((label) => label.label === from)
 		if (declarations.length === 0)
-			return fail('NOT_FOUND', `No static label declaration for <${from}>`)
+			return fail('not_found', `No static label declaration for <${from}>`)
 		if (declarations.length !== 1)
 			return fail(
-				'DUPLICATE_LABEL',
+				'duplicate_label',
 				`Cannot rename ambiguous label <${from}>`,
 				declarations[0].path,
 				declarations[0].from,
@@ -445,7 +445,7 @@ export function createTypstSourceProjectState(
 		const collision = labels.find((label) => label.label === to)
 		if (collision)
 			return fail(
-				'DUPLICATE_LABEL',
+				'duplicate_label',
 				`Label <${to}> already exists`,
 				collision.path,
 				collision.from,
@@ -600,7 +600,7 @@ export function createTypstSourceProjectState(
 		const actualBindings = bindings(actualDocument)
 		if ([...bindings(document)].some(([key, count]) => (actualBindings.get(key) ?? 0) < count))
 			return fail(
-				'UNSUPPORTED_EDIT',
+				'unsupported_edit',
 				'This edit changes an import or declared component/field binding through its source scope; edit the native source explicitly',
 				current.path,
 				0,
@@ -612,7 +612,7 @@ export function createTypstSourceProjectState(
 			)
 		)
 			return fail(
-				'UNSUPPORTED_EDIT',
+				'unsupported_edit',
 				'This edit creates an unconfirmed source expression, possibly through a shadowed name; edit the native source explicitly',
 				current.path,
 				0,
@@ -627,7 +627,7 @@ export function createTypstSourceProjectState(
 			)
 			.map((label) =>
 				issue(
-					'DUPLICATE_LABEL',
+					'duplicate_label',
 					`Label <${label.label}> has multiple source declarations`,
 					label.path,
 					label.from,
@@ -666,7 +666,7 @@ export function createTypstSourceProjectState(
 			!boundary(destinationBytes, input.at)
 		)
 			return fail(
-				'INVALID_PATCH',
+				'invalid_patch',
 				'Move/copy requires complete UTF-8 source ranges',
 				input.path,
 				input.from,
@@ -674,7 +674,7 @@ export function createTypstSourceProjectState(
 			)
 		if (!source.editable || !destination.editable)
 			return fail(
-				'UNSUPPORTED_EDIT',
+				'unsupported_edit',
 				'Repair syntax errors before moving structured content',
 				input.path,
 				input.from,
@@ -688,7 +688,7 @@ export function createTypstSourceProjectState(
 			selected.some((origin) => origin.from < input.from || origin.to > input.to)
 		)
 			return fail(
-				'UNSUPPORTED_EDIT',
+				'unsupported_edit',
 				'Select complete top-level source blocks to move/copy',
 				input.path,
 				input.from,
@@ -696,7 +696,7 @@ export function createTypstSourceProjectState(
 			)
 		if (destination.origins.some((origin) => origin.from < input.at && input.at < origin.to))
 			return fail(
-				'UNSUPPORTED_EDIT',
+				'unsupported_edit',
 				'Destination must be between top-level source blocks',
 				input.toPath,
 				input.at,
@@ -706,7 +706,7 @@ export function createTypstSourceProjectState(
 				return { ok: true, value: snapshot() }
 			if (!input.copy && input.at > input.from && input.at < input.to)
 				return fail(
-					'INVALID_EDIT',
+					'invalid_edit',
 					'Cannot move a target inside itself',
 					input.path,
 					input.from,
@@ -725,7 +725,7 @@ export function createTypstSourceProjectState(
 				)
 			)
 				return fail(
-					'UNSUPPORTED_EDIT',
+					'unsupported_edit',
 					'Moving across environment statements can change scope; use an explicit source edit',
 					input.path,
 					low,
@@ -744,7 +744,7 @@ export function createTypstSourceProjectState(
 			)
 		)
 			return fail(
-				'UNSUPPORTED_EDIT',
+				'unsupported_edit',
 				'Moving between different environment statements requires an explicit source edit',
 				input.path,
 				input.from,
@@ -771,7 +771,7 @@ export function createTypstSourceProjectState(
 				)
 		} catch (error) {
 			if (error instanceof UnsafeSourceTransfer)
-				return fail('UNSUPPORTED_EDIT', error.message, input.path, input.from, input.to)
+				return fail('unsupported_edit', error.message, input.path, input.from, input.to)
 			throw error
 		}
 		const edits = relocation.patches
@@ -789,7 +789,7 @@ export function createTypstSourceProjectState(
 				}))) {
 				if (renamed.has(label.label))
 					return fail(
-						'DUPLICATE_LABEL',
+						'duplicate_label',
 						`Copied source contains duplicate <${label.label}>`,
 						input.path,
 						input.from + label.from,
@@ -909,11 +909,11 @@ export function createTypstSourceProjectState(
 			if (conflict) return { ok: false, issues: [conflict] }
 			if (!validPath(path))
 				return fail(
-					'INVALID_PATH',
+					'invalid_path',
 					'File creation requires a canonical project-relative path',
 					path,
 				)
-			if (Object.hasOwn(files, path)) return fail('CONFLICT', 'File already exists', path)
+			if (Object.hasOwn(files, path)) return fail('conflict', 'File already exists', path)
 			const result = apply({ baseRevision, patches: [], createFiles: { [path]: contents } })
 			return result.ok
 				? result
@@ -938,14 +938,14 @@ export function createTypstSourceProjectState(
 				.filter((value) => value.label === label)
 			if (labels.length !== 1)
 				return fail(
-					labels.length > 0 ? 'DUPLICATE_LABEL' : 'NOT_FOUND',
+					labels.length > 0 ? 'duplicate_label' : 'not_found',
 					`Expected one static target for <${label}>`,
 					path,
 				)
 			const target = labels[0]
 			if (target.path !== path || !target.target)
 				return fail(
-					'UNSUPPORTED_EDIT',
+					'unsupported_edit',
 					'Label has no confirmed movable target in this file',
 					path,
 					target.from,
@@ -1004,7 +1004,7 @@ function retainedSyntaxError(
 	before: TypstParsedProjection[],
 	patches: readonly TypstSourcePatch[],
 ): boolean {
-	if (issue.code !== 'SYNTAX_ERROR') return false
+	if (issue.code !== 'syntax_error') return false
 	const projection = before.find((value) => value.path === issue.path)
 	if (!projection) return false
 	const invalid: TypstParsedProjection['origins'] = []

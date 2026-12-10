@@ -1491,7 +1491,7 @@ export function prepareTypstSourceEdit(
 			ok: false,
 			issues: [
 				{
-					code: 'UNSUPPORTED_EDIT',
+					code: 'unsupported_edit',
 					severity: 'error',
 					path: projection.path,
 					revision: projection.revision,

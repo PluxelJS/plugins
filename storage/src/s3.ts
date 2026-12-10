@@ -1,12 +1,6 @@
 import { resolve } from 'node:path'
-import {
-	CONFIG_SCHEMA,
-	createKeyedReconciler,
-	defineServiceRef,
-	Plugin,
-	secret,
-	type Context,
-} from '@pluxel/core'
+import { createKeyedReconciler, defineServiceRef, Plugin, secret, type Context } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
@@ -17,7 +11,7 @@ import {
 	type S3Bucket,
 	S3BucketNotFoundError,
 	type S3Client,
-	S3NotRunningError,
+	S3StoppedError,
 } from './capability.ts'
 import { LocalS3Client } from './local.ts'
 import { isS3BucketId } from './validation.ts'
@@ -220,7 +214,7 @@ export class S3Plugin extends S3 {
 				)
 					return {
 						state: 'error',
-						code: 'MISSING_CREDENTIAL',
+						code: 'missing_credential',
 						message: 'Configure an access key ID and secret access key.',
 					}
 				const client = new S3mini({
@@ -252,7 +246,7 @@ export class S3Plugin extends S3 {
 		if (existing) return existing
 		const handle = new S3BucketHandle(id, () => {
 			if (!this.active || !owner.active || this.owners.get(owner.context) !== owner)
-				throw new S3NotRunningError()
+				throw new S3StoppedError()
 			return this.buckets.require(id)
 		})
 		owner.handles.set(id, handle)
@@ -303,7 +297,7 @@ export class S3Plugin extends S3 {
 	}
 
 	private workbenchStatus(signal: AbortSignal): S3OperationsStatus {
-		if (signal.aborted || !this.active) throw new S3NotRunningError()
+		if (signal.aborted || !this.active) throw new S3StoppedError()
 		return {
 			buckets: this.buckets.ids().map((id) => {
 				const status = this.buckets.status(id)!
@@ -321,7 +315,7 @@ export class S3Plugin extends S3 {
 		const context = this.ctx.caller ?? this.ctx
 		let owner = this.owners.get(context)
 		if (owner) {
-			if (!owner.active) throw new S3NotRunningError()
+			if (!owner.active) throw new S3StoppedError()
 			return owner
 		}
 		owner = { active: true, context, handles: new Map() }
@@ -335,13 +329,13 @@ export class S3Plugin extends S3 {
 			})
 		} catch {
 			this.releaseOwner(owner)
-			throw new S3NotRunningError()
+			throw new S3StoppedError()
 		}
 		return owner
 	}
 
 	private assertRunning(): void {
-		if (!this.active) throw new S3NotRunningError()
+		if (!this.active) throw new S3StoppedError()
 	}
 
 	private releaseOwner(owner: S3OwnerState): void {
@@ -377,7 +371,7 @@ function lifecycleFetch(lifecycleSignal: AbortSignal): typeof fetch {
 			? AbortSignal.any([lifecycleSignal, requestSignal])
 			: lifecycleSignal
 		return fetch(input, { ...init, signal }).catch((error: unknown) => {
-			if (lifecycleSignal.aborted) throw new S3NotRunningError()
+			if (lifecycleSignal.aborted) throw new S3StoppedError()
 			throw error
 		})
 	}) as typeof fetch

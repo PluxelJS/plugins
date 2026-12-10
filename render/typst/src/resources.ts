@@ -14,11 +14,11 @@ export interface ResourceLimits {
 }
 
 function invalid(path: string, message: string): never {
-	throw new TypstError('INVALID_INPUT', `${path}: ${message}`, { path })
+	throw new TypstError('invalid_input', `${path}: ${message}`, { path })
 }
 
 function limit(path: string, message: string): never {
-	throw new TypstError('LIMIT_EXCEEDED', `${path}: ${message}`, { path })
+	throw new TypstError('limit_exceeded', `${path}: ${message}`, { path })
 }
 
 function segments(path: string): string[] {
@@ -134,7 +134,7 @@ export async function assertSourceBytes(
 		signal.throwIfAborted()
 		bytes += Buffer.byteLength(chunk, 'utf8')
 		if (bytes > maxBytes)
-			throw new TypstError('LIMIT_EXCEEDED', 'Typst source exceeds the input byte limit')
+			throw new TypstError('limit_exceeded', 'Typst source exceeds the input byte limit')
 		if (source.length > CHUNK) await setImmediate()
 	}
 	signal.throwIfAborted()

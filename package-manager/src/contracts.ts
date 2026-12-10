@@ -10,7 +10,9 @@ import type {
 	MarketCatalogFilters,
 	MarketCatalogFacets,
 	MarketPackageQuery,
+	MarketPackageLookup,
 	MarketReleaseQuery,
+	MarketReleaseLookup,
 	MarketPackagePage,
 	MarketPackageDetail,
 	MarketReleasePage,
@@ -23,7 +25,9 @@ export type {
 	MarketCatalogFilters,
 	MarketCatalogFacets,
 	MarketPackageQuery,
+	MarketPackageLookup,
 	MarketReleaseQuery,
+	MarketReleaseLookup,
 	MarketPackageSummary,
 	MarketPackagePage,
 	MarketPackageDetail,
@@ -54,13 +58,13 @@ export type ManagedPackage = Readonly<{
 export type PackageMutationFailure = Readonly<{
 	input: string
 	code:
-		| 'INVALID_SPEC'
-		| 'INSTALL_FAILED'
-		| 'REMOVE_FAILED'
-		| 'INVALID_PLAN'
-		| 'MARKET_FAILED'
-		| 'SOURCE_CONFLICT'
-		| 'HOST_GRAPH_BUSY'
+		| 'invalid_spec'
+		| 'install_failed'
+		| 'remove_failed'
+		| 'invalid_plan'
+		| 'market_failed'
+		| 'source_conflict'
+		| 'host_graph_busy'
 	message: string
 }>
 
@@ -77,7 +81,7 @@ export type PackageMutationResult =
 	  }>
 
 /** `succeeded` lists successful requests. Entry lists include every reviewed source that reached its target state. */
-export type PackageInstallConfirmation = PackageMutationResult &
+export type PackageInstallConfirmationResult = PackageMutationResult &
 	Readonly<{
 		published: readonly string[]
 		withdrawn: readonly string[]
@@ -146,13 +150,16 @@ export type PackagePreparationResult =
 	| Readonly<{ ok: true; plan: PackageInstallPlan }>
 	| Readonly<{ ok: false; failed: readonly PackageMutationFailure[] }>
 
-export type RegistryCandidate = Readonly<{
+export type PackageRegistryCandidate = Readonly<{
 	name: string
 	version: string
 	description: string | null
 }>
-export type RegistrySearch = Readonly<{ registry: string; packages: readonly RegistryCandidate[] }>
-export type RegistryInspection = RegistryCandidate &
+export type PackageRegistrySearch = Readonly<{
+	registry: string
+	packages: readonly PackageRegistryCandidate[]
+}>
+export type PackageRegistryInspection = PackageRegistryCandidate &
 	Readonly<{
 		registry: string
 		check:
@@ -160,17 +167,17 @@ export type RegistryInspection = RegistryCandidate &
 			| { ok: false; reason: string }
 	}>
 
-export interface PackageManagerApi extends RpcTarget {
+export interface PackageManagerWorkbenchApi extends RpcTarget {
 	/** Keyword discovery in the registry selected by the application’s pnpm configuration. */
-	searchRegistryDto(query: string, includeAll: boolean): Promise<RegistrySearch>
+	searchRegistryDto(query: string, includeAll: boolean): Promise<PackageRegistrySearch>
 	/** Read the selected version’s registry manifest without materializing its dependencies. */
-	inspectRegistryDto(spec: string): Promise<RegistryInspection>
+	inspectRegistryDto(spec: string): Promise<PackageRegistryInspection>
 	localPackageDto(location: LocalPackageLocation): Promise<PackageDocument | null>
 	snapshotDto(): Promise<PackageManagerSnapshot>
 	installDto(specs: readonly string[]): Promise<PackageMutationResult>
 	prepareInstallDto(specs: readonly string[]): Promise<PackagePreparationResult>
-	confirmInstallDto(planId: string): Promise<PackageInstallConfirmation>
-	marketPackagesDto(
+	confirmInstallDto(planId: string): Promise<PackageInstallConfirmationResult>
+	listMarketPackagesDto(
 		marketId: string,
 		query?: MarketPackageQuery,
 	): Promise<MarketReadResult<MarketPackagePage>>
@@ -179,19 +186,10 @@ export interface PackageManagerApi extends RpcTarget {
 		filters?: MarketCatalogFilters,
 	): Promise<MarketReadResult<MarketCatalogFacets>>
 	/** Read package metadata even without checked releases; omitting registry selects public npm. */
-	marketPackageDto(
-		marketId: string,
-		name: string,
-		registry?: string,
-	): Promise<MarketReadResult<MarketPackageDetail>>
+	getMarketPackageDto(input: MarketPackageLookup): Promise<MarketReadResult<MarketPackageDetail>>
 	/** Read one exact release; omitting registry selects public npm. */
-	marketReleaseDto(
-		marketId: string,
-		name: string,
-		version: string,
-		registry?: string,
-	): Promise<MarketReadResult<MarketRelease>>
-	marketReleasesDto(
+	getMarketReleaseDto(input: MarketReleaseLookup): Promise<MarketReadResult<MarketRelease>>
+	listMarketReleasesDto(
 		marketId: string,
 		name: string,
 		query?: MarketReleaseQuery,

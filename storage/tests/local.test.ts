@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { afterEach, describe, expect, it } from 'vitest'
-import { S3, S3NotRunningError, S3Plugin, S3UnsupportedOperationError } from '../src/index.ts'
+import { S3, S3StoppedError, S3Plugin, S3UnsupportedOperationError } from '../src/index.ts'
 
 @Plugin()
 class LocalS3Consumer extends BasePlugin {
@@ -192,7 +192,7 @@ describe('S3Plugin local backend', () => {
 
 			await expect(s3.bucket().client.getPresignedUrl('GET', 'large.bin')).rejects.toMatchObject({
 				name: S3UnsupportedOperationError.name,
-				code: 'S3_UNSUPPORTED_OPERATION',
+				code: 's3_unsupported_operation',
 			})
 			await expect(s3.bucket().client.setBucketVersioning('Enabled')).rejects.toBeInstanceOf(
 				S3UnsupportedOperationError,
@@ -236,7 +236,7 @@ describe('S3Plugin local backend', () => {
 			const client = bucket.client
 			await host.stop(S3Plugin.nodeAddress())
 			expect(() => bucket.client).toThrow('Plugin owner stopped')
-			await expect(client.bucketExists()).rejects.toBeInstanceOf(S3NotRunningError)
+			await expect(client.bucketExists()).rejects.toBeInstanceOf(S3StoppedError)
 		}
 	})
 })

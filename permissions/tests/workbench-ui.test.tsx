@@ -1,12 +1,11 @@
 import { MantineProvider } from '@mantine/core'
 import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
-import { formatScopeId } from '@pluxel/services/permissions'
+import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
 	BASE_ROLE_ID,
-	type PermissionAction,
-	type PermissionCandidateQuery,
+	type PermissionCatalogAction,
 	type PermissionGrant,
 	type PermissionMembership,
 	type PermissionOwnerPolicy,
@@ -14,13 +13,14 @@ import {
 	type PermissionScope,
 	type PermissionWorkspaceOverview,
 } from '../src/contracts.ts'
+import type { PermissionCandidateQuery } from '../src/workbench-contract.ts'
 
 const reportDef = parsePluginDefinitionReference('package:@acme/reports::Reports')
 const chatDef = parsePluginDefinitionReference('package:@acme/chat::Chat')
 const botDef = parsePluginDefinitionReference('package:@acme/bot::Bot')
 
-const guildScopeId = formatScopeId(chatDef, 'guild')
-const channelScopeId = formatScopeId(chatDef, 'channel')
+const guildScopeId = formatPermissionScopeId(chatDef, 'guild')
+const channelScopeId = formatPermissionScopeId(chatDef, 'channel')
 
 const scopes = [
 	{
@@ -40,7 +40,7 @@ const scopes = [
 	},
 ] as const satisfies readonly PermissionScope[]
 
-const actions: readonly PermissionAction[] = [
+const actions: readonly PermissionCatalogAction[] = [
 	{
 		definition: reportDef,
 		action: 'report.export',
@@ -379,7 +379,7 @@ describe('staging engine', () => {
 			'create-role',
 			'set-role-parents',
 			'set-grant',
-			'assign-role',
+			'set-membership',
 		])
 		expect(changes[1]).toMatchObject({
 			kind: 'create-role',
@@ -396,9 +396,9 @@ describe('staging engine', () => {
 			effect: 'allow',
 		})
 		expect(changes[4]).toMatchObject({
-			kind: 'assign-role',
+			kind: 'set-membership',
 			subjectKey: 'discord:99',
-			roleRef: createdB.ref,
+			role: { kind: 'new-role', ref: createdB.ref },
 		})
 	})
 
@@ -847,11 +847,11 @@ describe('Workbench Master-Detail UI SSR', () => {
 	})
 
 	it('groups ScopeInput options by owning plugin (root first) when >6 scopes, disambiguates duplicate local keys, and shows recentContexts presets + lazy ContextChipsEditor', () => {
-		const rootRegionScopeId = formatScopeId(undefined, 'region')
-		const chatThreadScopeId = formatScopeId(chatDef, 'thread')
-		const botChannelScopeId = formatScopeId(botDef, 'channel')
-		const reportProjectScopeId = formatScopeId(reportDef, 'project')
-		const reportEnvScopeId = formatScopeId(reportDef, 'env')
+		const rootRegionScopeId = formatPermissionScopeId(undefined, 'region')
+		const chatThreadScopeId = formatPermissionScopeId(chatDef, 'thread')
+		const botChannelScopeId = formatPermissionScopeId(botDef, 'channel')
+		const reportProjectScopeId = formatPermissionScopeId(reportDef, 'project')
+		const reportEnvScopeId = formatPermissionScopeId(reportDef, 'env')
 
 		const manyScopes: readonly PermissionScope[] = [
 			{
@@ -1209,7 +1209,7 @@ describe('Workbench Master-Detail UI SSR', () => {
 		expect(diffMarkup).not.toContain('report.export')
 
 		// Auto-collapse when >4 plugins: first 3 expanded, 4th & 5th collapsed
-		const fivePluginActions: readonly PermissionAction[] = [1, 2, 3, 4, 5].map((n) => ({
+		const fivePluginActions: readonly PermissionCatalogAction[] = [1, 2, 3, 4, 5].map((n) => ({
 			definition: parsePluginDefinitionReference(`package:@acme/p${n}::Plugin${n}`),
 			action: `p${n}.run`,
 			defaultEffect: 'deny',

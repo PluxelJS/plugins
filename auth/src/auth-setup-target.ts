@@ -1,4 +1,4 @@
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import { CredentialProvisioning, type CredentialSetupResult } from './credential-provisioning.ts'
 import type {
@@ -38,7 +38,7 @@ export class AuthSetupTarget extends RpcTarget implements AuthSetupApi {
 	snapshotDto(): AuthSetupSnapshot {
 		this.#assertActive()
 		const snapshot = this.options.snapshot()
-		assertWorkbenchDto(snapshot)
+		assertWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 
@@ -53,7 +53,7 @@ export class AuthSetupTarget extends RpcTarget implements AuthSetupApi {
 			if (unavailable) return unavailable
 			return await this.options.provisioning.beginTotp(input)
 		})
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
@@ -80,7 +80,7 @@ export class AuthSetupTarget extends RpcTarget implements AuthSetupApi {
 			if (outcome.ok === false) return outcome
 			return Object.freeze({ ok: true as const, snapshot: this.options.snapshot() })
 		})
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 

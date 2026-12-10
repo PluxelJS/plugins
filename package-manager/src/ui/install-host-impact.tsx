@@ -115,7 +115,7 @@ const missingFacts = {
 	exports: 'root export list',
 	dependencies: 'dependency declarations',
 	forkability: 'fork support',
-	'source-ownership': 'source ownership after publication',
+	source_ownership: 'source ownership after publication',
 }
 
 function DependencyReview({

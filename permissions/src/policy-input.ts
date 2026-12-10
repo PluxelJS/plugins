@@ -1,15 +1,18 @@
-import { formatScopeId, type Perm, type PermissionEngine } from '@pluxel/services/permissions'
+import {
+	formatPermissionScopeId,
+	type Perm,
+	type PermissionEngine,
+} from '@pluxel/services/permissions'
 import { parsePattern, type PermissionCatalog } from './catalog.ts'
 import {
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
-	type PermissionEffect,
 	type PermissionGrantKey,
 	type PermissionMembershipKey,
 	type PermissionRole,
 	type PermissionSelector,
-	type PolicyChange,
-	type PolicyRoleRef,
+	type PermissionPolicyChange,
+	type PermissionRoleRef,
 } from './contracts.ts'
 import {
 	effect,
@@ -57,7 +60,7 @@ export function checkedDescription(
 }
 
 export function storeSelector(
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	selector: PermissionSelector | undefined,
 ): StoredScope {
 	const native = Array.isArray(selector)
@@ -69,7 +72,7 @@ export function storeSelector(
 	return {
 		selectorJson,
 		selectorHash: terms.length > 0 ? sha256(selectorJson) : '',
-		primaryScopeKey: single ? formatScopeId(single.definition, single.key) : null,
+		primaryScopeKey: single ? formatPermissionScopeId(single.definition, single.key) : null,
 		primaryScopeVal: single?.values[0] ?? null,
 	}
 }
@@ -82,7 +85,7 @@ function normalizeChangeOwner(input: PermissionChangeOwner, field: string): Perm
 	return policyField(field, () => permissionOwner(input))
 }
 
-function normalizeRoleRef(input: PolicyRoleRef, field: string): PolicyRoleRef {
+function normalizeRoleRef(input: PermissionRoleRef, field: string): PermissionRoleRef {
 	if (input?.kind === 'role') {
 		policyField(field, () => fields(input, ' kind roleId ', 'role reference'))
 		return { kind: 'role', roleId: policyField(`${field}.roleId`, () => roleId(input.roleId)) }
@@ -95,14 +98,14 @@ function normalizeRoleRef(input: PolicyRoleRef, field: string): PolicyRoleRef {
 }
 
 function normalizeRoleRefList(
-	input: readonly PolicyRoleRef[],
+	input: readonly PermissionRoleRef[],
 	field: string,
-): readonly PolicyRoleRef[] {
+): readonly PermissionRoleRef[] {
 	if (!Array.isArray(input)) throw new InvalidPolicy(field, 'parents must be an array')
 	return input.map((entry, idx) => normalizeRoleRef(entry, `${field}[${idx}]`))
 }
 
-function grantKey(input: PermissionGrantKey, scopes: PermissionEngine.Scopes, field: string) {
+function grantKey(input: PermissionGrantKey, scopes: PermissionEngine.ScopeCatalog, field: string) {
 	return {
 		...storedOwner(policyField(`${field}.owner`, () => permissionOwner(input.owner))),
 		...policyField(`${field}.target`, () => parseGrantTarget(input.target)),
@@ -112,7 +115,7 @@ function grantKey(input: PermissionGrantKey, scopes: PermissionEngine.Scopes, fi
 
 function membershipKey(
 	input: PermissionMembershipKey,
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	field: string,
 ) {
 	return {
@@ -129,7 +132,7 @@ export type NormalizedChange =
 			readonly definitionKey: string
 			readonly pattern: string
 			readonly scope: StoredScope
-			readonly effect: PermissionEffect
+			readonly effect: Perm.ActionEffect
 			readonly expiresAt: number | null
 			readonly allowInactive: boolean
 	  }
@@ -139,16 +142,16 @@ export type NormalizedChange =
 			readonly definitionKey?: string
 			readonly pattern?: string
 			readonly scope?: StoredScope
-			readonly effect?: PermissionEffect
+			readonly effect?: Perm.ActionEffect
 			readonly expiresAt?: number | null
 			readonly allowInactive: boolean
 	  }
 	| { readonly kind: 'revoke-grant'; readonly grantId: number }
 	| { readonly kind: 'revoke-grant-by-key'; readonly row: ReturnType<typeof grantKey> }
 	| {
-			readonly kind: 'assign-role'
+			readonly kind: 'set-membership'
 			readonly subjectKey: string
-			readonly role: PolicyRoleRef
+			readonly role: PermissionRoleRef
 			readonly scope: StoredScope
 			readonly expiresAt: number | null
 	  }
@@ -166,7 +169,7 @@ export type NormalizedChange =
 			readonly name: string
 			readonly rank: number | null
 			readonly description: string | null
-			readonly parents?: readonly PolicyRoleRef[]
+			readonly parents?: readonly PermissionRoleRef[]
 	  }
 	| {
 			readonly kind: 'update-role'
@@ -178,12 +181,12 @@ export type NormalizedChange =
 	| { readonly kind: 'delete-role'; readonly roleId: number }
 	| {
 			readonly kind: 'set-role-parents'
-			readonly role: PolicyRoleRef
-			readonly parents: readonly PolicyRoleRef[]
+			readonly role: PermissionRoleRef
+			readonly parents: readonly PermissionRoleRef[]
 	  }
 
 export function normalizeChange(
-	change: PolicyChange,
+	change: PermissionPolicyChange,
 	catalog: PermissionCatalog,
 	index: number,
 ): NormalizedChange {
@@ -254,28 +257,14 @@ export function normalizeChange(
 		case 'revoke-grant-by-key':
 			assertFields(' kind owner target selector ')
 			return { kind: change.kind, row: grantKey(change, catalog.scopes, field) }
-		case 'assign-role': {
-			assertFields(' kind subjectKey roleId roleRef selector expiresAt ')
-			const hasRoleId = 'roleId' in change && change.roleId !== undefined
-			const hasRoleRef = 'roleRef' in change && change.roleRef !== undefined
-			if (hasRoleId === hasRoleRef) {
-				throw new InvalidPolicy(
-					`${field}.roleId`,
-					'assign-role requires exactly one of roleId or roleRef',
-				)
-			}
-			const role: PolicyRoleRef = hasRoleId
-				? { kind: 'role', roleId: policyField(`${field}.roleId`, () => roleId(change.roleId)) }
-				: {
-						kind: 'new-role',
-						ref: policyField(`${field}.roleRef`, () => textKey(change.roleRef, 'roleRef')),
-					}
+		case 'set-membership': {
+			assertFields(' kind subjectKey role selector expiresAt ')
 			return {
 				kind: change.kind,
 				subjectKey: policyField(`${field}.subjectKey`, () =>
 					textKey(change.subjectKey, 'subjectKey'),
 				),
-				role,
+				role: normalizeRoleRef(change.role, `${field}.role`),
 				scope: policyField(`${field}.selector`, () =>
 					storeSelector(catalog.scopes, change.selector),
 				),
@@ -436,7 +425,7 @@ export function resolveChanges(
 		createdByIndex.set(index, id)
 	}
 
-	const resolveRef = (ref: PolicyRoleRef, field: string): number => {
+	const resolveRef = (ref: PermissionRoleRef, field: string): number => {
 		if (ref.kind === 'role') return ref.roleId
 		const allocated = createdRefs.get(ref.ref)
 		if (allocated === undefined) {
@@ -560,7 +549,7 @@ export function resolveChanges(
 
 	const applyParents = (
 		targetId: number,
-		parents: readonly PolicyRoleRef[],
+		parents: readonly PermissionRoleRef[],
 		field: string,
 		roleField: string,
 		index: number,
@@ -727,8 +716,8 @@ export function resolveChanges(
 			case 'revoke-grant-by-key':
 				storedChanges.push({ kind: 'revoke-grant-by-key', index, row: change.row })
 				break
-			case 'assign-role': {
-				const roleField = change.role.kind === 'role' ? `${field}.roleId` : `${field}.roleRef`
+			case 'set-membership': {
+				const roleField = change.role.kind === 'role' ? `${field}.role.roleId` : `${field}.role.ref`
 				const resolvedRoleId = resolveRef(change.role, roleField)
 				requireExplicitRole(resolvedRoleId, roleField)
 				if (!working.has(resolvedRoleId)) {
@@ -741,7 +730,7 @@ export function resolveChanges(
 				}
 				assertFutureExpiry(change.expiresAt, now, `${field}.expiresAt`)
 				storedChanges.push({
-					kind: 'assign-role',
+					kind: 'set-membership',
 					index,
 					row: {
 						subjectKey: change.subjectKey,

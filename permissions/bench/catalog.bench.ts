@@ -1,7 +1,7 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import {
-	createContext,
-	definePerm,
+	createPermContext,
+	definePluginPermissions,
 	Perm,
 	PermissionEngine,
 	permissions,
@@ -11,7 +11,7 @@ import { expect, test } from 'vitest'
 import { benchmarkOptions, reportBenchmark } from './measure'
 
 const actionCount = 8192
-const event = createContext('reader')
+const event = createPermContext('reader')
 
 @Plugin()
 class CatalogReader extends BasePlugin {
@@ -40,7 +40,7 @@ class Resources extends BasePlugin {
 	}
 }
 
-const permissionsDeclaration = definePerm.plugin(Resources, {
+const permissionsDeclaration = definePluginPermissions(Resources, {
 	actions: Object.fromEntries(
 		Array.from({ length: actionCount }, (_, i) => [
 			`resource.${i}`,

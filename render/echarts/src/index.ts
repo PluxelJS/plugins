@@ -2,11 +2,12 @@ import type { Workbench } from '@pluxel/workbench'
 import { Workers, defineWorkerTask, WorkerTaskError } from '@pluxel/services/workers'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type DefaultFontSnapshot } from '@pluxel/plugin-fonts'
-import { CONFIG_SCHEMA, BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 
 import type { EChartsOption, SetOptionOpts } from 'echarts'
 import { EChartsConfig, type EChartsPluginConfig } from './config.ts'
-import { EChartsError, type EChartsErrorCode } from './errors.ts'
+import { EChartsError, EChartsStoppedError, type EChartsErrorCode } from './errors.ts'
 import {
 	assertEChartsVersion,
 	type RenderEngineInput,
@@ -152,7 +153,7 @@ export class EChartsPlugin extends BasePlugin {
 		assertEChartsVersion()
 		if (this.config.defaultDevicePixelRatio > this.config.maxDevicePixelRatio) {
 			throw new EChartsError(
-				'INVALID_INPUT',
+				'invalid_input',
 				'defaultDevicePixelRatio must not exceed maxDevicePixelRatio',
 			)
 		}
@@ -194,24 +195,24 @@ export class EChartsPlugin extends BasePlugin {
 	registerTheme(input: EChartsThemeRegistrationInput): EChartsThemeRegistration {
 		const lease = this.requireLease()
 		if (!input || typeof input !== 'object') {
-			throw new EChartsError('INVALID_THEME', 'registerTheme() requires an input object')
+			throw new EChartsError('invalid_theme', 'registerTheme() requires an input object')
 		}
 		const name = normalizeThemeName(input.name)
 		if (lease.themes.has(name)) {
 			throw new EChartsError(
-				'THEME_CONFLICT',
+				'theme_conflict',
 				`Theme "${name}" is already registered by this caller`,
 			)
 		}
 		if (lease.themes.size >= this.config.maxThemesPerConsumer) {
 			throw new EChartsError(
-				'THEME_LIMIT_EXCEEDED',
+				'theme_limit_exceeded',
 				`Theme owner reached its ${this.config.maxThemesPerConsumer} theme limit`,
 			)
 		}
 		if (lease.generation.themeBudget.count >= this.config.maxTotalThemes) {
 			throw new EChartsError(
-				'THEME_LIMIT_EXCEEDED',
+				'theme_limit_exceeded',
 				`EChartsPlugin reached its ${this.config.maxTotalThemes} retained theme limit`,
 			)
 		}
@@ -223,7 +224,7 @@ export class EChartsPlugin extends BasePlugin {
 		const budget = lease.generation.themeBudget
 		if (theme.byteLength > this.config.maxTotalThemeBytes - budget.bytes) {
 			throw new EChartsError(
-				'THEME_LIMIT_EXCEEDED',
+				'theme_limit_exceeded',
 				`Retained themes would exceed the configured ${this.config.maxTotalThemeBytes} byte limit`,
 			)
 		}
@@ -246,10 +247,10 @@ export class EChartsPlugin extends BasePlugin {
 	async render(input: EChartsRenderInput): Promise<EChartsRenderResult> {
 		const lease = this.requireLease()
 		if (!input || typeof input !== 'object' || Array.isArray(input)) {
-			throw new EChartsError('INVALID_INPUT', 'render() requires an input object')
+			throw new EChartsError('invalid_input', 'render() requires an input object')
 		}
 		if (input?.signal !== undefined && !isAbortSignal(input.signal)) {
-			throw new EChartsError('INVALID_INPUT', 'signal must be an AbortSignal')
+			throw new EChartsError('invalid_input', 'signal must be an AbortSignal')
 		}
 		const normalized = this.normalizeRenderInput(input)
 		const physicalWidth = Math.ceil(normalized.width * normalized.devicePixelRatio)
@@ -266,7 +267,7 @@ export class EChartsPlugin extends BasePlugin {
 		} catch (cause) {
 			if (cause instanceof EChartsError) throw cause
 			if (abortLink.signal.aborted) throw abortReason(abortLink.signal)
-			throw new EChartsError('RENDER_FAILED', 'Apache ECharts server rendering failed', { cause })
+			throw new EChartsError('render_failed', 'Apache ECharts server rendering failed', { cause })
 		} finally {
 			abortLink.dispose()
 		}
@@ -284,18 +285,18 @@ export class EChartsPlugin extends BasePlugin {
 			})
 		} catch (cause) {
 			if (signal.aborted) throw abortReason(signal)
-			if (cause instanceof WorkerTaskError && cause.code === 'INVALID_INPUT') {
+			if (cause instanceof WorkerTaskError && cause.code === 'invalid_input') {
 				throw new EChartsError(
-					'WORKER_INPUT_UNSUPPORTED',
+					'worker_input_unsupported',
 					'ECharts options must contain only declarative structured-clone-compatible data',
 					{ cause },
 				)
 			}
 			if (
 				cause instanceof WorkerTaskError &&
-				(cause.code === 'QUEUE_FULL' || cause.code === 'OWNER_QUEUE_FULL')
+				(cause.code === 'queue_full' || cause.code === 'owner_queue_full')
 			) {
-				throw new EChartsError('RENDER_BUSY', 'Shared worker task queue is full', { cause })
+				throw new EChartsError('render_busy', 'Shared worker task queue is full', { cause })
 			}
 			throw cause
 		}
@@ -366,7 +367,7 @@ export class EChartsPlugin extends BasePlugin {
 			if (BUILTIN_THEMES.has(name)) {
 				return Object.freeze({ value: name, injectOptionFont: true })
 			}
-			throw new EChartsError('THEME_NOT_FOUND', `Theme "${name}" is not registered by this caller`)
+			throw new EChartsError('theme_not_found', `Theme "${name}" is not registered by this caller`)
 		}
 		const normalized = normalizeTheme(theme, {
 			maxBytes: this.config.maxThemeBytes,
@@ -389,16 +390,16 @@ export class EChartsPlugin extends BasePlugin {
 
 	private normalizeRenderInput(input: EChartsRenderInput): NormalizedRenderInput {
 		if (!input || typeof input !== 'object') {
-			throw new EChartsError('INVALID_INPUT', 'render() requires an input object')
+			throw new EChartsError('invalid_input', 'render() requires an input object')
 		}
 		if (!Number.isSafeInteger(input.width) || !Number.isSafeInteger(input.height)) {
-			throw new EChartsError('INVALID_INPUT', 'Render width and height must be integers')
+			throw new EChartsError('invalid_input', 'Render width and height must be integers')
 		}
 		if (input.width <= 0 || input.height <= 0) {
-			throw new EChartsError('INVALID_INPUT', 'Render width and height must be positive')
+			throw new EChartsError('invalid_input', 'Render width and height must be positive')
 		}
 		if (!input.option || typeof input.option !== 'object' || Array.isArray(input.option)) {
-			throw new EChartsError('INVALID_INPUT', 'render() requires an ECharts option object')
+			throw new EChartsError('invalid_input', 'render() requires an ECharts option object')
 		}
 		const devicePixelRatio = input.devicePixelRatio ?? this.config.defaultDevicePixelRatio
 		if (
@@ -407,7 +408,7 @@ export class EChartsPlugin extends BasePlugin {
 			devicePixelRatio > this.config.maxDevicePixelRatio
 		) {
 			throw new EChartsError(
-				'INVALID_INPUT',
+				'invalid_input',
 				`devicePixelRatio must be greater than 0 and at most ${this.config.maxDevicePixelRatio}`,
 			)
 		}
@@ -418,7 +419,7 @@ export class EChartsPlugin extends BasePlugin {
 				input.locale.length > 128 ||
 				hasControlCharacters(input.locale))
 		) {
-			throw new EChartsError('INVALID_INPUT', 'locale must be a valid ECharts locale name')
+			throw new EChartsError('invalid_input', 'locale must be a valid ECharts locale name')
 		}
 		return Object.freeze({
 			width: input.width,
@@ -434,15 +435,12 @@ export class EChartsPlugin extends BasePlugin {
 
 	private requireLease(): EChartsLease {
 		const generation = this.generation
-		if (!generation) throw new EChartsError('NOT_RUNNING', 'EChartsPlugin is not running')
+		if (!generation) throw new EChartsStoppedError('EChartsPlugin is not running')
 		const owner = this.ctx.caller ?? this.ctx
 		const existing = this.leasesByOwner.get(owner)
 		if (existing) {
 			if (!existing.active || existing.generation !== generation) {
-				throw new EChartsError(
-					'NOT_RUNNING',
-					'ECharts capability belongs to a stopped plugin generation',
-				)
+				throw new EChartsStoppedError('ECharts capability belongs to a stopped plugin generation')
 			}
 			return existing
 		}
@@ -459,7 +457,7 @@ export class EChartsPlugin extends BasePlugin {
 			owner.effects.defer(() => this.closeLease(lease), { tag: 'echarts-caller' })
 		} catch (cause) {
 			this.closeLease(lease)
-			throw new EChartsError('NOT_RUNNING', 'ECharts caller is stopped or being replaced', {
+			throw new EChartsStoppedError('ECharts caller is stopped or being replaced', {
 				cause,
 			})
 		}
@@ -470,7 +468,7 @@ export class EChartsPlugin extends BasePlugin {
 		if (!lease.active) return
 		lease.active = false
 		lease.controller.abort(
-			new EChartsError('NOT_RUNNING', 'ECharts capability belongs to a stopped plugin generation'),
+			new EChartsStoppedError('ECharts capability belongs to a stopped plugin generation'),
 		)
 		for (const { handle } of lease.themes.values()) handle.dispose()
 		this.leases.delete(lease)
@@ -496,10 +494,10 @@ class ThemeRegistrationHandle implements EChartsThemeRegistration {
 }
 
 function normalizeThemeName(value: unknown): string {
-	if (typeof value !== 'string') throw new EChartsError('INVALID_THEME', 'Theme name must be text')
+	if (typeof value !== 'string') throw new EChartsError('invalid_theme', 'Theme name must be text')
 	const name = value.trim()
 	if (!name || name.length > MAX_THEME_NAME_LENGTH || hasControlCharacters(name)) {
-		throw new EChartsError('INVALID_THEME', 'Theme name is empty or invalid')
+		throw new EChartsError('invalid_theme', 'Theme name is empty or invalid')
 	}
 	return name
 }
@@ -509,7 +507,7 @@ function normalizeTheme(
 	limits: Readonly<{ maxBytes: number; maxNodes: number; maxDepth: number }>,
 ): NormalizedTheme {
 	if (!isPlainRecord(value)) {
-		throw new EChartsError('INVALID_THEME', 'Theme must be a plain JSON object')
+		throw new EChartsError('invalid_theme', 'Theme must be a plain JSON object')
 	}
 	const seen = new WeakSet<object>()
 	const budget = { bytes: 0, nodes: 0 }
@@ -527,12 +525,12 @@ function cloneThemeValue(
 	budget.nodes += 1
 	if (budget.nodes > limits.maxNodes) {
 		throw new EChartsError(
-			'THEME_TOO_LARGE',
+			'theme_too_large',
 			`Theme exceeds the configured ${limits.maxNodes} value limit`,
 		)
 	}
 	if (depth > limits.maxDepth) {
-		throw new EChartsError('INVALID_THEME', `Theme nesting exceeds ${limits.maxDepth} levels`)
+		throw new EChartsError('invalid_theme', `Theme nesting exceeds ${limits.maxDepth} levels`)
 	}
 	if (value === null) {
 		addThemeBytes(budget, 4, limits.maxBytes)
@@ -548,22 +546,22 @@ function cloneThemeValue(
 	}
 	if (typeof value === 'number') {
 		if (!Number.isFinite(value)) {
-			throw new EChartsError('INVALID_THEME', 'Theme numbers must be finite')
+			throw new EChartsError('invalid_theme', 'Theme numbers must be finite')
 		}
 		addThemeBytes(budget, Buffer.byteLength(String(value), 'utf8'), limits.maxBytes)
 		return value
 	}
 	if (!value || typeof value !== 'object') {
-		throw new EChartsError('INVALID_THEME', 'Theme values must be JSON-compatible')
+		throw new EChartsError('invalid_theme', 'Theme values must be JSON-compatible')
 	}
-	if (seen.has(value)) throw new EChartsError('INVALID_THEME', 'Theme must not contain cycles')
+	if (seen.has(value)) throw new EChartsError('invalid_theme', 'Theme must not contain cycles')
 	seen.add(value)
 	try {
 		if (Array.isArray(value)) {
 			addThemeBytes(budget, value.length === 0 ? 2 : value.length + 1, limits.maxBytes)
 			if (budget.nodes + value.length > limits.maxNodes) {
 				throw new EChartsError(
-					'THEME_TOO_LARGE',
+					'theme_too_large',
 					`Theme exceeds the configured ${limits.maxNodes} value limit`,
 				)
 			}
@@ -572,7 +570,7 @@ function cloneThemeValue(
 				const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
 				if (!descriptor || !('value' in descriptor)) {
 					throw new EChartsError(
-						'INVALID_THEME',
+						'invalid_theme',
 						'Theme arrays must be dense and must not contain accessors',
 					)
 				}
@@ -581,7 +579,7 @@ function cloneThemeValue(
 			return result
 		}
 		if (!isPlainRecord(value)) {
-			throw new EChartsError('INVALID_THEME', 'Theme values must use plain objects and arrays')
+			throw new EChartsError('invalid_theme', 'Theme values must use plain objects and arrays')
 		}
 		const result: Record<string, EChartsThemeValue> = {}
 		const keys = Object.keys(value)
@@ -589,7 +587,7 @@ function cloneThemeValue(
 		for (const symbol of Object.getOwnPropertySymbols(value)) {
 			if (Object.getOwnPropertyDescriptor(value, symbol)?.enumerable) {
 				throw new EChartsError(
-					'INVALID_THEME',
+					'invalid_theme',
 					'Theme must not contain enumerable symbol properties',
 				)
 			}
@@ -597,7 +595,7 @@ function cloneThemeValue(
 		for (const key of keys) {
 			const descriptor = Object.getOwnPropertyDescriptor(value, key)!
 			if (!('value' in descriptor)) {
-				throw new EChartsError('INVALID_THEME', 'Theme must not contain accessor properties')
+				throw new EChartsError('invalid_theme', 'Theme must not contain accessor properties')
 			}
 			addThemeBytes(budget, Buffer.byteLength(JSON.stringify(key), 'utf8') + 1, limits.maxBytes)
 			Object.defineProperty(result, key, {
@@ -616,7 +614,7 @@ function cloneThemeValue(
 function addThemeBytes(budget: { bytes: number }, bytes: number, maxBytes: number): void {
 	budget.bytes += bytes
 	if (!Number.isSafeInteger(budget.bytes) || budget.bytes > maxBytes) {
-		throw new EChartsError('THEME_TOO_LARGE', `Theme exceeds the configured ${maxBytes} byte limit`)
+		throw new EChartsError('theme_too_large', `Theme exceeds the configured ${maxBytes} byte limit`)
 	}
 }
 
@@ -649,21 +647,21 @@ function normalizeOutput(
 	output: EChartsRasterOutput | undefined,
 ): Readonly<{ format: 'png' | 'jpeg' | 'webp'; quality?: number }> {
 	if (output !== undefined && (!output || typeof output !== 'object' || Array.isArray(output))) {
-		throw new EChartsError('INVALID_INPUT', 'output must be an object')
+		throw new EChartsError('invalid_input', 'output must be an object')
 	}
 	const format = output?.format ?? 'png'
 	if (format !== 'png' && format !== 'jpeg' && format !== 'webp') {
-		throw new EChartsError('INVALID_INPUT', 'Output format must be png, jpeg, or webp')
+		throw new EChartsError('invalid_input', 'Output format must be png, jpeg, or webp')
 	}
 	if (format === 'png') {
 		if (output && 'quality' in output && output.quality !== undefined) {
-			throw new EChartsError('INVALID_INPUT', 'PNG output does not accept quality')
+			throw new EChartsError('invalid_input', 'PNG output does not accept quality')
 		}
 		return Object.freeze({ format })
 	}
 	const quality = output?.quality
 	if (quality !== undefined && (!Number.isFinite(quality) || quality < 0 || quality > 100)) {
-		throw new EChartsError('INVALID_INPUT', 'Output quality must be between 0 and 100')
+		throw new EChartsError('invalid_input', 'Output quality must be between 0 and 100')
 	}
 	return Object.freeze({ format, ...(quality === undefined ? {} : { quality }) })
 }
@@ -730,5 +728,5 @@ function hasControlCharacters(value: string): boolean {
 	return false
 }
 
-export { EChartsConfig, EChartsError }
+export { EChartsConfig, EChartsError, EChartsStoppedError }
 export type { EChartsErrorCode, EChartsOption, EChartsPluginConfig, SetOptionOpts }

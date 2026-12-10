@@ -102,21 +102,21 @@ export type CanvasRichInlineItem = Readonly<{
 	CanvasTextFontInput
 
 export type CanvasErrorCode =
-	| 'NOT_RUNNING'
-	| 'INVALID_DIMENSIONS'
-	| 'DIMENSIONS_EXCEEDED'
-	| 'PIXELS_EXCEEDED'
-	| 'INVALID_IMAGE'
-	| 'IMAGE_BYTES_EXCEEDED'
-	| 'DECODE_BUSY'
-	| 'INVALID_TEXT'
-	| 'TEXT_TOO_LARGE'
-	| 'TEXT_LAYOUT_UNAVAILABLE'
-	| 'FONT_UNAVAILABLE'
-	| 'INVALID_WORKER_SNAPSHOT'
+	| 'stopped'
+	| 'invalid_dimensions'
+	| 'dimensions_exceeded'
+	| 'pixels_exceeded'
+	| 'invalid_image'
+	| 'image_bytes_exceeded'
+	| 'decode_busy'
+	| 'invalid_text'
+	| 'text_too_large'
+	| 'text_layout_unavailable'
+	| 'font_unavailable'
+	| 'invalid_worker_snapshot'
 
 export class CanvasError extends Error {
-	override readonly name = 'CanvasError'
+	override readonly name: string = 'CanvasError'
 
 	constructor(
 		readonly code: CanvasErrorCode,
@@ -124,6 +124,14 @@ export class CanvasError extends Error {
 		options?: ErrorOptions,
 	) {
 		super(message, options)
+	}
+}
+
+export class CanvasStoppedError extends CanvasError {
+	override readonly name = 'CanvasStoppedError'
+
+	constructor(message: string, options?: ErrorOptions) {
+		super('stopped', message, options)
 	}
 }
 

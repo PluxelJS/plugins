@@ -1,21 +1,25 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
-import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import {
-	createContext,
-	definePerm,
+	createPermContext,
+	definePluginPermissions,
+	definePermissionSubject,
 	ForbiddenError,
 	Perm,
 	permContext,
 } from '@pluxel/services/permissions'
 
-const subject = definePerm.subject('discord', BigInt)
+const subject = definePermissionSubject('discord', BigInt)
 
-export class ProjectNotFound extends TaggedError('ProjectNotFound')<{
+export class ProjectNotFound extends TaggedError('project_not_found')<{
 	readonly project: string
 	readonly message: string
-}> {}
+}> {
+	override readonly name = 'ProjectNotFound'
+	readonly code = 'project_not_found'
+}
 
 @Plugin()
 export class ReportStore extends BasePlugin {
@@ -31,7 +35,7 @@ export class ReportStore extends BasePlugin {
 
 @Plugin()
 export class Reports extends BasePlugin {
-	static readonly perms = definePerm.plugin(Reports, {
+	static readonly perms = definePluginPermissions(Reports, {
 		scopes: { project: { type: String } },
 		actions: {
 			export: {
@@ -71,7 +75,7 @@ export class Reports extends BasePlugin {
 }
 
 export const reportCommands = definePluginCommands(Reports, {
-	export: commandSpec({
+	export: defineCommandSpec({
 		description: 'Export the details for a project',
 		input: Type.Object({ project: Type.String() }),
 		output: Type.Array(Type.String()),
@@ -92,7 +96,7 @@ const jobSubject = 'discord:42'
 
 @Plugin()
 export class Entrypoints extends BasePlugin {
-	static readonly perms = definePerm.plugin(Entrypoints, {
+	static readonly perms = definePluginPermissions(Entrypoints, {
 		scopes: {
 			channel: { type: BigInt },
 			guild: { type: BigInt },
@@ -138,7 +142,7 @@ export class Entrypoints extends BasePlugin {
 		channelId: bigint,
 		signal?: AbortSignal,
 	): Perm.Context {
-		return createContext(subjectKey, {
+		return createPermContext(subjectKey, {
 			scopes: [
 				Entrypoints.perms.scopes.guild.of(1n),
 				Entrypoints.perms.scopes.channel.of(channelId),

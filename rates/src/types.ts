@@ -43,14 +43,14 @@ export interface RateLimiter {
 	consume(identity: RateIdentity, options?: RateConsumeOptions): Promise<RateDecision>
 }
 
-export interface RatesBinding {
+export interface RatesScope {
 	use(name: string, policy: RatePolicy): RateLimiter
 }
 
 export type RatesErrorCode =
-	| 'RATES_STOPPED'
-	| 'RATES_UNAVAILABLE'
-	| 'RATES_POLICY_CONFLICT'
-	| 'RATES_INVALID_ARGUMENT'
+	| 'rates_stopped'
+	| 'rates_unavailable'
+	| 'rates_policy_conflict'
+	| 'rates_invalid_argument'
 
 export type RatesArgument = 'name' | 'policy' | 'identity' | 'cost'

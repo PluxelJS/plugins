@@ -35,7 +35,7 @@ it('runs WASM through Pluxel, recovers source errors, and restarts without nativ
 		},
 	})
 	const rendering = typst.renderSvg(source)
-	await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'BUSY' })
+	await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'busy' })
 	const svg = new TextDecoder().decode(await rendering)
 	expect(svg).toContain('<svg')
 	expect(svg).toContain('#e23456')
@@ -54,7 +54,7 @@ it('runs WASM through Pluxel, recovers source errors, and restarts without nativ
 		/xlink:href="pluxel:preview\/shape"><rect class="pseudo-link" width="([^"]+)" height="([^"]+)"/,
 	)
 	expect(link?.slice(1).map(Number)).toEqual([24, 24])
-	await expect(typst.renderSvg(included)).rejects.toMatchObject({ code: 'COMPILE_FAILED' })
+	await expect(typst.renderSvg(included)).rejects.toMatchObject({ code: 'compile_failed' })
 	for (const path of [
 		'/main.typ',
 		'relative.typ',
@@ -66,25 +66,25 @@ it('runs WASM through Pluxel, recovers source errors, and restarts without nativ
 		'/',
 	])
 		await expect(typst.renderSvg(source, { files: { [path]: '' } })).rejects.toMatchObject({
-			code: 'INVALID_INPUT',
+			code: 'invalid_input',
 			path,
 		})
 	await expect(typst.renderSvg('#let =')).rejects.toMatchObject({
-		code: 'COMPILE_FAILED',
+		code: 'compile_failed',
 		diagnostics: expect.arrayContaining([expect.objectContaining({ severity: 'error' })]),
 	})
 	await expect(typst.renderSvg('#import "@preview/nonexistent:0.1.0"')).rejects.toMatchObject({
-		code: 'COMPILE_FAILED',
+		code: 'compile_failed',
 	})
 	await expect(
 		typst.renderSvg('#let =', { files: { '/leftover.typ': source } }),
-	).rejects.toMatchObject({ code: 'COMPILE_FAILED' })
+	).rejects.toMatchObject({ code: 'compile_failed' })
 	await expect(typst.renderSvg('#include "leftover.typ"')).rejects.toMatchObject({
-		code: 'COMPILE_FAILED',
+		code: 'compile_failed',
 	})
 	expect(await typst.renderSvg(source)).toEqual(await rendering)
 	await host.stop(TypstPlugin.nodeAddress())
-	await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'CLOSED' })
+	await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'closed' })
 	const restarted = await host.start(TypstPlugin.nodeAddress())
 	expect(new TextDecoder().decode(await restarted.renderSvg(source))).toContain('<svg')
 	expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([...assets.keys(), ...assets.keys()])

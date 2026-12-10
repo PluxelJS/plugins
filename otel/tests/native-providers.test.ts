@@ -26,7 +26,8 @@ import {
 	SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace'
 import { describe, expect, it, vi } from 'vitest'
-import { Otel, OtelPlugin, OtelWorkbench, type OtelProviders } from '../src/index.ts'
+import { Otel, OtelPlugin, type OtelProviders } from '../src/index.ts'
+import { OtelWorkbench } from '@pluxel/plugin-otel/workbench'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 @Plugin(Otel)
@@ -313,7 +314,7 @@ describe('native OpenTelemetry providers', () => {
 		expect(failed.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				phase: 'drain',
-				kind: 'drain-failed',
+				kind: 'drain_failed',
 				message: expect.stringContaining('OpenTelemetry provider shutdown failed'),
 			}),
 		)

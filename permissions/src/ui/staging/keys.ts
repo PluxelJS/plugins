@@ -1,14 +1,14 @@
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
-import { formatScopeId } from '@pluxel/services/permissions'
+import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import {
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
-	type PolicyRoleRef,
-	type SerializedScopeSelector,
+	type PermissionRoleRef,
+	type PermissionScopeSelectorDto,
 } from '../../contracts.ts'
 import type { EntitySelection } from './types.ts'
 
-export function roleRefKey(ref: PolicyRoleRef): string {
+export function roleRefKey(ref: PermissionRoleRef): string {
 	return ref.kind === 'role' ? `role:${ref.roleId}` : `new:${ref.ref}`
 }
 
@@ -27,7 +27,9 @@ export function selectionKey(selection: EntitySelection): string {
 	return ownerRefKey(selection)
 }
 
-export function normalizeSelector(selector: SerializedScopeSelector): SerializedScopeSelector {
+export function normalizeSelector(
+	selector: PermissionScopeSelectorDto,
+): PermissionScopeSelectorDto {
 	const map = new Map<
 		string,
 		{
@@ -39,7 +41,7 @@ export function normalizeSelector(selector: SerializedScopeSelector): Serialized
 	for (const term of selector) {
 		const key = term.key.trim()
 		if (!key) continue
-		const scopeId = formatScopeId(term.definition, key)
+		const scopeId = formatPermissionScopeId(term.definition, key)
 		let entry = map.get(scopeId)
 		for (const raw of term.values) {
 			const val = raw.trim()
@@ -72,26 +74,26 @@ export function normalizeSelector(selector: SerializedScopeSelector): Serialized
 	return normalized
 }
 
-export function selectorKey(selector: SerializedScopeSelector): string {
+export function selectorKey(selector: PermissionScopeSelectorDto): string {
 	return JSON.stringify(
 		normalizeSelector(selector).map((term) => [
-			formatScopeId(term.definition, term.key),
+			formatPermissionScopeId(term.definition, term.key),
 			term.values,
 		]),
 	)
 }
 
 export function selectorsEqual(
-	left: SerializedScopeSelector,
-	right: SerializedScopeSelector,
+	left: PermissionScopeSelectorDto,
+	right: PermissionScopeSelectorDto,
 ): boolean {
 	return selectorKey(left) === selectorKey(right)
 }
 
 export function mergeSelectorTerms(
-	base: SerializedScopeSelector,
-	extra: SerializedScopeSelector,
-): SerializedScopeSelector {
+	base: PermissionScopeSelectorDto,
+	extra: PermissionScopeSelectorDto,
+): PermissionScopeSelectorDto {
 	return normalizeSelector([...base, ...extra])
 }
 
@@ -102,8 +104,8 @@ export function normalizeDescription(value: string | null | undefined): string |
 	return trimmed.length === 0 ? null : trimmed
 }
 
-export function sortRoleRefs(refs: readonly PolicyRoleRef[]): readonly PolicyRoleRef[] {
-	const dedup = new Map<string, PolicyRoleRef>()
+export function sortRoleRefs(refs: readonly PermissionRoleRef[]): readonly PermissionRoleRef[] {
+	const dedup = new Map<string, PermissionRoleRef>()
 	for (const ref of refs) {
 		if (ref.kind === 'role' && ref.roleId === BASE_ROLE_ID) continue
 		dedup.set(roleRefKey(ref), ref)
@@ -116,8 +118,8 @@ export function sortRoleRefs(refs: readonly PolicyRoleRef[]): readonly PolicyRol
 }
 
 export function roleRefListsEqual(
-	left: readonly PolicyRoleRef[],
-	right: readonly PolicyRoleRef[],
+	left: readonly PermissionRoleRef[],
+	right: readonly PermissionRoleRef[],
 ): boolean {
 	const a = sortRoleRefs(left)
 	const b = sortRoleRefs(right)
@@ -132,7 +134,7 @@ export function grantIdentityKey(
 	owner: PermissionChangeOwner,
 	definition: PluginDefinitionAddress,
 	pattern: string,
-	selector: SerializedScopeSelector,
+	selector: PermissionScopeSelectorDto,
 ): string {
 	return JSON.stringify([
 		ownerRefKey(owner),
@@ -144,8 +146,8 @@ export function grantIdentityKey(
 
 export function membershipIdentityKey(
 	subjectKey: string,
-	role: PolicyRoleRef,
-	selector: SerializedScopeSelector,
+	role: PermissionRoleRef,
+	selector: PermissionScopeSelectorDto,
 ): string {
 	return JSON.stringify([subjectKey, roleRefKey(role), selectorKey(selector)])
 }

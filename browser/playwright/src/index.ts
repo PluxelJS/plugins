@@ -1,4 +1,5 @@
-import { CONFIG_SCHEMA, BasePlugin, type Context, Plugin } from '@pluxel/core'
+import { BasePlugin, type Context, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import {
 	chromium,
 	type Browser,
@@ -11,8 +12,10 @@ import { acceptsEndpoint, PlaywrightConfig, PlaywrightConnectionSchema } from '.
 export { PlaywrightConfig, PlaywrightVaultSchema } from './config.ts'
 
 /** The connection/caller generation is no longer usable. Restart explicitly after disconnection. */
-export class PlaywrightNotRunningError extends Error {
-	override readonly name = 'PlaywrightNotRunningError'
+export class PlaywrightStoppedError extends Error {
+	override readonly name = 'PlaywrightStoppedError'
+	readonly code = 'playwright_stopped'
+
 	constructor() {
 		super('Playwright connection or caller is stopped or disconnected')
 	}
@@ -39,7 +42,7 @@ export abstract class Playwright extends BasePlugin {
 		this.browser = browser
 		const disconnected = () => {
 			this.active = false
-			for (const owner of this.activeOwners) owner.controller.abort(new PlaywrightNotRunningError())
+			for (const owner of this.activeOwners) owner.controller.abort(new PlaywrightStoppedError())
 		}
 		try {
 			browser.on('disconnected', disconnected)
@@ -47,7 +50,7 @@ export abstract class Playwright extends BasePlugin {
 				async () => {
 					this.active = false
 					for (const owner of this.activeOwners)
-						owner.controller.abort(new PlaywrightNotRunningError())
+						owner.controller.abort(new PlaywrightStoppedError())
 					const errors: unknown[] = []
 					const closes = await Promise.allSettled(
 						[...this.activeOwners].map((owner) => closeContexts(owner)),
@@ -97,7 +100,7 @@ export abstract class Playwright extends BasePlugin {
 			throw cause
 		}
 		signal.throwIfAborted()
-		if (!browser.isConnected()) throw new PlaywrightNotRunningError()
+		if (!browser.isConnected()) throw new PlaywrightStoppedError()
 		this.active = true
 	}
 
@@ -121,7 +124,7 @@ export abstract class Playwright extends BasePlugin {
 	): Promise<BrowserContext> {
 		lifecycle.signal?.throwIfAborted()
 		const browser = this.browser
-		if (!this.active || !browser?.isConnected()) throw new PlaywrightNotRunningError()
+		if (!this.active || !browser?.isConnected()) throw new PlaywrightStoppedError()
 		const owner = this.owner()
 		const signal = lifecycle.signal
 			? AbortSignal.any([owner.controller.signal, lifecycle.signal])
@@ -137,7 +140,7 @@ export abstract class Playwright extends BasePlugin {
 					throw error
 				}
 				signal.throwIfAborted()
-				throw new PlaywrightNotRunningError()
+				throw new PlaywrightStoppedError()
 			}
 			owner.contexts.add(context)
 			context.once('close', () => owner.contexts.delete(context))
@@ -171,7 +174,7 @@ export abstract class Playwright extends BasePlugin {
 				})
 			}
 		} catch (error) {
-			owner.controller.abort(new PlaywrightNotRunningError())
+			owner.controller.abort(new PlaywrightStoppedError())
 			this.activeOwners.delete(owner)
 			throw error
 		}
@@ -179,7 +182,7 @@ export abstract class Playwright extends BasePlugin {
 	}
 
 	private closeOwner(owner: Owner): Promise<void> {
-		owner.controller.abort(new PlaywrightNotRunningError())
+		owner.controller.abort(new PlaywrightStoppedError())
 		owner.closing ??= (async () => {
 			try {
 				await closeContexts(owner)

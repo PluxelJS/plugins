@@ -23,7 +23,7 @@ export interface CacheBackendStore {
 }
 
 /** Polymorphic async backend token implemented by memory, Redis, database, or other plugins. */
-export abstract class CacheBackend extends BasePlugin implements CacheBackendStore {
+export abstract class CacheBackend extends BasePlugin {
 	abstract get<V>(key: string): Promise<CacheValue<V> | undefined>
 	abstract set<V>(key: string, value: V, options: Readonly<{ ttlMs: number }>): Promise<void>
 	abstract delete(key: string): Promise<void>

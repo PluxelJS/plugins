@@ -28,7 +28,7 @@ export class NativeCompilerClient {
 		signal: AbortSignal,
 	): Promise<T> {
 		signal.throwIfAborted()
-		if (this.closed) throw this.failure ?? new TypstError('CLOSED', 'Typst compiler is closed')
+		if (this.closed) throw this.failure ?? new TypstError('closed', 'Typst compiler is closed')
 		if (this.pending) throw new Error('Typst compiler already has an active update')
 		if (!this.worker) {
 			const worker = (this.worker = new Worker(this.url))
@@ -74,7 +74,7 @@ export class NativeCompilerClient {
 					await this.close()
 				} catch (cleanup) {
 					throw new WorkerTaskError(
-						'EXECUTION_UNSETTLED',
+						'execution_unsettled',
 						'Typst compiler thread exit is unconfirmed',
 						{
 							cause: new AggregateError(
@@ -105,7 +105,7 @@ export class NativeCompilerClient {
 					await this.worker?.terminate()
 				} catch (cause) {
 					throw new WorkerTaskError(
-						'EXECUTION_UNSETTLED',
+						'execution_unsettled',
 						'Typst compiler thread exit is unconfirmed',
 						{ cause },
 					)

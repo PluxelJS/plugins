@@ -2,7 +2,7 @@ import { type PluginConstructor, BasePlugin, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
-import { createTestHost, type TestHost, type RawPluginConfig } from '@pluxel/test'
+import { createTestHost, type TestHost, type PluginTestRawConfig } from '@pluxel/test'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { describe, expect, it } from 'vitest'
@@ -26,7 +26,7 @@ class EChartsOtherConsumer extends BasePlugin {
 
 async function startEChartsFixture(
 	host: TestHost<boolean>,
-	options: Readonly<{ config?: RawPluginConfig; otherConsumer?: boolean }> = {},
+	options: Readonly<{ config?: PluginTestRawConfig; otherConsumer?: boolean }> = {},
 ): Promise<void> {
 	const plugins: readonly PluginConstructor[] = [
 		FontsPlugin,
@@ -80,7 +80,7 @@ describe('EChartsPlugin', () => {
 		const echarts = host.require(EChartsTestConsumer.nodeAddress()).echarts
 		expect(() =>
 			echarts.registerTheme({ name: 'too-many-values', theme: { color: ['red'] } }),
-		).toThrow(expect.objectContaining({ code: 'THEME_TOO_LARGE' }))
+		).toThrow(expect.objectContaining({ code: 'theme_too_large' }))
 		let getterCalled = false
 		const theme = Object.defineProperty({}, 'color', {
 			enumerable: true,
@@ -90,7 +90,7 @@ describe('EChartsPlugin', () => {
 			},
 		})
 		expect(() => echarts.registerTheme({ name: 'accessor', theme })).toThrow(
-			expect.objectContaining({ code: 'INVALID_THEME' }),
+			expect.objectContaining({ code: 'invalid_theme' }),
 		)
 		expect(getterCalled).toBe(false)
 	})
@@ -107,7 +107,7 @@ describe('EChartsPlugin', () => {
 		const registration = first.registerTheme({ name: 'first', theme: {} })
 
 		expect(() => second.registerTheme({ name: 'second', theme: {} })).toThrow(
-			expect.objectContaining({ code: 'THEME_LIMIT_EXCEEDED' }),
+			expect.objectContaining({ code: 'theme_limit_exceeded' }),
 		)
 		registration.dispose()
 		const replacement = second.registerTheme({ name: 'second', theme: {} })
@@ -129,7 +129,7 @@ describe('EChartsPlugin', () => {
 		})
 
 		expect(() => second.registerTheme({ name: 'second', theme: { a: '1234567890' } })).toThrow(
-			expect.objectContaining({ code: 'THEME_LIMIT_EXCEEDED' }),
+			expect.objectContaining({ code: 'theme_limit_exceeded' }),
 		)
 		await host.stop(EChartsTestConsumer.nodeAddress())
 		expect(registration.active).toBe(false)

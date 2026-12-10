@@ -61,7 +61,7 @@ export function createPackageManagerResources(
 	const marketPackagesQuery = scope.queryFamily(
 		({ api }, input: Readonly<{ marketId: string; query: MarketPackageQuery }>) => ({
 			queryKey: ['package-manager', 'market', input.marketId, input.query] as const,
-			queryFn: () => api.marketPackagesDto(input.marketId, input.query),
+			queryFn: () => api.listMarketPackagesDto(input.marketId, input.query),
 			staleTime: 30_000,
 		}),
 	)
@@ -77,7 +77,7 @@ export function createPackageManagerResources(
 	const marketPackageQuery = scope.queryFamily(
 		({ api }, input: Readonly<{ marketId: string; registry: string; name: string }>) => ({
 			queryKey: ['package-manager', 'package', input.marketId, input.registry, input.name] as const,
-			queryFn: () => api.marketPackageDto(input.marketId, input.name, input.registry),
+			queryFn: () => api.getMarketPackageDto(input),
 			staleTime: 30_000,
 		}),
 	)
@@ -91,14 +91,14 @@ export function createPackageManagerResources(
 			input.name,
 			input.version,
 		] as const,
-		queryFn: () => api.marketReleaseDto(input.marketId, input.name, input.version, input.registry),
+		queryFn: () => api.getMarketReleaseDto(input),
 		staleTime: 30_000,
 	}))
 
 	const marketReleasesQuery = scope.queryFamily(
 		({ api }, input: Readonly<{ marketId: string; name: string; query: MarketReleaseQuery }>) => ({
 			queryKey: ['package-manager', 'releases', input.marketId, input.name, input.query] as const,
-			queryFn: () => api.marketReleasesDto(input.marketId, input.name, input.query),
+			queryFn: () => api.listMarketReleasesDto(input.marketId, input.name, input.query),
 			staleTime: 30_000,
 		}),
 	)

@@ -11,14 +11,14 @@ import { Commands, commands, defineCommandApi } from '@pluxel/commands/pluxel'
 import { plugin, createHost } from '@pluxel/host'
 import { installPluginSources } from '@pluxel/host/internal'
 import { newHttpBatchRpcResponse, newHttpBatchRpcSession, RpcStub } from 'capnweb'
-import { createCommandEndpoint, type CapnwebApi } from '@pluxel/commands/capnweb'
+import { createCommandEndpoint, type CapnwebCommandApi } from '@pluxel/commands/capnweb'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { PackageManagerPlugin, packageManagerCommands } from '../src/index.ts'
 
 const appApi = defineCommandApi({
 	packages: { prepare: packageManagerCommands.prepare, confirm: packageManagerCommands.confirm },
 })
-type PackageApi = CapnwebApi<typeof appApi>
+type PackageApi = CapnwebCommandApi<typeof appApi>
 
 it('materializes successive in-memory manifests and preserves publication on native resolution failure', async () => {
 	const root = await mkdtemp(resolve(tmpdir(), 'pluxel-native-materialize-'))
@@ -147,7 +147,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		expect(await packages.confirm({ planId: plan.id })).toMatchObject({
 			ok: false,
 			succeeded: [],
-			failed: [{ code: 'INVALID_PLAN' }],
+			failed: [{ code: 'invalid_plan' }],
 		})
 		expect(requests).toBe(preparedRequests)
 		const second = await store.snapshot()
@@ -185,7 +185,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		expect(await packages.confirm({ planId: rollback.id })).toMatchObject({
 			ok: false,
 			succeeded: [],
-			failed: [{ code: 'INVALID_PLAN' }],
+			failed: [{ code: 'invalid_plan' }],
 		})
 		expect(await store.remove([name])).toMatchObject({ ok: true })
 		const removed = await store.snapshot()

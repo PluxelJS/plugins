@@ -31,11 +31,13 @@ type ScryptRecord = Readonly<{
 export type PasswordRecord = Pbkdf2Record | ScryptRecord
 
 export class PasswordInputError extends Error {
-	override name = 'PasswordInputError'
+	override readonly name = 'PasswordInputError'
+	readonly code = 'invalid_password_input'
 }
 
 export class PasswordHashBusyError extends Error {
-	override name = 'PasswordHashBusyError'
+	override readonly name = 'PasswordHashBusyError'
+	readonly code = 'password_hash_busy'
 
 	constructor() {
 		super('Password verification is temporarily busy')

@@ -5,11 +5,13 @@ import {
 	publicRegistry,
 	type MarketPackagePage,
 	type MarketPackageDetail,
+	type MarketPackageLookup,
 	type MarketPackageQuery,
 	type MarketCatalogFacets,
 	type MarketCatalogFilters,
 	type MarketReadResult,
 	type MarketRelease,
+	type MarketReleaseLookup,
 	type MarketReleasePage,
 	type MarketReleaseQuery,
 	type PackageMarket,
@@ -270,14 +272,14 @@ export class PackageMarketClient {
 		this.lifetime.abort(new Error('Package market client is closed'))
 	}
 
-	async packages(
+	async listPackages(
 		marketId: string,
 		query: MarketPackageQuery = {},
 	): Promise<MarketReadResult<MarketPackagePage>> {
 		const parsed = v.safeParse(querySchema, query)
 		if (!parsed.success)
 			return rejected(
-				'INVALID_QUERY',
+				'invalid_query',
 				'Use a search up to 100 characters, up to 20 values per filter, an issued cursor and a limit from 1 to 50',
 			)
 		const { registries } = parsed.output
@@ -292,7 +294,7 @@ export class PackageMarketClient {
 			result.value.packages.some((item) => !registries.includes(item.registry))
 		)
 			return rejected(
-				'INVALID_RESPONSE',
+				'invalid_response',
 				'Market returned packages outside the selected registries',
 			)
 		return result
@@ -305,22 +307,22 @@ export class PackageMarketClient {
 		const parsed = v.safeParse(filterSchema, filters)
 		if (!parsed.success)
 			return rejected(
-				'INVALID_QUERY',
+				'invalid_query',
 				'Use a search up to 100 characters and up to 20 values per filter',
 			)
 		return this.read(marketId, `/v1/facets?${catalogParams(parsed.output)}`, facetsSchema)
 	}
 
-	async package(
-		marketId: string,
-		name: string,
-		selectedRegistry = publicRegistry,
-	): Promise<MarketReadResult<MarketPackageDetail>> {
+	async getPackage({
+		marketId,
+		name,
+		registry: selectedRegistry = publicRegistry,
+	}: MarketPackageLookup): Promise<MarketReadResult<MarketPackageDetail>> {
 		if (
 			!v.safeParse(packageName, name).success ||
 			!v.safeParse(registrySchema, selectedRegistry).success
 		)
-			return rejected('INVALID_QUERY', 'Select a canonical registry and package name')
+			return rejected('invalid_query', 'Select a canonical registry and package name')
 		const params = new URLSearchParams({ registry: selectedRegistry })
 		const result = await this.read(
 			marketId,
@@ -328,23 +330,23 @@ export class PackageMarketClient {
 			packageSchema,
 		)
 		if (result.ok && (result.value.name !== name || result.value.registry !== selectedRegistry))
-			return rejected('INVALID_RESPONSE', 'Market returned a different registry or package')
+			return rejected('invalid_response', 'Market returned a different registry or package')
 		return result
 	}
 
-	async release(
-		marketId: string,
-		name: string,
-		selectedVersion: string,
-		selectedRegistry = publicRegistry,
-	): Promise<MarketReadResult<MarketRelease>> {
+	async getRelease({
+		marketId,
+		name,
+		version: selectedVersion,
+		registry: selectedRegistry = publicRegistry,
+	}: MarketReleaseLookup): Promise<MarketReadResult<MarketRelease>> {
 		if (
 			!v.safeParse(packageName, name).success ||
 			!v.safeParse(version, selectedVersion).success ||
 			!v.safeParse(registrySchema, selectedRegistry).success
 		)
 			return rejected(
-				'INVALID_QUERY',
+				'invalid_query',
 				'Select a canonical registry, package name and exact version',
 			)
 		const params = new URLSearchParams({ registry: selectedRegistry })
@@ -360,13 +362,13 @@ export class PackageMarketClient {
 				result.value.registry !== selectedRegistry)
 		)
 			return rejected(
-				'INVALID_RESPONSE',
+				'invalid_response',
 				'Market returned a different registry, package or version',
 			)
 		return result
 	}
 
-	async releases(
+	async listReleases(
 		marketId: string,
 		name: string,
 		query: MarketReleaseQuery = {},
@@ -374,7 +376,7 @@ export class PackageMarketClient {
 		const parsed = v.safeParse(releaseQuerySchema, query)
 		if (!v.safeParse(packageName, name).success || !parsed.success)
 			return rejected(
-				'INVALID_QUERY',
+				'invalid_query',
 				'Use a canonical registry and package name, an issued cursor and limit between 1 and 50',
 			)
 		const params = new URLSearchParams()
@@ -395,7 +397,7 @@ export class PackageMarketClient {
 		this.lifetime.signal.throwIfAborted()
 		this.signal?.throwIfAborted()
 		const market = this.markets.find((item) => item.id === marketId)
-		if (!market) return rejected('UNKNOWN_MARKET', 'Market is not configured')
+		if (!market) return rejected('unknown_market', 'Market is not configured')
 		const signal = AbortSignal.any([
 			this.lifetime.signal,
 			...(this.signal ? [this.signal] : []),
@@ -412,13 +414,13 @@ export class PackageMarketClient {
 		} catch {
 			this.lifetime.signal.throwIfAborted()
 			this.signal?.throwIfAborted()
-			return rejected('MARKET_UNAVAILABLE', 'Market request failed or timed out')
+			return rejected('market_unavailable', 'Market request failed or timed out')
 		}
 		if (!response.ok) {
 			await response.body?.cancel()
 			const notIndexed = response.status === 404 && path.startsWith('/v1/packages/')
 			return rejected(
-				notIndexed ? 'NOT_INDEXED' : 'MARKET_UNAVAILABLE',
+				notIndexed ? 'not_indexed' : 'market_unavailable',
 				notIndexed
 					? 'This package or release is not indexed by the market'
 					: `Market returned HTTP ${response.status}`,
@@ -426,7 +428,7 @@ export class PackageMarketClient {
 		}
 		try {
 			const reader = response.body?.getReader()
-			if (!reader) return rejected('INVALID_RESPONSE', 'Market response is empty')
+			if (!reader) return rejected('invalid_response', 'Market response is empty')
 			const chunks: Uint8Array[] = []
 			let size = 0
 			try {
@@ -436,7 +438,7 @@ export class PackageMarketClient {
 					size += chunk.value.length
 					if (size > 1_048_576) {
 						await reader.cancel()
-						return rejected('INVALID_RESPONSE', 'Market response exceeds the size limit')
+						return rejected('invalid_response', 'Market response exceeds the size limit')
 					}
 					chunks.push(chunk.value)
 				}
@@ -452,7 +454,7 @@ export class PackageMarketClient {
 			const parsed = v.safeParse(schema, JSON.parse(new TextDecoder().decode(bytes)))
 			if (!parsed.success)
 				return rejected(
-					'INVALID_RESPONSE',
+					'invalid_response',
 					'Market response does not match the public package protocol',
 				)
 			this.lifetime.signal.throwIfAborted()
@@ -461,7 +463,7 @@ export class PackageMarketClient {
 		} catch {
 			this.lifetime.signal.throwIfAborted()
 			this.signal?.throwIfAborted()
-			return rejected('INVALID_RESPONSE', 'Market response could not be read as bounded JSON')
+			return rejected('invalid_response', 'Market response could not be read as bounded JSON')
 		}
 	}
 }

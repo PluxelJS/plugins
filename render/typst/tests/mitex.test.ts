@@ -78,7 +78,7 @@ it('renders pinned LaTeX in native Typst with template numbering and references 
 		expect(compiled.vector.byteLength).toBeGreaterThan(100)
 		await writeFile(join(root, 'sections/references.typ'), 'See @eq:missing.')
 		const missing = compileFixture({ ...input, revision: 2 })
-		expect(missing).toMatchObject({ ok: false, code: 'COMPILE_FAILED' })
+		expect(missing).toMatchObject({ ok: false, code: 'compile_failed' })
 		await writeFile(join(root, 'sections/references.typ'), 'See @eq:matrix.')
 		expect(compileFixture({ ...input, revision: 3 })).toMatchObject({ ok: true })
 	} finally {
@@ -125,7 +125,7 @@ it('renders the same LaTeX and cross-file references in WASM using only explicit
 				'/sections/formulas.typ': body.replace('\\\\alpha', '\\\\unknownPluxelCommand'),
 			},
 		}),
-	).rejects.toMatchObject({ code: 'COMPILE_FAILED' })
+	).rejects.toMatchObject({ code: 'compile_failed' })
 	expect(await typst.renderSvg(source, { files })).toEqual(new TextEncoder().encode(svg))
 	expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([...assets.keys()])
 }, 30_000)

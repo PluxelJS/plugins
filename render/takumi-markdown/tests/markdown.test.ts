@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
-import { createTestHost, type RawPluginConfig } from '@pluxel/test'
+import { createTestHost, type PluginTestRawConfig } from '@pluxel/test'
 import { TakumiPlugin } from '@pluxel/plugin-takumi'
 import { defineHastPlugin, defineMdastPlugin } from 'satteri'
 import { describe, expect, it } from 'vitest'
@@ -21,7 +21,7 @@ class Consumer extends BasePlugin {
 	}
 }
 
-async function fixture(config?: RawPluginConfig) {
+async function fixture(config?: PluginTestRawConfig) {
 	const host = await createTestHost({ services: [nodeModules(), workers()] })
 	await host.commit((change) => {
 		change.catalog.add([TakumiPlugin, TakumiMarkdownPlugin, Consumer])
@@ -43,7 +43,7 @@ describe('Markdown native rendering', () => {
 		if (oversized.isOk()) throw new Error('Expected oversized input to fail')
 		expect(oversized.error._tag).toBe('DocumentTooLarge')
 		await renderer.close()
-		await expect(renderer.render('Closed')).rejects.toMatchObject({ code: 'NOT_RUNNING' })
+		await expect(renderer.render('Closed')).rejects.toMatchObject({ code: 'stopped' })
 		const defect = new Error('extension defect')
 		await using broken = markdown.createRenderer({
 			extensions: [
@@ -158,7 +158,7 @@ describe('Markdown native rendering', () => {
 					},
 				],
 			}),
-		).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }))
+		).toThrow(expect.objectContaining({ code: 'invalid_input' }))
 	})
 
 	it('embeds generated assets alongside native image sources without fetching Markdown URLs', async () => {
@@ -241,14 +241,14 @@ describe('Markdown native rendering', () => {
 			],
 		})
 		await expect(renderer.render('Too many')).rejects.toMatchObject({
-			code: 'ASSET_COUNT_EXCEEDED',
+			code: 'asset_count_exceeded',
 		})
 		await using plain = host.require(Consumer.nodeAddress()).markdown.createRenderer()
 		await expect(
 			plain.render('Collision', {
 				images: [{ src: 'pluxel://markdown-internal/caller.png', data: new Uint8Array([1]) }],
 			}),
-		).rejects.toMatchObject({ code: 'INTERNAL_ASSET_COLLISION' })
+		).rejects.toMatchObject({ code: 'internal_asset_collision' })
 	})
 
 	it('accounts for the captured asset when its caller reuses an input holder during copying', async () => {
@@ -269,7 +269,7 @@ describe('Markdown native rendering', () => {
 				},
 			],
 		})
-		await expect(renderer.render('Assets')).rejects.toMatchObject({ code: 'ASSET_BYTES_EXCEEDED' })
+		await expect(renderer.render('Assets')).rejects.toMatchObject({ code: 'asset_bytes_exceeded' })
 	})
 
 	it('aborts active preparation when its caller stops and rejects retained handles', async () => {
@@ -296,7 +296,7 @@ describe('Markdown native rendering', () => {
 		const rejected = pending.catch((error: unknown) => error)
 		await started
 		await host.commit((change) => change.stop(Consumer.nodeAddress()))
-		expect(await rejected).toMatchObject({ code: 'NOT_RUNNING' })
+		expect(await rejected).toMatchObject({ code: 'stopped' })
 		expect(() => renderer.render('Closed')).toThrow('Plugin owner stopped')
 	})
 })

@@ -1,4 +1,4 @@
-import { defineDatabase } from '@pluxel/services/sqlite'
+import { defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { sql } from 'drizzle-orm'
 import {
 	check,
@@ -209,7 +209,7 @@ export const permissionMemberships = sqliteTable(
 	],
 )
 
-export const PermissionsDatabase = defineDatabase({
+export const PermissionsDatabase = defineSqliteDatabase({
 	schema: {
 		policyState,
 		permissionRoles,

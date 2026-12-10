@@ -93,7 +93,7 @@ describe('source editor admission boundaries', () => {
 			expect(project.snapshot().files['main.typ']).toBe('Agent latest')
 			expect(editor.getText()).toBe('Agent latest')
 			expect(issues).toEqual(
-				expect.arrayContaining([expect.objectContaining({ code: 'INVALID_EDIT' })]),
+				expect.arrayContaining([expect.objectContaining({ code: 'invalid_edit' })]),
 			)
 		} finally {
 			editor.destroy()
@@ -125,7 +125,7 @@ describe('source editor admission boundaries', () => {
 			expect(project.snapshot().files['main.typ']).toBe('Agent latest')
 			expect(editor.getText()).toBe('Human')
 			expect(issues).toEqual(
-				expect.arrayContaining([expect.objectContaining({ code: 'INVALID_EDIT' })]),
+				expect.arrayContaining([expect.objectContaining({ code: 'invalid_edit' })]),
 			)
 		} finally {
 			editor.destroy()
@@ -155,7 +155,7 @@ describe('source editor admission boundaries', () => {
 				files: { 'main.typ': 'Agent revision' },
 			})
 			expect(editor.getText()).toBe('Agent revision')
-			expect(issues.at(-1)?.code).toBe('CONFLICT')
+			expect(issues.at(-1)?.code).toBe('conflict')
 		} finally {
 			editor.destroy()
 		}
@@ -257,7 +257,7 @@ describe('source editor admission boundaries', () => {
 		try {
 			expect(project.replace({ baseRevision: 0, files: {} }).ok).toBe(true)
 			expect(issues).toEqual(
-				expect.arrayContaining([expect.objectContaining({ code: 'NOT_FOUND' })]),
+				expect.arrayContaining([expect.objectContaining({ code: 'not_found' })]),
 			)
 			editor.commands.insertContentAt(1, { type: 'text', text: 'Stale' })
 			expect(project.snapshot().files).toEqual({})

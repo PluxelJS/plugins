@@ -128,7 +128,7 @@ describe('FontsPlugin', () => {
 				})
 				expect(reset.preferredFamily).toBeUndefined()
 				await expect(fonts.setPreferredFamily('Definitely Missing Font')).rejects.toMatchObject({
-					code: 'FONT_NOT_FOUND',
+					code: 'font_not_found',
 				})
 			}
 		},
@@ -192,7 +192,7 @@ describe('FontsPlugin', () => {
 					path: fontPath!,
 					family: `Pluxel Native Overflow ${crypto.randomUUID()}`,
 				}),
-			).rejects.toMatchObject({ code: 'FONT_LIMIT_EXCEEDED' })
+			).rejects.toMatchObject({ code: 'font_limit_exceeded' })
 			first.dispose()
 			const replacement = await fonts.registerFromPath({
 				path: fontPath!,
@@ -225,7 +225,7 @@ describe('FontsPlugin', () => {
 						path: fontPath!,
 						family: `Pluxel Byte Overflow ${crypto.randomUUID()}`,
 					}),
-				).rejects.toMatchObject({ code: 'FONT_LIMIT_EXCEEDED' })
+				).rejects.toMatchObject({ code: 'font_limit_exceeded' })
 				first.dispose()
 				const replacement = await fonts.registerFromPath({
 					path: fontPath!,
@@ -319,10 +319,10 @@ describe('FontsPlugin', () => {
 			const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
 
 			await expect(fonts.register({ data: new Uint8Array([1, 2, 3]) })).rejects.toMatchObject({
-				code: 'INVALID_FONT',
+				code: 'invalid_font',
 			} satisfies Partial<FontsError>)
 			await expect(fonts.register({ data: new Uint8Array(5) })).rejects.toMatchObject({
-				code: 'FONT_TOO_LARGE',
+				code: 'font_too_large',
 			} satisfies Partial<FontsError>)
 		}
 	})
@@ -362,8 +362,8 @@ describe('FontsPlugin', () => {
 				data: new Uint8Array(2 * 1024 * 1024),
 			})
 
-			await expect(manager.api.snapshotDto()).rejects.toMatchObject({ code: 'FONT_BUSY' })
-			await expect(active).rejects.toMatchObject({ code: 'INVALID_FONT' })
+			await expect(manager.api.snapshotDto()).rejects.toMatchObject({ code: 'font_busy' })
+			await expect(active).rejects.toMatchObject({ code: 'invalid_font' })
 		}
 	})
 
@@ -383,7 +383,7 @@ describe('FontsPlugin', () => {
 			await host.stop(FontsLazyConsumer.nodeAddress())
 			await expect(result).resolves.toMatchObject({
 				status: 'rejected',
-				error: { code: 'NOT_RUNNING' },
+				error: { code: 'stopped' },
 			})
 		}
 	})
@@ -397,7 +397,7 @@ describe('FontsPlugin', () => {
 			const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
 
 			await expect(fonts.registerFromPath({ path: fontPath! })).rejects.toMatchObject({
-				code: 'FONT_TOO_LARGE',
+				code: 'font_too_large',
 			} satisfies Partial<FontsError>)
 		}
 	})
@@ -421,7 +421,7 @@ describe('FontsPlugin', () => {
 				expect(failure.lifecycleReport.issues).toContainEqual(
 					expect.objectContaining({
 						plugin: parsePluginNodeAddress(FontsPlugin.nodeAddress()),
-						kind: 'start-failed',
+						kind: 'start_failed',
 						message: expect.stringContaining(message),
 					}),
 				)
@@ -443,7 +443,7 @@ describe('FontsPlugin', () => {
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				plugin: parsePluginNodeAddress(FontsPlugin.nodeAddress()),
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: expect.stringContaining('Default font preference is corrupt'),
 			}),
 		)
@@ -503,12 +503,12 @@ describe('FontsPlugin', () => {
 		const store = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
 		fail = true
 		await expect(fonts.setPreferredFamily('monospace')).rejects.toMatchObject({
-			code: 'SAVE_FAILED',
+			code: 'save_failed',
 		})
 		expect(fonts.defaultFont).toMatchObject({ preferredFamily: 'serif', source: 'preference' })
 		expect(store.state.defaultFamily).toBe('monospace')
-		await expect(fonts.setPreferredFamily(null)).rejects.toMatchObject({ code: 'SAVE_FAILED' })
-		await expect(host.dispose()).rejects.toThrow(Error)
+		await expect(fonts.setPreferredFamily(null)).rejects.toMatchObject({ code: 'save_failed' })
+		await expect(host.close()).rejects.toThrow(Error)
 		expect(attempts).toBe(1)
 	})
 

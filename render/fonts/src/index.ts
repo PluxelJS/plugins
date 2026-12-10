@@ -2,20 +2,14 @@ import type { Workbench } from '@pluxel/workbench'
 import { open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { GlobalFonts, type FontKey } from '@napi-rs/canvas'
-import {
-	CONFIG_SCHEMA,
-	type Context,
-	BasePlugin,
-	Plugin,
-	type StateService,
-	defineServiceRef,
-} from '@pluxel/core'
+import { type Context, BasePlugin, Plugin, type StateService, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 
 import { writeFileAtomic, type FsPromises } from '@pluxel/core/fs'
 import type { Store } from '@pluxel/core/store'
 import { RpcTarget } from 'capnweb'
 import { FontsConfig, type FontsPluginConfig } from './config.ts'
-import { FontsError, type FontsErrorCode } from './errors.ts'
+import { FontsError, FontsStoppedError, type FontsErrorCode } from './errors.ts'
 import { FontTaskScheduler, type FontTaskSchedulerOwner } from './font-task-scheduler.ts'
 import {
 	decodeManagedFont,
@@ -240,7 +234,7 @@ export class FontsPlugin extends BasePlugin {
 	override async init(): Promise<void> {
 		if (this.config.maxQueuedFontTasksPerConsumer > this.config.maxQueuedFontTasks) {
 			throw new FontsError(
-				'INVALID_INPUT',
+				'invalid_input',
 				'maxQueuedFontTasksPerConsumer must not exceed maxQueuedFontTasks',
 			)
 		}
@@ -275,8 +269,7 @@ export class FontsPlugin extends BasePlugin {
 		this.running = true
 		this.ctx.effects.defer(
 			async () => {
-				const stopped = new FontsError(
-					'NOT_RUNNING',
+				const stopped = new FontsStoppedError(
 					'Fonts capability belongs to a stopped plugin generation',
 				)
 				if (this.generation === generation) {
@@ -331,7 +324,7 @@ export class FontsPlugin extends BasePlugin {
 				data = await readBoundedFontFile(path, this.config.maxFontBytes, lease.controller.signal)
 			} catch (cause) {
 				if (cause instanceof FontsError) throw cause
-				throw new FontsError('INVALID_INPUT', `Cannot read configured font file at ${path}`, {
+				throw new FontsError('invalid_input', `Cannot read configured font file at ${path}`, {
 					cause,
 				})
 			}
@@ -350,7 +343,7 @@ export class FontsPlugin extends BasePlugin {
 	async register(input: FontRegistrationInput): Promise<FontRegistration> {
 		const lifecycleRevision = this.requireLifecycleRevision()
 		if (!input || !(input.data instanceof Uint8Array)) {
-			throw new FontsError('INVALID_INPUT', 'Font data must be a Uint8Array')
+			throw new FontsError('invalid_input', 'Font data must be a Uint8Array')
 		}
 		const signal = normalizeSignal(input.signal)
 		const family = normalizeFamily(input.family)
@@ -376,7 +369,7 @@ export class FontsPlugin extends BasePlugin {
 	async registerFromPath(input: FontPathRegistrationInput): Promise<FontRegistration> {
 		const lifecycleRevision = this.requireLifecycleRevision()
 		if (!input || typeof input.path !== 'string' || !isAbsolute(input.path)) {
-			throw new FontsError('INVALID_INPUT', 'Font path must be an absolute server path')
+			throw new FontsError('invalid_input', 'Font path must be an absolute server path')
 		}
 		const signal = normalizeSignal(input.signal)
 		if (signal?.aborted) throw abortReason(signal, 'Font registration aborted')
@@ -395,7 +388,7 @@ export class FontsPlugin extends BasePlugin {
 					throw abortReason(activeSignal, 'Font registration aborted')
 				}
 				if (cause instanceof FontsError) throw cause
-				throw new FontsError('INVALID_INPUT', `Cannot read font file at ${input.path}`, { cause })
+				throw new FontsError('invalid_input', `Cannot read font file at ${input.path}`, { cause })
 			}
 			this.assertFontSize(data.byteLength)
 			const id = await managedFontId(data, family, activeSignal)
@@ -461,22 +454,22 @@ export class FontsPlugin extends BasePlugin {
 		const lifecycleRevision = this.requireLifecycleRevision()
 		const ownerLease = this.requireOwnerLease()
 		if (!options || typeof options !== 'object') {
-			throw new FontsError('INVALID_INPUT', 'Portable font read options must be an object')
+			throw new FontsError('invalid_input', 'Portable font read options must be an object')
 		}
 		const signal = normalizeSignal(options.signal)
 		if (typeof id !== 'string' || !MANAGED_ID.test(id)) {
-			throw new FontsError('INVALID_INPUT', 'Portable font ID is invalid')
+			throw new FontsError('invalid_input', 'Portable font ID is invalid')
 		}
 		return this.runFontTask(ownerLease, signal, async (activeSignal) => {
 			this.assertLifecycleRevision(lifecycleRevision)
 			this.assertOwnerLease(ownerLease)
 			const source = this.portableFontsState.entries.get(id)?.source
-			if (!source) throw new FontsError('FONT_NOT_FOUND', `Portable font ${id} does not exist`)
+			if (!source) throw new FontsError('font_not_found', `Portable font ${id} does not exist`)
 			const snapshot = await snapshotBytes(source.data, activeSignal)
 			this.assertLifecycleRevision(lifecycleRevision)
 			this.assertOwnerLease(ownerLease)
 			if (this.portableFontsState.entries.get(id)?.source !== source) {
-				throw new FontsError('FONT_NOT_FOUND', `Portable font ${id} no longer exists`)
+				throw new FontsError('font_not_found', `Portable font ${id} no longer exists`)
 			}
 			return snapshot
 		})
@@ -515,7 +508,7 @@ export class FontsPlugin extends BasePlugin {
 		this.assertRunning()
 		const state = this.managed
 		if (!state?.active) {
-			throw new FontsError('NOT_RUNNING', 'Managed font collection is not available')
+			throw new FontsStoppedError('Managed font collection is not available')
 		}
 		return state
 	}
@@ -541,24 +534,24 @@ export class FontsPlugin extends BasePlugin {
 				const key = `${state.prefix}/${entry.name}`
 				if (state.fonts.size >= this.config.maxManagedFonts) {
 					throw new FontsError(
-						'FONT_LIMIT_EXCEEDED',
+						'font_limit_exceeded',
 						`Managed font collection exceeds its ${this.config.maxManagedFonts} font limit`,
 					)
 				}
 				const id = entry.name.slice(0, -'.font'.length)
 				if (!MANAGED_ID.test(id)) {
-					throw new FontsError('CORRUPT_FONT_STORAGE', `Managed font key is invalid: ${key}`)
+					throw new FontsError('corrupt_font_storage', `Managed font key is invalid: ${key}`)
 				}
 				const value = await storage.readFile(key).catch((cause: unknown) => {
 					if (isMissingFile(cause))
-						throw new FontsError('CORRUPT_FONT_STORAGE', `Managed font disappeared: ${key}`, {
+						throw new FontsError('corrupt_font_storage', `Managed font disappeared: ${key}`, {
 							cause,
 						})
 					throw cause
 				})
 				if (value.byteLength > this.config.maxFontBytes + MANAGED_FONT_RECORD_OVERHEAD_LIMIT) {
 					throw new FontsError(
-						'FONT_TOO_LARGE',
+						'font_too_large',
 						`Managed font record exceeds the configured ${this.config.maxFontBytes} font byte limit`,
 					)
 				}
@@ -567,7 +560,7 @@ export class FontsPlugin extends BasePlugin {
 					await new Promise<void>((resolve) => setImmediate(resolve))
 					stored = await decodeManagedFont(value, id)
 				} catch (cause) {
-					throw new FontsError('CORRUPT_FONT_STORAGE', `Managed font is corrupt: ${key}`, {
+					throw new FontsError('corrupt_font_storage', `Managed font is corrupt: ${key}`, {
 						cause,
 					})
 				}
@@ -603,16 +596,16 @@ export class FontsPlugin extends BasePlugin {
 	): Promise<DefaultFontSnapshot> {
 		return this.enqueueManaged(state, async () => {
 			if (family !== null && typeof family !== 'string') {
-				throw new FontsError('INVALID_INPUT', 'Default font family must be text or null')
+				throw new FontsError('invalid_input', 'Default font family must be text or null')
 			}
 			const requested = family === null ? undefined : normalizeFamily(family)
 			const selected = requested ? findAvailableFamily(requested) : undefined
 			if (requested && !selected) {
-				throw new FontsError('FONT_NOT_FOUND', `Font family "${requested}" is not available`)
+				throw new FontsError('font_not_found', `Font family "${requested}" is not available`)
 			}
 			const { state: preferences, store } = this.defaults
 			if (!preferences || !store) {
-				throw new FontsError('NOT_RUNNING', 'Font preferences belong to a stopped generation')
+				throw new FontsStoppedError('Font preferences belong to a stopped generation')
 			}
 			if (this.defaults.faulted) throw this.defaults.fault
 			this.assertManagedStateActive(state)
@@ -645,7 +638,7 @@ export class FontsPlugin extends BasePlugin {
 			if (state.fonts.has(id)) return
 			if (state.fonts.size >= this.config.maxManagedFonts) {
 				throw new FontsError(
-					'FONT_LIMIT_EXCEEDED',
+					'font_limit_exceeded',
 					`Managed font collection reached its ${this.config.maxManagedFonts} font limit`,
 				)
 			}
@@ -681,9 +674,9 @@ export class FontsPlugin extends BasePlugin {
 	private removeManagedFont(state: ManagedState, id: string): Promise<void> {
 		return this.enqueueManaged(state, async () => {
 			const storage = this.requireFontStorage()
-			if (!MANAGED_ID.test(id)) throw new FontsError('INVALID_INPUT', 'Managed font ID is invalid')
+			if (!MANAGED_ID.test(id)) throw new FontsError('invalid_input', 'Managed font ID is invalid')
 			const font = state.fonts.get(id)
-			if (!font) throw new FontsError('FONT_NOT_FOUND', `Managed font ${id} does not exist`)
+			if (!font) throw new FontsError('font_not_found', `Managed font ${id} does not exist`)
 			await storage.rm(managedFontKey(state.prefix, id), { force: true })
 			this.assertManagedStateActive(state)
 			state.fonts.delete(id)
@@ -700,7 +693,7 @@ export class FontsPlugin extends BasePlugin {
 		if (state.pendingTasks >= this.config.maxPendingManagedTasks) {
 			return Promise.reject(
 				new FontsError(
-					'FONT_BUSY',
+					'font_busy',
 					`Managed font queue reached its ${this.config.maxPendingManagedTasks} pending task limit`,
 				),
 			)
@@ -796,18 +789,18 @@ export class FontsPlugin extends BasePlugin {
 		try {
 			key = GlobalFonts.register(bufferView(data), family)
 		} catch (cause) {
-			throw new FontsError('INVALID_FONT', 'Native font registration rejected the font data', {
+			throw new FontsError('invalid_font', 'Native font registration rejected the font data', {
 				cause,
 			})
 		}
 		if (!key)
-			throw new FontsError('INVALID_FONT', 'Native font registration rejected the font data')
+			throw new FontsError('invalid_font', 'Native font registration rejected the font data')
 		let families: readonly string[]
 		try {
 			families = changedFamilies(before)
 		} catch (cause) {
 			GlobalFonts.remove(key)
-			throw new FontsError('INVALID_FONT', 'Native font registration could not be inspected', {
+			throw new FontsError('invalid_font', 'Native font registration could not be inspected', {
 				cause,
 			})
 		}
@@ -856,7 +849,7 @@ export class FontsPlugin extends BasePlugin {
 			})
 		} catch (cause) {
 			release()
-			throw new FontsError('NOT_RUNNING', 'Font owner is stopped or being replaced', { cause })
+			throw new FontsStoppedError('Font owner is stopped or being replaced', { cause })
 		}
 		nativeRegistryRevision += 1
 		return registration
@@ -876,7 +869,7 @@ export class FontsPlugin extends BasePlugin {
 		const count = this.registrationsByOwner.get(owner)?.size ?? 0
 		if (count >= this.config.maxRegistrationsPerConsumer) {
 			throw new FontsError(
-				'FONT_LIMIT_EXCEEDED',
+				'font_limit_exceeded',
 				`Font owner reached its ${this.config.maxRegistrationsPerConsumer} registration limit`,
 			)
 		}
@@ -885,13 +878,13 @@ export class FontsPlugin extends BasePlugin {
 	private assertNativeCapacity(byteLength: number): void {
 		if (this.registrations.size >= this.config.maxNativeRegistrations) {
 			throw new FontsError(
-				'FONT_LIMIT_EXCEEDED',
+				'font_limit_exceeded',
 				`FontsPlugin reached its ${this.config.maxNativeRegistrations} native registration limit`,
 			)
 		}
 		if (byteLength > this.config.maxTotalFontBytes - this.nativeBudget.bytes) {
 			throw new FontsError(
-				'FONT_LIMIT_EXCEEDED',
+				'font_limit_exceeded',
 				`Native registrations would exceed the configured ${this.config.maxTotalFontBytes} byte limit`,
 			)
 		}
@@ -899,13 +892,13 @@ export class FontsPlugin extends BasePlugin {
 
 	private requireOwnerLease(): FontsOwnerLease {
 		const generation = this.generation
-		if (!generation) throw new FontsError('NOT_RUNNING', 'FontsPlugin is not running')
+		if (!generation) throw new FontsStoppedError('FontsPlugin is not running')
 		const owner = this.ctx.caller ?? this.ctx
 		const existing = this.ownerLeases.get(owner)
 		if (existing) {
 			this.assertOwnerLease(existing)
 			if (existing.generation !== generation) {
-				throw new FontsError('NOT_RUNNING', 'Font owner belongs to a stopped plugin generation')
+				throw new FontsStoppedError('Font owner belongs to a stopped plugin generation')
 			}
 			return existing
 		}
@@ -922,7 +915,7 @@ export class FontsPlugin extends BasePlugin {
 			owner.effects.defer(() => this.closeOwnerLease(lease), { tag: 'fonts-caller' })
 		} catch (cause) {
 			this.closeOwnerLease(lease)
-			throw new FontsError('NOT_RUNNING', 'Font owner is stopped or being replaced', { cause })
+			throw new FontsStoppedError('Font owner is stopped or being replaced', { cause })
 		}
 		return lease
 	}
@@ -933,15 +926,14 @@ export class FontsPlugin extends BasePlugin {
 			this.ownerLeases.get(lease.owner) !== lease ||
 			this.generation !== lease.generation
 		) {
-			throw new FontsError('NOT_RUNNING', 'Font owner is stopped or being replaced')
+			throw new FontsStoppedError('Font owner is stopped or being replaced')
 		}
 	}
 
 	private closeOwnerLease(lease: FontsOwnerLease, reason?: Error): void {
 		if (!lease.state.active) return
 		lease.state.active = false
-		const stopped =
-			reason ?? new FontsError('NOT_RUNNING', 'Font owner is stopped or being replaced')
+		const stopped = reason ?? new FontsStoppedError('Font owner is stopped or being replaced')
 		lease.controller.abort(stopped)
 		lease.generation.scheduler.closeOwner(lease.schedulerOwner, stopped)
 		this.leases.delete(lease)
@@ -967,11 +959,11 @@ export class FontsPlugin extends BasePlugin {
 
 	private assertFontSize(byteLength: number): void {
 		if (!Number.isSafeInteger(byteLength) || byteLength <= 0) {
-			throw new FontsError('INVALID_INPUT', 'Font data must not be empty')
+			throw new FontsError('invalid_input', 'Font data must not be empty')
 		}
 		if (byteLength > this.config.maxFontBytes) {
 			throw new FontsError(
-				'FONT_TOO_LARGE',
+				'font_too_large',
 				`Font is ${byteLength} bytes; the configured limit is ${this.config.maxFontBytes}`,
 			)
 		}
@@ -980,19 +972,19 @@ export class FontsPlugin extends BasePlugin {
 	private assertManagedStateActive(state: ManagedState): void {
 		this.assertRunning()
 		if (!state.active || (this.managed !== undefined && this.managed !== state)) {
-			throw new FontsError('NOT_RUNNING', 'Managed fonts belong to a stopped plugin generation')
+			throw new FontsStoppedError('Managed fonts belong to a stopped plugin generation')
 		}
 	}
 
 	private requireFontStorage(): FsPromises {
 		if (!this.defaults.storage) {
-			throw new FontsError('NOT_RUNNING', 'Font storage belongs to a stopped generation')
+			throw new FontsStoppedError('Font storage belongs to a stopped generation')
 		}
 		return this.defaults.storage
 	}
 
 	private assertRunning(): void {
-		if (!this.running) throw new FontsError('NOT_RUNNING', 'FontsPlugin is not running')
+		if (!this.running) throw new FontsStoppedError('FontsPlugin is not running')
 	}
 
 	private requireLifecycleRevision(): number {
@@ -1002,7 +994,7 @@ export class FontsPlugin extends BasePlugin {
 
 	private assertLifecycleRevision(revision: number): void {
 		if (!this.running || revision !== this.lifecycleRevision) {
-			throw new FontsError('NOT_RUNNING', 'Fonts capability belongs to a stopped plugin generation')
+			throw new FontsStoppedError('Fonts capability belongs to a stopped plugin generation')
 		}
 	}
 }
@@ -1039,9 +1031,8 @@ class FontsManagerRpc extends RpcTarget implements FontsManagerApi {
 
 	async snapshotDto(): Promise<FontsManagerSnapshot> {
 		const snapshot = await this.read()
-		const server: typeof import('@pluxel/workbench/server') =
-			await import('@pluxel/workbench/server')
-		server.assertWorkbenchDto(snapshot)
+		const workbench: typeof import('@pluxel/workbench') = await import('@pluxel/workbench')
+		workbench.assertWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 
@@ -1068,9 +1059,8 @@ class FontSelectionRpc extends RpcTarget implements FontSelectionApi {
 
 	async snapshotDto(): Promise<FontSelectionSnapshot> {
 		const snapshot = await this.read()
-		const server: typeof import('@pluxel/workbench/server') =
-			await import('@pluxel/workbench/server')
-		server.assertWorkbenchDto(snapshot)
+		const workbench: typeof import('@pluxel/workbench') = await import('@pluxel/workbench')
+		workbench.assertWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 
@@ -1090,12 +1080,12 @@ function normalizeManagedInput(
 	input: InstallManagedFontInput,
 ): Readonly<{ fileName: string; family?: string; data: Uint8Array }> {
 	if (!input || typeof input !== 'object' || !(input.data instanceof Uint8Array)) {
-		throw new FontsError('INVALID_INPUT', 'Managed font data must be a Uint8Array')
+		throw new FontsError('invalid_input', 'Managed font data must be a Uint8Array')
 	}
 	const rawFileName = typeof input.fileName === 'string' ? input.fileName.trim() : ''
 	const fileName = rawFileName.split(/[\\/]/).at(-1)?.trim() ?? ''
 	if (!fileName || fileName.length > MAX_FILE_NAME_LENGTH || hasControlCharacters(fileName)) {
-		throw new FontsError('INVALID_INPUT', 'Managed font fileName is invalid')
+		throw new FontsError('invalid_input', 'Managed font fileName is invalid')
 	}
 	const family = normalizeFamily(input.family)
 	return Object.freeze({
@@ -1107,10 +1097,10 @@ function normalizeManagedInput(
 
 function normalizeFamily(value: unknown): string | undefined {
 	if (value === undefined) return undefined
-	if (typeof value !== 'string') throw new FontsError('INVALID_INPUT', 'Font family must be text')
+	if (typeof value !== 'string') throw new FontsError('invalid_input', 'Font family must be text')
 	const family = value.trim()
 	if (!family || family.length > MAX_FAMILY_LENGTH || hasControlCharacters(family)) {
-		throw new FontsError('INVALID_INPUT', 'Font family alias is invalid')
+		throw new FontsError('invalid_input', 'Font family alias is invalid')
 	}
 	return family
 }
@@ -1124,7 +1114,7 @@ function normalizeSignal(value: unknown): AbortSignal | undefined {
 		typeof (value as AbortSignal).addEventListener !== 'function' ||
 		typeof (value as AbortSignal).removeEventListener !== 'function'
 	) {
-		throw new FontsError('INVALID_INPUT', 'signal must be an AbortSignal')
+		throw new FontsError('invalid_input', 'signal must be an AbortSignal')
 	}
 	return value as AbortSignal
 }
@@ -1163,11 +1153,11 @@ async function readBoundedFontFile(
 	const file = await handle.stat()
 	if (!file.isFile()) throw new TypeError('Path is not a file')
 	if (!Number.isSafeInteger(file.size) || file.size <= 0) {
-		throw new FontsError('INVALID_INPUT', 'Font file must not be empty')
+		throw new FontsError('invalid_input', 'Font file must not be empty')
 	}
 	if (file.size > maxBytes) {
 		throw new FontsError(
-			'FONT_TOO_LARGE',
+			'font_too_large',
 			`Font is ${file.size} bytes; the configured limit is ${maxBytes}`,
 		)
 	}
@@ -1259,7 +1249,7 @@ function loadDefaultFamily(store: Store<{ defaultFamily?: string }>): string | u
 		}
 		return value
 	} catch (cause) {
-		throw new FontsError('CORRUPT_FONT_STORAGE', 'Default font preference is corrupt', { cause })
+		throw new FontsError('corrupt_font_storage', 'Default font preference is corrupt', { cause })
 	}
 }
 
@@ -1331,7 +1321,7 @@ function changedFamilies(before: ReadonlyMap<string, string>): readonly string[]
 	)
 }
 
-export { FontsConfig, FontsError, type FontsErrorCode, type FontsPluginConfig }
+export { FontsConfig, FontsError, FontsStoppedError, type FontsErrorCode, type FontsPluginConfig }
 export type {
 	DefaultFontSnapshot,
 	FontFamilySnapshot,

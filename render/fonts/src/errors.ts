@@ -1,15 +1,15 @@
 export type FontsErrorCode =
-	| 'NOT_RUNNING'
-	| 'INVALID_INPUT'
-	| 'INVALID_FONT'
-	| 'FONT_TOO_LARGE'
-	| 'FONT_LIMIT_EXCEEDED'
-	| 'FONT_BUSY'
-	| 'FONT_NOT_FOUND'
-	| 'CORRUPT_FONT_STORAGE'
+	| 'stopped'
+	| 'invalid_input'
+	| 'invalid_font'
+	| 'font_too_large'
+	| 'font_limit_exceeded'
+	| 'font_busy'
+	| 'font_not_found'
+	| 'corrupt_font_storage'
 
 export class FontsError extends Error {
-	override readonly name = 'FontsError'
+	override readonly name: string = 'FontsError'
 
 	constructor(
 		readonly code: FontsErrorCode,
@@ -17,5 +17,13 @@ export class FontsError extends Error {
 		options?: ErrorOptions,
 	) {
 		super(message, options)
+	}
+}
+
+export class FontsStoppedError extends FontsError {
+	override readonly name = 'FontsStoppedError'
+
+	constructor(message: string, options?: ErrorOptions) {
+		super('stopped', message, options)
 	}
 }

@@ -75,7 +75,7 @@ async function fixture() {
 				'Typst fixture startup failed',
 				JSON.stringify({ elapsedMs: performance.now() - started, summary: cause.summary }),
 			)
-		await host.dispose()
+		await host.close()
 		throw cause
 	}
 }
@@ -126,7 +126,7 @@ describe('TypstPlugin real host and worker', () => {
 			expect(consumer.fonts.portableFonts.fonts).toHaveLength(1)
 			const typst = consumer.typst
 			await using session = await typst.open(source)
-			await expect(typst.open(source)).rejects.toMatchObject({ code: 'BUSY' })
+			await expect(typst.open(source)).rejects.toMatchObject({ code: 'busy' })
 			const compiled = await session.update({ files })
 			expect(
 				Buffer.from(await session.exportPdf(compiled.revision))
@@ -139,7 +139,7 @@ describe('TypstPlugin real host and worker', () => {
 						'/inputs/large.txt': { kind: 'text', text: 'x'.repeat(1025) },
 					},
 				}),
-			).rejects.toMatchObject({ code: 'LIMIT_EXCEEDED' })
+			).rejects.toMatchObject({ code: 'limit_exceeded' })
 			const patched = await host.config.patch(TypstPlugin.nodeAddress(), {
 				set: { maxSessions: 3 },
 			})
@@ -149,7 +149,7 @@ describe('TypstPlugin real host and worker', () => {
 				config: { maxSessions: 1 },
 				shadowedPaths: [['maxSessions']],
 			})
-			await expect(typst.open(source)).rejects.toMatchObject({ code: 'BUSY' })
+			await expect(typst.open(source)).rejects.toMatchObject({ code: 'busy' })
 		},
 		30_000,
 	)
@@ -170,20 +170,20 @@ describe('TypstPlugin real host and worker', () => {
 			Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
 		)
 		await expect(session.renderPage({ revision: first.revision, page: 999 })).rejects.toMatchObject(
-			{ code: 'INVALID_INPUT' },
+			{ code: 'invalid_input' },
 		)
 		const originalPdf = await session.exportPdf(first.revision)
 		expect(Buffer.from(originalPdf).subarray(0, 5).toString()).toBe('%PDF-')
 		await expect(
 			session.update({ files: { '/inputs/a.json': files['/inputs/a.json'] } }),
-		).rejects.toMatchObject({ code: 'COMPILE_FAILED' })
+		).rejects.toMatchObject({ code: 'compile_failed' })
 		expect(await session.exportPdf(first.revision)).toEqual(originalPdf)
 		const recoveredImage = await session.renderPage({ revision: first.revision, page: 1, scale: 1 })
 		expect(recoveredImage.data).toEqual(image.data)
 		const second = await session.update({ files })
 		expect(second.revision).toBe(first.revision + 1)
 		await expect(session.exportPdf(first.revision)).rejects.toMatchObject({
-			code: 'STALE_REVISION',
+			code: 'stale_revision',
 		})
 	}, 30_000)
 
@@ -276,7 +276,7 @@ describe('TypstPlugin real host and worker', () => {
 			cached = session
 			await session.update({ files })
 		}
-		await expect(cached.update({ files })).rejects.toMatchObject({ code: 'CLOSED' })
+		await expect(cached.update({ files })).rejects.toMatchObject({ code: 'closed' })
 		await cached.dispose()
 		await using replacement = await typst.open(await template())
 		const result = await replacement.update({ files })
@@ -292,7 +292,7 @@ describe('TypstPlugin real host and worker', () => {
 			await host.stop(
 				owner === 'consumer' ? TypstConsumer.nodeAddress() : TypstPlugin.nodeAddress(),
 			)
-			await expect(session.update({ files })).rejects.toMatchObject({ code: 'CLOSED' })
+			await expect(session.update({ files })).rejects.toMatchObject({ code: 'closed' })
 			await session.dispose()
 		},
 		30_000,
@@ -400,7 +400,7 @@ it('replaces template sources and removes deleted imports in the same native ses
 	const pdf = await session.exportPdf(changed.revision)
 	await rm(join(source.root, 'shared.typ'))
 	await expect(session.update({ template: source, files: {} })).rejects.toMatchObject({
-		code: 'COMPILE_FAILED',
+		code: 'compile_failed',
 	})
 	expect(await session.exportPdf(changed.revision)).toEqual(pdf)
 	expect(await session.renderPage({ revision: changed.revision, page: 1 })).toEqual(image)
@@ -411,7 +411,7 @@ it('replaces template sources and removes deleted imports in the same native ses
 	await expect(
 		// Simulate an explicit malformed value arriving from JavaScript.
 		session.update({ template: null as never, files: {} }),
-	).rejects.toMatchObject({ code: 'INVALID_INPUT', path: 'template' })
+	).rejects.toMatchObject({ code: 'invalid_input', path: 'template' })
 	await writeFile(join(source.root, 'shared.typ'), 'Repaired')
 	expect(await session.update({ template: source, files: {} })).toMatchObject({
 		revision: retained.revision + 1,
@@ -425,7 +425,7 @@ it('preserves timeout reason, closes the interrupted native session and can reop
 	await expect(interrupted.update({ files: {}, timeoutMs: 50 })).rejects.toMatchObject({
 		name: 'TimeoutError',
 	})
-	await expect(interrupted.update({ files: {} })).rejects.toMatchObject({ code: 'CLOSED' })
+	await expect(interrupted.update({ files: {} })).rejects.toMatchObject({ code: 'closed' })
 	await using recovered = await typst.open(await template('Recovered'))
 	expect(await recovered.update({ files: {} })).toHaveProperty('preview')
 })
@@ -465,6 +465,6 @@ it('keeps sessions admitted by a new compiler artifact when the previous artifac
 	activeCleanup = (await setup(new URL('file:///test-compiler-b.mjs'))) || undefined
 	await using newSession = await typst.open(source)
 	await previousCleanup?.()
-	await expect(oldSession.exportPdf(1)).rejects.toMatchObject({ code: 'CLOSED' })
-	await expect(newSession.exportPdf(1)).rejects.toMatchObject({ code: 'STALE_REVISION' })
+	await expect(oldSession.exportPdf(1)).rejects.toMatchObject({ code: 'closed' })
+	await expect(newSession.exportPdf(1)).rejects.toMatchObject({ code: 'stale_revision' })
 })

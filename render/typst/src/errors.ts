@@ -1,10 +1,10 @@
 export type TypstErrorCode =
-	| 'INVALID_INPUT'
-	| 'LIMIT_EXCEEDED'
-	| 'COMPILE_FAILED'
-	| 'CLOSED'
-	| 'BUSY'
-	| 'STALE_REVISION'
+	| 'invalid_input'
+	| 'limit_exceeded'
+	| 'compile_failed'
+	| 'closed'
+	| 'busy'
+	| 'stale_revision'
 
 export interface TypstDiagnostic {
 	readonly severity: 'error' | 'warning' | 'info'
@@ -19,6 +19,7 @@ export interface TypstDiagnostic {
 
 /** Contract and compilation failures. Native/IO/Worker errors retain their own contracts. */
 export class TypstError extends Error {
+	override readonly name: string = 'TypstError'
 	readonly code: TypstErrorCode
 	readonly path?: string
 	readonly diagnostics: readonly TypstDiagnostic[]
@@ -28,9 +29,16 @@ export class TypstError extends Error {
 		options: ErrorOptions & { path?: string; diagnostics?: readonly TypstDiagnostic[] } = {},
 	) {
 		super(message, options)
-		this.name = 'TypstError'
 		this.code = code
 		this.path = options.path
 		this.diagnostics = options.diagnostics ?? []
+	}
+}
+
+export class TypstStoppedError extends TypstError {
+	override readonly name = 'TypstStoppedError'
+
+	constructor(message: string, options?: ErrorOptions) {
+		super('closed', message, options)
 	}
 }

@@ -277,7 +277,7 @@ export function createTypstSourceEditor(options: TypstSourceEditorOptions): Edit
 	const report = (issues: readonly TypstSourceDiagnostic[]) => options.onIssues?.(issues)
 	const issue = (
 		message: string,
-		code: TypstSourceDiagnostic['code'] = 'INVALID_EDIT',
+		code: TypstSourceDiagnostic['code'] = 'invalid_edit',
 	): TypstSourceDiagnostic => ({
 		code,
 		path,
@@ -370,12 +370,12 @@ export function createTypstSourceEditor(options: TypstSourceEditorOptions): Edit
 					}
 					if (!transaction.before.eq(state.doc)) {
 						report([
-							issue('The editor transaction belongs to an older source projection.', 'CONFLICT'),
+							issue('The editor transaction belongs to an older source projection.', 'conflict'),
 						])
 						return false
 					}
 					if (!canEdit()) {
-						report([issue('This source view is read-only.', 'READ_ONLY')])
+						report([issue('This source view is read-only.', 'read_only')])
 						return false
 					}
 					const copy = transaction.getMeta(sourceCopy) as CopyInput | undefined
@@ -398,7 +398,7 @@ export function createTypstSourceEditor(options: TypstSourceEditorOptions): Edit
 							report([
 								issue(
 									'The copy request belongs to an older source range or was combined with another edit.',
-									'CONFLICT',
+									'conflict',
 								),
 							])
 							return false
@@ -519,14 +519,14 @@ export function createTypstSourceEditor(options: TypstSourceEditorOptions): Edit
 				report([
 					issue(
 						'The source project changed while this editor transaction was being applied.',
-						'CONFLICT',
+						'conflict',
 					),
 				])
 				refresh()
 				return
 			}
 			if (!canEdit()) {
-				report([issue('This source view is read-only.', 'READ_ONLY')])
+				report([issue('This source view is read-only.', 'read_only')])
 				refresh()
 				return
 			}

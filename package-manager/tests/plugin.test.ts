@@ -39,18 +39,18 @@ class HeadlessPackageConsumer extends BasePlugin {
 		})
 		expect(
 			await this.packages.prepareInstall(['https://example.invalid/plugin.tgz']),
-		).toMatchObject({ ok: false, failed: [{ code: 'INVALID_SPEC' }] })
+		).toMatchObject({ ok: false, failed: [{ code: 'invalid_spec' }] })
 		expect(await this.packages.confirmInstall('expired-plan')).toMatchObject({
 			ok: false,
-			failed: [{ code: 'INVALID_PLAN' }],
+			failed: [{ code: 'invalid_plan' }],
 		})
-		expect(await this.packages.marketPackages('unknown')).toMatchObject({
+		expect(await this.packages.listMarketPackages('unknown')).toMatchObject({
 			ok: false,
-			error: { code: 'UNKNOWN_MARKET' },
+			error: { code: 'unknown_market' },
 		})
 		const rejected = await this.packages.install(['https://example.invalid/plugin.tgz'])
 		expect(rejected.ok).toBe(false)
-		expect(rejected.failed[0]?.code).toBe('INVALID_SPEC')
+		expect(rejected.failed[0]?.code).toBe('invalid_spec')
 	}
 }
 
@@ -186,7 +186,7 @@ describe('PackageManagerPlugin', () => {
 			expect(failure.lifecycleReport.issues).toContainEqual(
 				expect.objectContaining({
 					plugin: parsePluginNodeAddress(PackageManagerPlugin.nodeAddress()),
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: expect.stringMatching(/Plugin source|Plugin sources/),
 				}),
 			)
@@ -232,7 +232,7 @@ describe('PackageManagerPlugin', () => {
 			value: {
 				ok: false,
 				succeeded: [],
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 				published: [],
 				withdrawn: [],
 			},

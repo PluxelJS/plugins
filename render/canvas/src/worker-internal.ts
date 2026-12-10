@@ -16,11 +16,11 @@ export function resolveImageDataOwnership(
 ): 'borrowed' | 'owned' {
 	if (options === undefined) return 'borrowed'
 	if (!options || typeof options !== 'object') {
-		throw new CanvasError('INVALID_IMAGE', 'decodeImage() options must be an object')
+		throw new CanvasError('invalid_image', 'decodeImage() options must be an object')
 	}
 	const ownership = options.dataOwnership ?? 'borrowed'
 	if (ownership !== 'borrowed' && ownership !== 'owned') {
-		throw new CanvasError('INVALID_IMAGE', 'dataOwnership must be borrowed or owned')
+		throw new CanvasError('invalid_image', 'dataOwnership must be borrowed or owned')
 	}
 	return ownership
 }
@@ -30,7 +30,7 @@ export function normalizeCanvasWorkerSnapshot(value: CanvasWorkerSnapshot): Canv
 		return lastNormalizedSnapshot
 	}
 	if (!value || typeof value !== 'object') {
-		throw new CanvasError('INVALID_WORKER_SNAPSHOT', 'Canvas worker snapshot must be an object')
+		throw new CanvasError('invalid_worker_snapshot', 'Canvas worker snapshot must be an object')
 	}
 	const limits = normalizeResourceLimits(value.limits)
 	const textLimits = normalizeTextLimits(value.textLimits)
@@ -38,7 +38,7 @@ export function normalizeCanvasWorkerSnapshot(value: CanvasWorkerSnapshot): Canv
 	const font = normalizeFontSnapshot(value.font)
 	if (font.requiredFamily && !GlobalFonts.has(font.requiredFamily)) {
 		throw new CanvasError(
-			'FONT_UNAVAILABLE',
+			'font_unavailable',
 			`Selected font family "${font.requiredFamily}" is unavailable in the Canvas worker`,
 		)
 	}
@@ -84,18 +84,18 @@ export function assertCanvasDimensions(
 	limits: CanvasResourceLimits,
 ): void {
 	if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
-		throw new CanvasError('INVALID_DIMENSIONS', 'Canvas width and height must be positive integers')
+		throw new CanvasError('invalid_dimensions', 'Canvas width and height must be positive integers')
 	}
 	if (width > limits.maxWidth || height > limits.maxHeight) {
 		throw new CanvasError(
-			'DIMENSIONS_EXCEEDED',
+			'dimensions_exceeded',
 			`Canvas ${width}×${height} exceeds configured ${limits.maxWidth}×${limits.maxHeight} dimensions`,
 		)
 	}
 	const pixels = width * height
 	if (!Number.isSafeInteger(pixels) || pixels > limits.maxPixels) {
 		throw new CanvasError(
-			'PIXELS_EXCEEDED',
+			'pixels_exceeded',
 			`Canvas ${width}×${height} has ${pixels} pixels; the configured limit is ${limits.maxPixels}`,
 		)
 	}
@@ -180,5 +180,5 @@ function hasControlCharacters(value: string): boolean {
 }
 
 function invalidSnapshot(message: string): never {
-	throw new CanvasError('INVALID_WORKER_SNAPSHOT', `Canvas worker snapshot ${message}`)
+	throw new CanvasError('invalid_worker_snapshot', `Canvas worker snapshot ${message}`)
 }

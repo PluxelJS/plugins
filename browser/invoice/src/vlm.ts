@@ -48,11 +48,11 @@ export async function complete(
 	})
 	if (!response.ok) {
 		await response.body?.cancel()
-		throw new InvoiceError('VLM_HTTP', 'Invoice model request failed', response.status)
+		throw new InvoiceError('vlm_http', 'Invoice model request failed', response.status)
 	}
 	// Bound the entire envelope, including providers that return reasoning alongside content.
 	const reader = response.body?.getReader()
-	if (!reader) throw new InvoiceError('VLM_RESPONSE', 'Invoice model returned an empty response')
+	if (!reader) throw new InvoiceError('vlm_response', 'Invoice model returned an empty response')
 	const chunks: Uint8Array[] = []
 	let size = 0
 	try {
@@ -61,7 +61,7 @@ export async function complete(
 			if (done) break
 			size += value.byteLength
 			if (size > 1024 * 1024)
-				throw new InvoiceError('VLM_RESPONSE', 'Invoice model response exceeds size limit')
+				throw new InvoiceError('vlm_response', 'Invoice model response exceeds size limit')
 			chunks.push(value)
 		}
 	} finally {
@@ -72,7 +72,7 @@ export async function complete(
 	try {
 		payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
 	} catch {
-		throw new InvoiceError('VLM_RESPONSE', 'Invoice model response is not JSON')
+		throw new InvoiceError('vlm_response', 'Invoice model response is not JSON')
 	}
 	const envelope = v.safeParse(
 		v.object({
@@ -89,7 +89,7 @@ export async function complete(
 		payload,
 	)
 	if (!envelope.success)
-		throw new InvoiceError('VLM_RESPONSE', 'Invoice model response is incomplete or invalid')
+		throw new InvoiceError('vlm_response', 'Invoice model response is incomplete or invalid')
 	const content = envelope.output.choices[0].message.content.trim()
 	// Accept a whole JSON code fence, never salvage partial JSON or strip trailing prose.
 	const json = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(content)?.[1] ?? content
@@ -97,10 +97,10 @@ export async function complete(
 	try {
 		candidate = JSON.parse(json)
 	} catch {
-		throw new InvoiceError('VLM_RESPONSE', 'Invoice model content is not a complete JSON object')
+		throw new InvoiceError('vlm_response', 'Invoice model content is not a complete JSON object')
 	}
 	const parsed = v.safeParse(candidateSchema, candidate)
 	if (!parsed.success || Object.keys(parsed.output).length > 16)
-		throw new InvoiceError('VLM_RESPONSE', 'Invoice model fields have invalid types or size')
+		throw new InvoiceError('vlm_response', 'Invoice model fields have invalid types or size')
 	return parsed.output
 }

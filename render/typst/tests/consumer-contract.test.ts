@@ -14,20 +14,20 @@ describe('consumer compile boundary', () => {
 			range: { start: { line: 0, character: 17 }, end: { line: 0, character: 18 } },
 		}
 		const failure = consumerFailure(
-			new TypstError('COMPILE_FAILED', 'Compilation failed', {
+			new TypstError('compile_failed', 'Compilation failed', {
 				path: 'main.typ',
 				diagnostics: [diagnostic],
 			}),
 		)
 		expect(JSON.parse(JSON.stringify(failure))).toMatchObject({
 			kind: 'typst',
-			code: 'COMPILE_FAILED',
+			code: 'compile_failed',
 			path: 'main.typ',
 			diagnostics: [diagnostic],
 		})
-		expect(consumerFailure(new WorkerTaskError('TASK_FAILED', 'worker died'))).toMatchObject({
+		expect(consumerFailure(new WorkerTaskError('task_failed', 'worker died'))).toMatchObject({
 			kind: 'worker',
-			code: 'TASK_FAILED',
+			code: 'task_failed',
 			diagnostics: [],
 		})
 		expect(consumerFailure(new DOMException('cancelled', 'AbortError'))).toMatchObject({
@@ -42,13 +42,13 @@ describe('consumer compile boundary', () => {
 		).toMatchObject({ kind: 'unexpected', code: 'NATIVE_PANIC' })
 		expect(consumerFailure(new TypeError('programming failure'))).toMatchObject({
 			kind: 'unexpected',
-			code: 'UNEXPECTED',
+			code: 'unexpected',
 			name: 'TypeError',
 			message: 'programming failure',
 		})
 		expect(consumerFailure('untyped failure')).toMatchObject({
 			kind: 'unexpected',
-			code: 'UNEXPECTED',
+			code: 'unexpected',
 			message: 'untyped failure',
 		})
 	})

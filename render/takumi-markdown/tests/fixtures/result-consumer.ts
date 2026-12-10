@@ -15,7 +15,7 @@ export async function renderDocument(
 	try {
 		return Result.ok(await renderer.render(markdown, options))
 	} catch (error) {
-		if (error instanceof MarkdownError && error.code === 'MARKDOWN_TOO_LARGE') {
+		if (error instanceof MarkdownError && error.code === 'markdown_too_large') {
 			return Result.err(new DocumentTooLarge({ message: 'Shorten the Markdown document.' }))
 		}
 		throw error

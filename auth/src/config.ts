@@ -109,4 +109,4 @@ export const AuthConfig = v.pipe(
 
 export type AuthPluginConfig = v.InferOutput<typeof AuthConfig>
 export type AuthMode = AuthPluginConfig['mode']
-export type OidcAuthMode = Extract<AuthMode, { type: 'oidc' }>
+export type AuthOidcMode = Extract<AuthMode, { type: 'oidc' }>

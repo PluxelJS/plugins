@@ -5,7 +5,7 @@ import {
 	definitionCodec,
 	scopeDefinitions,
 } from '../../../packages/services/src/permissions/definition.ts'
-import type { SerializedScopeSelector } from '../src/contracts.ts'
+import type { PermissionScopeSelectorDto } from '../src/contracts.ts'
 import { AccessView } from '../src/evaluator.ts'
 import { contextKeys } from '../src/input.ts'
 import { storeSelector } from '../src/policy-input.ts'
@@ -19,7 +19,7 @@ import {
 	type StoredMembership,
 } from '../src/policy-store.ts'
 import { PermissionRuntime } from '../src/runtime.ts'
-import { CatalogFixture, createContext, fixtureScope } from '../tests/catalog-fixture.ts'
+import { CatalogFixture, createPermContext, fixtureScope } from '../tests/catalog-fixture.ts'
 import { benchmarkOptions, measureWarmKernel, reportBenchmark } from './measure.ts'
 
 const definitionKey = 'package:permissions-bench::Bench'
@@ -32,7 +32,7 @@ const channel = { key: 'channel', values: [String(channelId)] }
 const scoped = [channel, guild]
 const expires = Number.MAX_SAFE_INTEGER
 
-function memoryStore(scopes: PermissionEngine.Scopes, counters: { reads: number }) {
+function memoryStore(scopes: PermissionEngine.ScopeCatalog, counters: { reads: number }) {
 	type Records = { grants: StoredGrant[]; memberships: StoredMembership[] }
 	const rows = new Map<OwnerKey, Records>()
 	const empty: Records = { grants: [], memberships: [] }
@@ -48,7 +48,7 @@ function memoryStore(scopes: PermissionEngine.Scopes, counters: { reads: number 
 		id: OwnerKey,
 		pattern: string,
 		effect: StoredGrant['effect'],
-		selector: SerializedScopeSelector = [],
+		selector: PermissionScopeSelectorDto = [],
 		expiresAt: number | null = null,
 	) {
 		owner(id).grants.push({
@@ -65,7 +65,7 @@ function memoryStore(scopes: PermissionEngine.Scopes, counters: { reads: number 
 	function membership(
 		subjectKey: string,
 		roleId: number,
-		selector: SerializedScopeSelector = [],
+		selector: PermissionScopeSelectorDto = [],
 		expiresAt: number | null = null,
 	) {
 		owner(subjectKey).memberships.push({
@@ -148,14 +148,14 @@ function kernelFixture() {
 	const { scopes } = catalog.publish()
 	const runtime = new PermissionRuntime(memoryStore(scopes, counters), catalog, {})
 	const event = (subjectKey = 'plain') =>
-		createContext(subjectKey, {
+		createPermContext(subjectKey, {
 			scopes: [guildKey.of(guildId), channelKey.of(channelId)],
 		})
 	return { runtime, counters, scopes, event, resource, project, actions }
 }
 
 // CatalogFixture uses the source context implementation with the installed engine's facade types.
-function engineContext(event: ReturnType<typeof createContext>): Perm.Context {
+function engineContext(event: ReturnType<typeof createPermContext>): Perm.Context {
 	return event as unknown as Perm.Context
 }
 
@@ -283,7 +283,7 @@ test('propagate generation cancellation into a new event', async ({ bench }) => 
 	const owner = new AbortController()
 	const provider = new AbortController()
 	const lifetime = AbortSignal.any([owner.signal, provider.signal])
-	const event = () => createContext('member:known', { signal: new AbortController().signal })
+	const event = () => createPermContext('member:known', { signal: new AbortController().signal })
 	let incoming = event()
 	let forwarded = incoming
 	const cases = [

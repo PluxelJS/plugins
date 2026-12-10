@@ -1,5 +1,5 @@
 import type { TestHost, PluginTestTarget } from '@pluxel/test'
-import type { OpenedLocalWorkbenchEntry } from '@pluxel/workbench/test'
+import type { WorkbenchOpenedLocalEntry } from '@pluxel/workbench/test'
 import { workbench } from '@pluxel/workbench'
 import { FontsPlugin } from '../src/index.ts'
 import { FontsWorkbench } from '../src/workbench.ts'
@@ -14,7 +14,7 @@ export const FontsTestWorkbench = workbench.define(import.meta.url, {
 
 export function openFontsManager(
 	host: TestHost<true>,
-): Promise<OpenedLocalWorkbenchEntry<typeof FontsWorkbench.manager>> {
+): Promise<WorkbenchOpenedLocalEntry<typeof FontsWorkbench.manager>> {
 	return host.workbench.open({
 		target: FontsPlugin.nodeAddress(),
 		entry: FontsWorkbench.manager,
@@ -25,7 +25,7 @@ export function openFontsManager(
 export function openFontSelection(
 	host: TestHost<true>,
 	consumer: PluginTestTarget,
-): Promise<OpenedLocalWorkbenchEntry<typeof FontsTestWorkbench.fonts>> {
+): Promise<WorkbenchOpenedLocalEntry<typeof FontsTestWorkbench.fonts>> {
 	return host.workbench.open({
 		target: consumer,
 		entry: FontsTestWorkbench.fonts,

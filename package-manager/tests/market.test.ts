@@ -26,17 +26,23 @@ describe('PackageMarketClient', () => {
 		expect(() => new PackageMarketClient([...market, ...market])).toThrow('unique')
 		const fetch = vi.spyOn(globalThis, 'fetch')
 		const client = new PackageMarketClient(market)
-		expect(await client.packages('missing')).toMatchObject({
+		expect(await client.listPackages('missing')).toMatchObject({
 			ok: false,
-			error: { code: 'UNKNOWN_MARKET' },
+			error: { code: 'unknown_market' },
 		})
-		expect(await client.release('community', '@example/plugin', 'latest')).toMatchObject({
+		expect(
+			await client.getRelease({
+				marketId: 'community',
+				name: '@example/plugin',
+				version: 'latest',
+			}),
+		).toMatchObject({
 			ok: false,
-			error: { code: 'INVALID_QUERY' },
+			error: { code: 'invalid_query' },
 		})
-		expect(await client.packages('community', { limit: 101 })).toMatchObject({
+		expect(await client.listPackages('community', { limit: 101 })).toMatchObject({
 			ok: false,
-			error: { code: 'INVALID_QUERY' },
+			error: { code: 'invalid_query' },
 		})
 		expect(fetch).not.toHaveBeenCalled()
 		client.close()
@@ -48,7 +54,11 @@ describe('PackageMarketClient', () => {
 			.mockResolvedValue(Response.json({ ...release, tarball: 'https://untrusted.test/code.tgz' }))
 		const client = new PackageMarketClient(market)
 		try {
-			const result = await client.release('community', release.name, release.version)
+			const result = await client.getRelease({
+				marketId: 'community',
+				name: release.name,
+				version: release.version,
+			})
 			expect(result).toEqual({ ok: true, value: release })
 			expect(fetch).toHaveBeenCalledWith(
 				'https://market.example/catalog/v1/packages/%40example%2Fplugin/releases/1.0.0?registry=https%3A%2F%2Fregistry.npmjs.org',
@@ -64,9 +74,15 @@ describe('PackageMarketClient', () => {
 		const client = new PackageMarketClient(market)
 		try {
 			fetch.mockResolvedValueOnce(Response.json({ ...release, version: '2.0.0' }))
-			expect(await client.release('community', release.name, release.version)).toMatchObject({
+			expect(
+				await client.getRelease({
+					marketId: 'community',
+					name: release.name,
+					version: release.version,
+				}),
+			).toMatchObject({
 				ok: false,
-				error: { code: 'INVALID_RESPONSE' },
+				error: { code: 'invalid_response' },
 			})
 			fetch.mockResolvedValueOnce(
 				Response.json({
@@ -79,14 +95,20 @@ describe('PackageMarketClient', () => {
 					},
 				}),
 			)
-			expect(await client.release('community', release.name, release.version)).toMatchObject({
+			expect(
+				await client.getRelease({
+					marketId: 'community',
+					name: release.name,
+					version: release.version,
+				}),
+			).toMatchObject({
 				ok: false,
-				error: { code: 'INVALID_RESPONSE' },
+				error: { code: 'invalid_response' },
 			})
 			fetch.mockResolvedValueOnce(new Response('x'.repeat(1_048_577)))
-			expect(await client.packages('community')).toMatchObject({
+			expect(await client.listPackages('community')).toMatchObject({
 				ok: false,
-				error: { code: 'INVALID_RESPONSE', message: expect.stringContaining('size limit') },
+				error: { code: 'invalid_response', message: expect.stringContaining('size limit') },
 			})
 		} finally {
 			client.close()
@@ -119,14 +141,16 @@ describe('PackageMarketClient', () => {
 					nextCursor: null,
 				}),
 			)
-			expect(await client.packages('community')).toMatchObject({
+			expect(await client.listPackages('community')).toMatchObject({
 				ok: true,
 				value: { packages: [{ latest: '2.0.0' }] },
 			})
 			fetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
-			expect(await client.release('community', release.name, '2.0.0')).toMatchObject({
+			expect(
+				await client.getRelease({ marketId: 'community', name: release.name, version: '2.0.0' }),
+			).toMatchObject({
 				ok: false,
-				error: { code: 'NOT_INDEXED', message: expect.stringContaining('not indexed') },
+				error: { code: 'not_indexed', message: expect.stringContaining('not indexed') },
 			})
 		} finally {
 			client.close()
@@ -160,7 +184,7 @@ describe('PackageMarketClient', () => {
 			}
 			fetch.mockResolvedValueOnce(Response.json({ packages: [summary], nextCursor: null }))
 			expect(
-				await client.packages('community', {
+				await client.listPackages('community', {
 					registries: [source],
 					query: 'plugin',
 					official: false,
@@ -188,32 +212,46 @@ describe('PackageMarketClient', () => {
 				{ ...summary, repository: 'https://git.example/PrivateTeam/plugin' },
 			]) {
 				fetch.mockResolvedValueOnce(Response.json({ packages: [conflicting], nextCursor: null }))
-				expect(await client.packages('community')).toMatchObject({
+				expect(await client.listPackages('community')).toMatchObject({
 					ok: false,
-					error: { code: 'INVALID_RESPONSE' },
+					error: { code: 'invalid_response' },
 				})
 			}
 			fetch.mockResolvedValueOnce(Response.json({ ...release, registry: source }))
-			expect(await client.release('community', release.name, release.version, source)).toEqual({
+			expect(
+				await client.getRelease({
+					marketId: 'community',
+					name: release.name,
+					version: release.version,
+					registry: source,
+				}),
+			).toEqual({
 				ok: true,
 				value: { ...release, registry: source },
 			})
 			expect(new URL(String(fetch.mock.calls.at(-1)![0])).searchParams.get('registry')).toBe(source)
 			fetch.mockResolvedValueOnce(Response.json(release))
 			expect(
-				await client.release('community', release.name, release.version, source),
-			).toMatchObject({ ok: false, error: { code: 'INVALID_RESPONSE' } })
+				await client.getRelease({
+					marketId: 'community',
+					name: release.name,
+					version: release.version,
+					registry: source,
+				}),
+			).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
 			fetch.mockResolvedValueOnce(
 				Response.json({ packages: [{ ...summary, registry: release.registry }], nextCursor: null }),
 			)
-			expect(await client.packages('community', { registries: [source] })).toMatchObject({
+			expect(await client.listPackages('community', { registries: [source] })).toMatchObject({
 				ok: false,
-				error: { code: 'INVALID_RESPONSE' },
+				error: { code: 'invalid_response' },
 			})
 			fetch.mockResolvedValueOnce(
 				Response.json({ releases: [], nextCursor: null, coverage: 'indexed-only' }),
 			)
-			expect(await client.releases('community', release.name, { registry: source })).toMatchObject({
+			expect(
+				await client.listReleases('community', release.name, { registry: source }),
+			).toMatchObject({
 				ok: true,
 			})
 			expect(new URL(String(fetch.mock.calls.at(-1)![0])).searchParams.get('registry')).toBe(source)
@@ -234,13 +272,18 @@ describe('PackageMarketClient', () => {
 				'https://registry.example#fragment',
 			]) {
 				expect(
-					await client.release('community', release.name, release.version, source),
-				).toMatchObject({ ok: false, error: { code: 'INVALID_QUERY' } })
+					await client.getRelease({
+						marketId: 'community',
+						name: release.name,
+						version: release.version,
+						registry: source,
+					}),
+				).toMatchObject({ ok: false, error: { code: 'invalid_query' } })
 			}
 			for (const query of [{ query: 'x'.repeat(101) }, { limit: 51 }]) {
-				expect(await client.packages('community', query)).toMatchObject({
+				expect(await client.listPackages('community', query)).toMatchObject({
 					ok: false,
-					error: { code: 'INVALID_QUERY' },
+					error: { code: 'invalid_query' },
 				})
 			}
 			expect(fetch).not.toHaveBeenCalled()
@@ -275,7 +318,9 @@ describe('PackageMarketClient', () => {
 		const client = new PackageMarketClient(market)
 		try {
 			fetch.mockResolvedValueOnce(Response.json(detail))
-			expect(await client.package('community', detail.name, source)).toEqual({
+			expect(
+				await client.getPackage({ marketId: 'community', name: detail.name, registry: source }),
+			).toEqual({
 				ok: true,
 				value: detail,
 			})
@@ -294,14 +339,16 @@ describe('PackageMarketClient', () => {
 				},
 			]) {
 				fetch.mockResolvedValueOnce(Response.json({ ...detail, ...different }))
-				expect(await client.package('community', detail.name, source)).toMatchObject({
+				expect(
+					await client.getPackage({ marketId: 'community', name: detail.name, registry: source }),
+				).toMatchObject({
 					ok: false,
-					error: { code: 'INVALID_RESPONSE' },
+					error: { code: 'invalid_response' },
 				})
 			}
 			const publicDetail: MarketPackageDetail = { ...detail, registry: release.registry }
 			fetch.mockResolvedValueOnce(Response.json(publicDetail))
-			expect(await client.package('community', detail.name)).toEqual({
+			expect(await client.getPackage({ marketId: 'community', name: detail.name })).toEqual({
 				ok: true,
 				value: publicDetail,
 			})
@@ -329,7 +376,7 @@ describe('PackageMarketClient', () => {
 					coverage: 'indexed-only',
 				}),
 			)
-			const first = await client.releases('community', release.name, { limit: 1 })
+			const first = await client.listReleases('community', release.name, { limit: 1 })
 			expect(first).toEqual({
 				ok: true,
 				value: {
@@ -343,7 +390,7 @@ describe('PackageMarketClient', () => {
 				Response.json({ releases: [], nextCursor: null, coverage: 'indexed-only' }),
 			)
 			expect(
-				await client.releases('community', release.name, {
+				await client.listReleases('community', release.name, {
 					cursor: first.value.nextCursor!,
 					limit: 1,
 				}),
@@ -361,13 +408,13 @@ describe('PackageMarketClient', () => {
 		const fetch = vi.spyOn(globalThis, 'fetch')
 		const client = new PackageMarketClient(market)
 		try {
-			expect(await client.releases('community', '../invalid', { limit: 1 })).toMatchObject({
+			expect(await client.listReleases('community', '../invalid', { limit: 1 })).toMatchObject({
 				ok: false,
-				error: { code: 'INVALID_QUERY' },
+				error: { code: 'invalid_query' },
 			})
-			expect(await client.releases('community', release.name, { limit: 0 })).toMatchObject({
+			expect(await client.listReleases('community', release.name, { limit: 0 })).toMatchObject({
 				ok: false,
-				error: { code: 'INVALID_QUERY' },
+				error: { code: 'invalid_query' },
 			})
 			expect(fetch).not.toHaveBeenCalled()
 			const invalidPages: Record<string, unknown>[] = [
@@ -385,15 +432,15 @@ describe('PackageMarketClient', () => {
 			]
 			for (const page of invalidPages) {
 				fetch.mockResolvedValueOnce(Response.json(page))
-				expect(await client.releases('community', release.name)).toMatchObject({
+				expect(await client.listReleases('community', release.name)).toMatchObject({
 					ok: false,
-					error: { code: 'INVALID_RESPONSE' },
+					error: { code: 'invalid_response' },
 				})
 			}
 			fetch.mockResolvedValueOnce(new Response(null, { status: 503 }))
-			expect(await client.releases('community', release.name)).toMatchObject({
+			expect(await client.listReleases('community', release.name)).toMatchObject({
 				ok: false,
-				error: { code: 'MARKET_UNAVAILABLE' },
+				error: { code: 'market_unavailable' },
 			})
 		} finally {
 			client.close()
@@ -415,10 +462,10 @@ describe('PackageMarketClient', () => {
 				}),
 		)
 		const client = new PackageMarketClient(market)
-		const reading = client.packages('community')
+		const reading = client.listPackages('community')
 		await ready
 		client.close()
 		await expect(reading).rejects.toThrow('closed')
-		await expect(client.packages('community')).rejects.toThrow('closed')
+		await expect(client.listPackages('community')).rejects.toThrow('closed')
 	})
 })

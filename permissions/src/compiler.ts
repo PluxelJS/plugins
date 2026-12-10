@@ -1,13 +1,12 @@
+import type { Perm } from '@pluxel/services/permissions'
 import type { PermissionCatalog } from './catalog.ts'
 import { addWord, compactMask, EMPTY_MASK, mergeMasks, type CompactMask } from './compact-mask.ts'
-import type { PermissionEffect } from './contracts.ts'
 import {
 	compileSelector,
 	matchesScope,
 	storedSelector,
 	type ContextValues,
 	type ScopeTerm,
-	type ScopeValue,
 } from './scope.ts'
 
 export const MAX_OWNER_ROWS = 2_000
@@ -16,7 +15,7 @@ export const MAX_OWNER_BYTES = 2 * 1024 * 1024
 export interface GrantFact {
 	readonly definitionKey: string
 	readonly pattern: string
-	readonly effect: PermissionEffect
+	readonly effect: Perm.ActionEffect
 	readonly selectorJson: string
 	readonly expiresAt: number | null
 }
@@ -27,8 +26,8 @@ export interface MembershipFact {
 	readonly expiresAt: number | null
 }
 
-type IndexMap<T> = Map<number, Map<ScopeValue, T>>
-type ScopePostings<T> = Readonly<Record<number, ReadonlyMap<ScopeValue, T> | undefined>>
+type IndexMap<T> = Map<number, Map<Perm.ScopeValue, T>>
+type ScopePostings<T> = Readonly<Record<number, ReadonlyMap<Perm.ScopeValue, T> | undefined>>
 
 interface Bucket<T> {
 	readonly selector: readonly ScopeTerm[]
@@ -78,7 +77,12 @@ export interface OwnerIndex extends ScopeIndex<CompactMask, CompactMask> {
 	readonly size: number
 }
 
-function addPosting<T>(map: IndexMap<T[]>, ordinal: number, value: ScopeValue, entry: T): void {
+function addPosting<T>(
+	map: IndexMap<T[]>,
+	ordinal: number,
+	value: Perm.ScopeValue,
+	entry: T,
+): void {
 	let byValue = map.get(ordinal)
 	if (!byValue) map.set(ordinal, (byValue = new Map()))
 	const posting = byValue.get(value)
@@ -89,7 +93,7 @@ function addPosting<T>(map: IndexMap<T[]>, ordinal: number, value: ScopeValue, e
 function scopePostings<T>(map: IndexMap<T>): ScopePostings<T> | undefined {
 	if (map.size === 0) return undefined
 	// Numeric properties give direct lookup without reserving space through the highest ordinal.
-	const postings: Record<number, ReadonlyMap<ScopeValue, T>> = Object.create(null)
+	const postings: Record<number, ReadonlyMap<Perm.ScopeValue, T>> = Object.create(null)
 	for (const [ordinal, entries] of map) postings[ordinal] = entries
 	return postings
 }
@@ -178,7 +182,7 @@ export function expiry(value: number | null): number {
 function maskFor(grants: readonly GrantFact[], catalog: PermissionCatalog): CompactMask {
 	const winners = new Map<
 		number,
-		{ word: number; bit: number; score: number; effect: PermissionEffect }
+		{ word: number; bit: number; score: number; effect: Perm.ActionEffect }
 	>()
 	for (const grant of grants) {
 		const score = specificity(grant.pattern)
@@ -265,7 +269,7 @@ export function compileOwner(
 	const masks = new Set<CompactMask>()
 	const scopes = new Set<readonly ScopeTerm[]>()
 	let size = 2048 + referencedRoleIds.size * 96
-	const chargeValue = (value: ScopeValue) => {
+	const chargeValue = (value: Perm.ScopeValue) => {
 		size +=
 			96 +
 			(typeof value === 'string'

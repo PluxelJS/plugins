@@ -1,30 +1,32 @@
-import type { Workbench } from '@pluxel/workbench'
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue, type Workbench } from '@pluxel/workbench'
 import {
 	CommandRejectedError,
 	Commands,
-	commandSpec,
+	defineCommandSpec,
 	definePluginCommands,
 } from '@pluxel/commands/pluxel'
 import { resolve } from 'node:path'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
-import { CONFIG_SCHEMA, BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
 import { readPluginSourceImpact, requirePluginSource } from '@pluxel/host/sources'
 import {
 	packageMutationLimit,
-	type PackageManagerApi,
+	type PackageManagerWorkbenchApi,
 	type LocalPackageLocation,
 	type PackageManagerSnapshot,
-	type PackageInstallConfirmation,
+	type PackageInstallConfirmationResult,
 	type PackageMutationResult,
 	type PackagePreparationResult,
 	type MarketInstallRequest,
 	type MarketCatalogFilters,
+	type MarketPackageLookup,
 	type MarketPackageQuery,
+	type MarketReleaseLookup,
 	type MarketReleaseQuery,
 } from './contracts.ts'
 import { loadPnpmEngine } from './pnpm-engine.ts'
@@ -118,6 +120,15 @@ const mutationInput = Type.Object({
 	}),
 })
 
+export class PackageManagerStoppedError extends Error {
+	override readonly name = 'PackageManagerStoppedError'
+	readonly code = 'package_manager_stopped'
+
+	constructor() {
+		super('PackageManagerPlugin is not running')
+	}
+}
+
 @Plugin({ displayName: 'Package Manager', startTimeoutMs: 120_000 })
 export class PackageManagerPlugin extends BasePlugin {
 	declare static readonly [CONFIG_SCHEMA]: typeof PackageManagerConfig
@@ -173,24 +184,24 @@ export class PackageManagerPlugin extends BasePlugin {
 		return this.requireStore().prepareInstall(specs)
 	}
 
-	confirmInstall(planId: string): Promise<PackageInstallConfirmation> {
+	confirmInstall(planId: string): Promise<PackageInstallConfirmationResult> {
 		return this.requireStore().confirmInstall(planId)
 	}
 
-	marketPackages(marketId: string, query?: MarketPackageQuery) {
-		return this.requireStore().marketPackages(marketId, query)
+	listMarketPackages(marketId: string, query?: MarketPackageQuery) {
+		return this.requireStore().listMarketPackages(marketId, query)
 	}
 
-	marketPackage(marketId: string, name: string, registry?: string) {
-		return this.requireStore().marketPackage(marketId, name, registry)
+	getMarketPackage(input: MarketPackageLookup) {
+		return this.requireStore().getMarketPackage(input)
 	}
 
-	marketRelease(marketId: string, name: string, version: string, registry?: string) {
-		return this.requireStore().marketRelease(marketId, name, version, registry)
+	getMarketRelease(input: MarketReleaseLookup) {
+		return this.requireStore().getMarketRelease(input)
 	}
 
-	marketReleases(marketId: string, name: string, query?: MarketReleaseQuery) {
-		return this.requireStore().marketReleases(marketId, name, query)
+	listMarketReleases(marketId: string, name: string, query?: MarketReleaseQuery) {
+		return this.requireStore().listMarketReleases(marketId, name, query)
 	}
 
 	/** Prepares one dependency graph for the exact releases selected across configured markets.
@@ -218,115 +229,115 @@ export class PackageManagerPlugin extends BasePlugin {
 	}
 
 	private requireStore(): ManagedPackageStore {
-		if (!this.store) throw new Error('PackageManagerPlugin is not running')
+		if (!this.store) throw new PackageManagerStoppedError()
 		return this.store
 	}
 }
 
 export const packageManagerCommands = definePluginCommands(PackageManagerPlugin, {
-	prepare: commandSpec({
+	prepare: defineCommandSpec({
 		description:
 			'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
 		input: mutationInput,
 		output: installPlan,
 	}),
-	confirm: commandSpec({
+	confirm: defineCommandSpec({
 		description: 'Recheck the reviewed Host state and publish the prepared source entries.',
 		input: Type.Object({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
 		output: confirmationReceipt,
 	}),
-	install: commandSpec({
+	install: defineCommandSpec({
 		description: 'Install plugin packages into the managed dynamic source project.',
 		input: mutationInput,
 		output: mutationReceipt,
 	}),
-	remove: commandSpec({
+	remove: defineCommandSpec({
 		description: 'Remove plugin packages from the managed dynamic source project.',
 		input: mutationInput,
 		output: mutationReceipt,
 	}),
 })
 
-class PackageManagerTarget extends RpcTarget implements PackageManagerApi {
+class PackageManagerTarget extends RpcTarget implements PackageManagerWorkbenchApi {
 	constructor(private readonly store: ManagedPackageStore) {
 		super()
 	}
 
 	async searchRegistryDto(query: string, includeAll: boolean) {
 		const result = await this.store.searchRegistry(query, includeAll)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async inspectRegistryDto(spec: string) {
 		const result = await this.store.inspectRegistry(spec)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async localPackageDto(location: LocalPackageLocation) {
 		const result = await this.store.localPackage(location)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async snapshotDto(): Promise<PackageManagerSnapshot> {
 		const result = await this.store.snapshot()
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async installDto(specs: readonly string[]): Promise<PackageMutationResult> {
 		const result = await this.store.install(specs)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async prepareInstallDto(specs: readonly string[]) {
 		const result = await this.store.prepareInstall(specs)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async confirmInstallDto(planId: string) {
 		const result = await this.store.confirmInstall(planId)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
-	async marketPackagesDto(marketId: string, query?: MarketPackageQuery) {
-		const result = await this.store.marketPackages(marketId, query)
-		assertWorkbenchDto(result)
+	async listMarketPackagesDto(marketId: string, query?: MarketPackageQuery) {
+		const result = await this.store.listMarketPackages(marketId, query)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async marketFacetsDto(marketId: string, filters?: MarketCatalogFilters) {
 		const result = await this.store.marketFacets(marketId, filters)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
-	async marketPackageDto(marketId: string, name: string, registry?: string) {
-		const result = await this.store.marketPackage(marketId, name, registry)
-		assertWorkbenchDto(result)
+	async getMarketPackageDto(input: MarketPackageLookup) {
+		const result = await this.store.getMarketPackage(input)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
-	async marketReleaseDto(marketId: string, name: string, version: string, registry?: string) {
-		const result = await this.store.marketRelease(marketId, name, version, registry)
-		assertWorkbenchDto(result)
+	async getMarketReleaseDto(input: MarketReleaseLookup) {
+		const result = await this.store.getMarketRelease(input)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
-	async marketReleasesDto(marketId: string, name: string, query?: MarketReleaseQuery) {
-		const result = await this.store.marketReleases(marketId, name, query)
-		assertWorkbenchDto(result)
+	async listMarketReleasesDto(marketId: string, name: string, query?: MarketReleaseQuery) {
+		const result = await this.store.listMarketReleases(marketId, name, query)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async prepareMarketInstallDto(requests: readonly MarketInstallRequest[]) {
 		const result = await this.store.prepareMarketInstall(requests)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
@@ -337,16 +348,15 @@ class PackageManagerTarget extends RpcTarget implements PackageManagerApi {
 		if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
 			throw new TypeError('Package removal requires the reviewed installation revision')
 		const result = await this.store.remove(names, expectedRevision)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 }
 
 export type {
 	ManagedPackage,
-	PackageManagerApi,
 	PackageManagerSnapshot,
-	PackageInstallConfirmation,
+	PackageInstallConfirmationResult,
 	PackageMutationFailure,
 	PackageMutationResult,
 	PackageMarket,
@@ -355,11 +365,14 @@ export type {
 	PackagePreparationResult,
 	MarketInstallRequest,
 	MarketCatalogFilters,
+	MarketCatalogFacets,
+	MarketPackageLookup,
 	MarketPackageQuery,
 	MarketPackageSummary,
 	MarketPackagePage,
 	MarketPackageDetail,
 	MarketRelease,
+	MarketReleaseLookup,
 	MarketReleasePage,
 	MarketReleaseQuery,
 	MarketReadResult,

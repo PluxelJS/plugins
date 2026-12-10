@@ -12,7 +12,7 @@ export type TypstSvgWorkerOutput =
 	| { readonly ok: true; readonly data: Uint8Array }
 	| {
 			readonly ok: false
-			readonly code: 'COMPILE_FAILED' | 'LIMIT_EXCEEDED'
+			readonly code: 'compile_failed' | 'limit_exceeded'
 			readonly diagnostics: readonly TypstDiagnostic[]
 	  }
 
@@ -49,13 +49,13 @@ export default function renderTypstSvg(input: TypstSvgWorkerInput): TypstSvgWork
 							message: diagnostic.message.slice(0, 4096),
 						}))
 				: []
-			return { ok: false, code: 'COMPILE_FAILED', diagnostics }
+			return { ok: false, code: 'compile_failed', diagnostics }
 		}
 		const svg = compiler.plainSvg(document)
 		if (Buffer.byteLength(svg, 'utf8') > input.maxOutputBytes)
 			return {
 				ok: false,
-				code: 'LIMIT_EXCEEDED',
+				code: 'limit_exceeded',
 				diagnostics: [{ severity: 'error', message: 'Typst SVG exceeds the output byte limit' }],
 			}
 		return { ok: true, data: new Uint8Array(Buffer.from(svg, 'utf8')) }

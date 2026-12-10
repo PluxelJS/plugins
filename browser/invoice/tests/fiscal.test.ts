@@ -39,7 +39,7 @@ async function setup(initialConfig: { timeoutMs?: number; maxConcurrent?: number
 		})
 		return { host, browser, consumer: host.require(Consumer.nodeAddress()) }
 	} catch (error) {
-		await host.dispose()
+		await host.close()
 		throw error
 	}
 }
@@ -248,7 +248,7 @@ describe('InvoicePlugin through real host and DOM-backed external browser fixtur
 			},
 		})
 		await entered.promise
-		await expect(consumer.verify()).rejects.toMatchObject({ code: 'BUSY' })
+		await expect(consumer.verify()).rejects.toMatchObject({ code: 'busy' })
 		await expect(
 			host.require(InvoicePlugin.nodeAddress()).verify({
 				kind: 'digital-tax',
@@ -256,7 +256,7 @@ describe('InvoicePlugin through real host and DOM-backed external browser fixtur
 				issueDate: '2026-10-14',
 				totalIncludingTax: '100.50',
 			}),
-		).rejects.toMatchObject({ code: 'BUSY' })
+		).rejects.toMatchObject({ code: 'busy' })
 		const reason = new Error('Requested cancellation')
 		// Attach the expected rejection before triggering cancellation.
 		const outcome = pending.then(
@@ -280,7 +280,7 @@ describe('InvoicePlugin through real host and DOM-backed external browser fixtur
 					await new Promise(() => {})
 				},
 			}),
-		).rejects.toMatchObject({ code: 'TIMEOUT' })
+		).rejects.toMatchObject({ code: 'timeout' })
 		expect(browser.contexts[0].closed).toBe(true)
 	})
 
@@ -303,7 +303,7 @@ describe('InvoicePlugin through real host and DOM-backed external browser fixtur
 			)
 			await entered.promise
 			await host.stop(stopped.nodeAddress())
-			expect(await outcome).toMatchObject({ error: { code: 'NOT_RUNNING' } })
+			expect(await outcome).toMatchObject({ error: { code: 'stopped' } })
 			expect(browser.contexts[0].closed).toBe(true)
 		},
 	)

@@ -95,7 +95,7 @@ let cachedPlatformState: PlatformState | undefined
 export function assertEChartsVersion(): void {
 	if (!echarts.version.startsWith('6.')) {
 		throw new EChartsError(
-			'RENDER_FAILED',
+			'render_failed',
 			`@pluxel/plugin-echarts requires Apache ECharts 6.x; found ${echarts.version}`,
 		)
 	}
@@ -157,7 +157,7 @@ export async function renderECharts(
 		})
 		if (data.byteLength > input.maxOutputBytes) {
 			throw new EChartsError(
-				'OUTPUT_TOO_LARGE',
+				'output_too_large',
 				`ECharts output is ${data.byteLength} bytes; the configured limit is ${input.maxOutputBytes}`,
 			)
 		}
@@ -171,7 +171,7 @@ export async function renderECharts(
 	} catch (cause) {
 		if (cause instanceof EChartsError) throw cause
 		if (renderSignal.aborted) throw abortReason(renderSignal)
-		throw new EChartsError('RENDER_FAILED', 'Apache ECharts server rendering failed', { cause })
+		throw new EChartsError('render_failed', 'Apache ECharts server rendering failed', { cause })
 	} finally {
 		renderController.abort(new DOMException('ECharts render scope settled', 'AbortError'))
 		signal.removeEventListener('abort', forwardAbort)
@@ -194,7 +194,7 @@ function getPlatformState(): PlatformState {
 			!Number.isSafeInteger((existing as Partial<PlatformState>).nextRenderId)
 		) {
 			throw new EChartsError(
-				'RENDER_FAILED',
+				'render_failed',
 				'Process-global @pluxel/plugin-echarts platform state is incompatible',
 			)
 		}
@@ -245,7 +245,7 @@ function requireRenderScope(): RenderScope {
 	]?.storage.getStore()
 	if (!scope) {
 		throw new EChartsError(
-			'RENDER_FAILED',
+			'render_failed',
 			'ECharts platform resources are only available inside renderECharts()',
 		)
 	}
@@ -280,12 +280,12 @@ async function loadPlatformImage(
 			}
 		}
 		if (cause instanceof EChartsError) throw cause
-		if (hasErrorCode(cause, 'DECODE_BUSY')) {
-			throw new EChartsError('RENDER_BUSY', 'Canvas worker image decode queue is full', {
+		if (hasErrorCode(cause, 'decode_busy')) {
+			throw new EChartsError('render_busy', 'Canvas worker image decode queue is full', {
 				cause,
 			})
 		}
-		throw new EChartsError('IMAGE_LOAD_FAILED', 'ECharts image loading failed', { cause })
+		throw new EChartsError('image_load_failed', 'ECharts image loading failed', { cause })
 	}
 }
 
@@ -296,7 +296,7 @@ async function flushWithImages(chart: EChartsType, scope: RenderScope): Promise<
 		if (scope.pendingImages.size === 0) return
 		await waitForSignal(Promise.all(scope.pendingImages), scope.signal)
 	}
-	throw new EChartsError('RENDER_FAILED', 'ECharts image loading did not settle after 100 passes')
+	throw new EChartsError('render_failed', 'ECharts image loading did not settle after 100 passes')
 }
 
 function rewriteDataUrlsInPlace(option: EChartsOption, scope: RenderScope): EChartsOption {
@@ -345,14 +345,14 @@ function registerImageSource(scope: RenderScope, source: string): string {
 	if (existing) return existing
 	if (imageKeys.size >= scope.maxImages) {
 		throw new EChartsError(
-			'IMAGE_SOURCE_TOO_LARGE',
+			'image_source_too_large',
 			`ECharts render exceeds the configured ${scope.maxImages} distinct image source limit`,
 		)
 	}
 	const bytes = decodeDataUrl(source, scope.maxDataUrlBytes)
 	if (bytes.byteLength > scope.maxTotalImageBytes - scope.imageBytes) {
 		throw new EChartsError(
-			'IMAGE_SOURCE_TOO_LARGE',
+			'image_source_too_large',
 			`ECharts image sources exceed the configured ${scope.maxTotalImageBytes} aggregate byte limit`,
 		)
 	}
@@ -372,7 +372,7 @@ function resolveImageSource(scope: RenderScope, source: string): Uint8Array {
 		return scope.imageSources!.get(key)!
 	}
 	throw new EChartsError(
-		'UNSUPPORTED_IMAGE_SOURCE',
+		'unsupported_image_source',
 		'ECharts server rendering accepts data URL strings; fetch remote images before render()',
 	)
 }
@@ -380,11 +380,11 @@ function resolveImageSource(scope: RenderScope, source: string): Uint8Array {
 function recordDecodedImage(scope: RenderScope, image: RenderImage): void {
 	const pixels = image.width * image.height
 	if (!Number.isSafeInteger(pixels) || pixels <= 0) {
-		throw new EChartsError('IMAGE_LOAD_FAILED', 'Decoded ECharts image dimensions are invalid')
+		throw new EChartsError('image_load_failed', 'Decoded ECharts image dimensions are invalid')
 	}
 	if (pixels > scope.maxTotalImagePixels - scope.imagePixels) {
 		throw new EChartsError(
-			'IMAGE_SOURCE_TOO_LARGE',
+			'image_source_too_large',
 			`Decoded ECharts images exceed the configured ${scope.maxTotalImagePixels} aggregate pixel limit`,
 		)
 	}
@@ -398,13 +398,13 @@ function hasErrorCode(value: unknown, code: string): boolean {
 function decodeDataUrl(source: string, maxBytes: number): Uint8Array {
 	if (source.length > maxBytes * 4 + 4_096) {
 		throw new EChartsError(
-			'IMAGE_SOURCE_TOO_LARGE',
+			'image_source_too_large',
 			`Image data URL exceeds the configured ${maxBytes} byte limit`,
 		)
 	}
 	const comma = source.indexOf(',')
 	if (!source.startsWith('data:') || comma < 5) {
-		throw new EChartsError('INVALID_IMAGE_SOURCE', 'Image source is not a valid data URL')
+		throw new EChartsError('invalid_image_source', 'Image source is not a valid data URL')
 	}
 	const metadata = source.slice(5, comma)
 	const payload = source.slice(comma + 1)
@@ -423,14 +423,14 @@ function decodeDataUrl(source: string, maxBytes: number): Uint8Array {
 			bytes = decodePercentEncodedBytes(payload)
 		}
 	} catch (cause) {
-		throw new EChartsError('INVALID_IMAGE_SOURCE', 'Image data URL payload is invalid', { cause })
+		throw new EChartsError('invalid_image_source', 'Image data URL payload is invalid', { cause })
 	}
 	if (bytes.byteLength <= 0) {
-		throw new EChartsError('INVALID_IMAGE_SOURCE', 'Image data URL payload is empty')
+		throw new EChartsError('invalid_image_source', 'Image data URL payload is empty')
 	}
 	if (bytes.byteLength > maxBytes) {
 		throw new EChartsError(
-			'IMAGE_SOURCE_TOO_LARGE',
+			'image_source_too_large',
 			`Image data URL decodes to ${bytes.byteLength} bytes; the configured limit is ${maxBytes}`,
 		)
 	}

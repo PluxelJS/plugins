@@ -9,7 +9,7 @@ import type {
 	MarketPackageDetail,
 	MarketRelease,
 	MarketReadResult,
-	PackageInstallConfirmation,
+	PackageInstallConfirmationResult,
 	PackageInstallPlan,
 	PackageManagerSnapshot,
 } from '../src/contracts.ts'
@@ -47,7 +47,7 @@ const state = vi.hoisted(() => {
 		preparation: mutation(),
 		confirmation: {
 			...mutation(),
-			mutateAsync: vi.fn(async (): Promise<PackageInstallConfirmation> => ({
+			mutateAsync: vi.fn(async (): Promise<PackageInstallConfirmationResult> => ({
 				ok: true,
 				succeeded: [],
 				failed: [],
@@ -444,7 +444,7 @@ it('keeps direct installation available without a market and confirms the review
 		data: {
 			ok: false,
 			succeeded: [],
-			failed: [{ input: '', code: 'INVALID_PLAN', message: 'Host changed. Prepare a new review.' }],
+			failed: [{ input: '', code: 'invalid_plan', message: 'Host changed. Prepare a new review.' }],
 			published: [],
 			withdrawn: [],
 		},
@@ -463,10 +463,10 @@ it('distinguishes completed requests from published and withdrawn entries in con
 	state.confirmation.data = {
 		ok: false,
 		succeeded: ['alpha'],
-		failed: [{ input: 'beta', code: 'INSTALL_FAILED', message: 'Withdrawal failed.' }],
+		failed: [{ input: 'beta', code: 'install_failed', message: 'Withdrawal failed.' }],
 		published: ['alpha'],
 		withdrawn: [],
-	} satisfies PackageInstallConfirmation
+	} satisfies PackageInstallConfirmationResult
 	await render()
 	const receipt = () => container.querySelector('[role="alert"]')!.textContent
 	expect(receipt()).toContain('Completed requests: alpha')
@@ -479,7 +479,7 @@ it('distinguishes completed requests from published and withdrawn entries in con
 		failed: [],
 		published: [],
 		withdrawn: ['beta'],
-	} satisfies PackageInstallConfirmation
+	} satisfies PackageInstallConfirmationResult
 	await render()
 	expect(receipt()).toContain('Completed requests: alpha')
 	expect(receipt()).toContain('Withdrawn: beta')
@@ -504,7 +504,7 @@ it('loads markets only when opened and keeps a market failure separate from dire
 	}
 	state.packages.data = {
 		ok: false,
-		error: { code: 'MARKET_UNAVAILABLE', message: 'Market request failed.' },
+		error: { code: 'market_unavailable', message: 'Market request failed.' },
 	}
 	await render()
 	expect(state.packagesInput).not.toHaveBeenCalled()
@@ -859,7 +859,7 @@ it('browses indexed version pages without a latest tag and resets the selected r
 	}
 	state.release.data = {
 		ok: false,
-		error: { code: 'MARKET_UNAVAILABLE', message: 'Release is no longer available.' },
+		error: { code: 'market_unavailable', message: 'Release is no longer available.' },
 	}
 	await render()
 	await click('Marketplace')
@@ -1161,7 +1161,7 @@ it('reflects the managed snapshot and reviews a checked exact update in the dedi
 	}
 	state.release.data = {
 		ok: false,
-		error: { code: 'MARKET_UNAVAILABLE', message: 'Release not indexed' },
+		error: { code: 'market_unavailable', message: 'Release not indexed' },
 	}
 	await act(() => root.render(createElement(MarketplaceWorkbench)))
 	expect(container.querySelector('input[type="search"]')).not.toBeNull()
@@ -1249,7 +1249,7 @@ it('reflects the managed snapshot and reviews a checked exact update in the dedi
 	state.confirmation.data = {
 		ok: false,
 		succeeded: [],
-		failed: [{ input: 'alpha', code: 'INVALID_PLAN', message: 'Prepare a new review.' }],
+		failed: [{ input: 'alpha', code: 'invalid_plan', message: 'Prepare a new review.' }],
 		published: [],
 		withdrawn: [],
 	}

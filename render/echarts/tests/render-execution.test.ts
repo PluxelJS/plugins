@@ -97,7 +97,7 @@ describe('ECharts render execution settlement', () => {
 		expect(signals.every((signal) => signal.aborted)).toBe(true)
 
 		releaseAbortedDecodes.resolve()
-		await expect(rendering).rejects.toMatchObject({ code: 'IMAGE_LOAD_FAILED' })
+		await expect(rendering).rejects.toMatchObject({ code: 'image_load_failed' })
 		expect(settled).toBe(true)
 		await native.close()
 	})
@@ -112,7 +112,7 @@ describe('ECharts render execution settlement', () => {
 				await releaseClose.promise
 			},
 			createCanvas() {
-				throw new CanvasError('NOT_RUNNING', 'controlled render failure')
+				throw new CanvasError('stopped', 'controlled render failure')
 			},
 			createSvgCanvas() {
 				throw new Error('unused')
@@ -145,7 +145,7 @@ describe('ECharts render execution settlement', () => {
 		releaseClose.resolve()
 		await expect(handling).resolves.toMatchObject({
 			ok: false,
-			error: { code: 'RENDER_FAILED' },
+			error: { code: 'render_failed' },
 		})
 	})
 })

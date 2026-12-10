@@ -49,19 +49,19 @@ export class CanvasTextLayoutController {
 	): PreparedRichInline {
 		if (!Array.isArray(items) || items.length > snapshot.textLimits.maxRichTextItems) {
 			throw new CanvasError(
-				'TEXT_TOO_LARGE',
+				'text_too_large',
 				`Rich text item count exceeds the configured limit of ${snapshot.textLimits.maxRichTextItems}`,
 			)
 		}
 		let characters = 0
 		const normalized = items.map((item, index) => {
 			if (!item || typeof item !== 'object' || typeof item.text !== 'string') {
-				throw new CanvasError('INVALID_TEXT', `Rich text item ${index} requires text`)
+				throw new CanvasError('invalid_text', `Rich text item ${index} requires text`)
 			}
 			characters += item.text.length
 			if (!Number.isSafeInteger(characters) || characters > snapshot.textLimits.maxTextCharacters) {
 				throw new CanvasError(
-					'TEXT_TOO_LARGE',
+					'text_too_large',
 					`Rich text exceeds the configured ${snapshot.textLimits.maxTextCharacters} character limit`,
 				)
 			}
@@ -75,7 +75,7 @@ export class CanvasTextLayoutController {
 				`Rich text item ${index} extraWidth`,
 			)
 			if (item.break !== undefined && item.break !== 'normal' && item.break !== 'never') {
-				throw new CanvasError('INVALID_TEXT', `Rich text item ${index} break mode is invalid`)
+				throw new CanvasError('invalid_text', `Rich text item ${index} break mode is invalid`)
 			}
 			return {
 				text: item.text,
@@ -108,7 +108,7 @@ export class CanvasTextLayoutController {
 			if (!clearAfter) this.cache.characters += characters
 			return result
 		} catch (cause) {
-			throw new CanvasError('INVALID_TEXT', 'Pretext could not prepare the supplied text', {
+			throw new CanvasError('invalid_text', 'Pretext could not prepare the supplied text', {
 				cause,
 			})
 		} finally {
@@ -134,7 +134,7 @@ function ensurePretextServerCanvas(): void {
 			return
 		} catch (cause) {
 			throw new CanvasError(
-				'TEXT_LAYOUT_UNAVAILABLE',
+				'text_layout_unavailable',
 				'Pretext cannot use the host OffscreenCanvas implementation',
 				{ cause },
 			)
@@ -146,7 +146,7 @@ function ensurePretextServerCanvas(): void {
 		constructor(width: number, height: number) {
 			if (width !== 1 || height !== 1) {
 				throw new CanvasError(
-					'TEXT_LAYOUT_UNAVAILABLE',
+					'text_layout_unavailable',
 					'Pretext requested an unexpected measurement canvas size',
 				)
 			}
@@ -169,7 +169,7 @@ function ensurePretextServerCanvas(): void {
 	} catch (cause) {
 		throw cause instanceof CanvasError
 			? cause
-			: new CanvasError('TEXT_LAYOUT_UNAVAILABLE', 'Cannot initialize Pretext on server Canvas', {
+			: new CanvasError('text_layout_unavailable', 'Cannot initialize Pretext on server Canvas', {
 					cause,
 				})
 	} finally {
@@ -187,11 +187,11 @@ function normalizeTextInput(
 	options: CanvasTextPreparationOptions
 }> {
 	if (!input || typeof input !== 'object' || typeof input.text !== 'string') {
-		throw new CanvasError('INVALID_TEXT', 'Text preparation requires a text string')
+		throw new CanvasError('invalid_text', 'Text preparation requires a text string')
 	}
 	if (input.text.length > snapshot.textLimits.maxTextCharacters) {
 		throw new CanvasError(
-			'TEXT_TOO_LARGE',
+			'text_too_large',
 			`Text has ${input.text.length} characters; the configured limit is ${snapshot.textLimits.maxTextCharacters}`,
 		)
 	}
@@ -200,14 +200,14 @@ function normalizeTextInput(
 		input.whiteSpace !== 'normal' &&
 		input.whiteSpace !== 'pre-wrap'
 	) {
-		throw new CanvasError('INVALID_TEXT', 'whiteSpace must be normal or pre-wrap')
+		throw new CanvasError('invalid_text', 'whiteSpace must be normal or pre-wrap')
 	}
 	if (
 		input.wordBreak !== undefined &&
 		input.wordBreak !== 'normal' &&
 		input.wordBreak !== 'keep-all'
 	) {
-		throw new CanvasError('INVALID_TEXT', 'wordBreak must be normal or keep-all')
+		throw new CanvasError('invalid_text', 'wordBreak must be normal or keep-all')
 	}
 	const letterSpacing = normalizeFiniteNumber(input.letterSpacing, 'letterSpacing')
 	return Object.freeze({
@@ -224,20 +224,20 @@ function normalizeTextInput(
 function normalizeFont(input: CanvasTextFontInput, snapshot: CanvasWorkerSnapshot): string {
 	if (input.font !== undefined) {
 		if (typeof input.font !== 'string') {
-			throw new CanvasError('INVALID_TEXT', 'font must be Canvas font shorthand text')
+			throw new CanvasError('invalid_text', 'font must be Canvas font shorthand text')
 		}
 		const font = input.font.trim()
 		if (!font || font.length > 512 || hasControlCharacters(font)) {
-			throw new CanvasError('INVALID_TEXT', 'font shorthand is empty or invalid')
+			throw new CanvasError('invalid_text', 'font shorthand is empty or invalid')
 		}
 		if (input.fontSize !== undefined) {
-			throw new CanvasError('INVALID_TEXT', 'font and fontSize are mutually exclusive')
+			throw new CanvasError('invalid_text', 'font and fontSize are mutually exclusive')
 		}
 		return font
 	}
 	const fontSize = input.fontSize ?? 16
 	if (!Number.isFinite(fontSize) || fontSize <= 0 || fontSize > 4_096) {
-		throw new CanvasError('INVALID_TEXT', 'fontSize must be greater than 0 and at most 4096')
+		throw new CanvasError('invalid_text', 'fontSize must be greater than 0 and at most 4096')
 	}
 	return `${fontSize}px ${snapshot.font.cssFamily}`
 }
@@ -245,7 +245,7 @@ function normalizeFont(input: CanvasTextFontInput, snapshot: CanvasWorkerSnapsho
 function normalizeFiniteNumber(value: unknown, label: string): number | undefined {
 	if (value === undefined) return undefined
 	if (typeof value !== 'number' || !Number.isFinite(value)) {
-		throw new CanvasError('INVALID_TEXT', `${label} must be a finite number`)
+		throw new CanvasError('invalid_text', `${label} must be a finite number`)
 	}
 	return value
 }

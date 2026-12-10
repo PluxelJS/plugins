@@ -40,7 +40,7 @@ export class PageTitlePlugin extends BasePlugin {
 `connectTimeoutMs` 默认为 30 秒；保存配置或更换 Vault 记录后需要显式重启插件。
 初始化连接失败会产生不含 endpoint / header / 原始 cause 的生命周期错误。
 
-连接断开后，新调用抛出 `PlaywrightNotRunningError`；插件不会隐式重连。
+连接断开后，新调用抛出 `PlaywrightStoppedError`；插件不会隐式重连。
 原生 context 是受信任的同进程 SDK 句柄，并非权限沙箱。不要通过 `context.browser()` 操作其它 context 或关闭共享连接。
 
 Playwright 的 `newContext()` 和 `context.close()` 没有 AbortSignal；取消能立即结束调用方等待，但无法撤销已发送的浏览器请求。

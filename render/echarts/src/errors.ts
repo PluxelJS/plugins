@@ -1,23 +1,23 @@
 export type EChartsErrorCode =
-	| 'NOT_RUNNING'
-	| 'INVALID_INPUT'
-	| 'OPTION_TOO_LARGE'
-	| 'INVALID_THEME'
-	| 'THEME_TOO_LARGE'
-	| 'THEME_LIMIT_EXCEEDED'
-	| 'THEME_CONFLICT'
-	| 'THEME_NOT_FOUND'
-	| 'INVALID_IMAGE_SOURCE'
-	| 'IMAGE_SOURCE_TOO_LARGE'
-	| 'UNSUPPORTED_IMAGE_SOURCE'
-	| 'IMAGE_LOAD_FAILED'
-	| 'WORKER_INPUT_UNSUPPORTED'
-	| 'OUTPUT_TOO_LARGE'
-	| 'RENDER_BUSY'
-	| 'RENDER_FAILED'
+	| 'stopped'
+	| 'invalid_input'
+	| 'option_too_large'
+	| 'invalid_theme'
+	| 'theme_too_large'
+	| 'theme_limit_exceeded'
+	| 'theme_conflict'
+	| 'theme_not_found'
+	| 'invalid_image_source'
+	| 'image_source_too_large'
+	| 'unsupported_image_source'
+	| 'image_load_failed'
+	| 'worker_input_unsupported'
+	| 'output_too_large'
+	| 'render_busy'
+	| 'render_failed'
 
 export class EChartsError extends Error {
-	override readonly name = 'EChartsError'
+	override readonly name: string = 'EChartsError'
 
 	constructor(
 		readonly code: EChartsErrorCode,
@@ -25,5 +25,13 @@ export class EChartsError extends Error {
 		options?: ErrorOptions,
 	) {
 		super(message, options)
+	}
+}
+
+export class EChartsStoppedError extends EChartsError {
+	override readonly name = 'EChartsStoppedError'
+
+	constructor(message: string, options?: ErrorOptions) {
+		super('stopped', message, options)
 	}
 }

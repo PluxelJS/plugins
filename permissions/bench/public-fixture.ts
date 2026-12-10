@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { allOf, createContext, definePerm, Perm, permissions } from '@pluxel/services/permissions'
+import {
+	allOfScopes,
+	createPermContext,
+	definePluginPermissions,
+	Perm,
+	permissions,
+} from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { BASE_ROLE_ID, Permissions } from '@pluxel/plugin-permissions'
+import { BASE_ROLE_ID, PermissionsPlugin } from '@pluxel/plugin-permissions'
 
 @Plugin()
 class Reports extends BasePlugin {
@@ -38,7 +44,7 @@ class ReportReader extends BasePlugin {
 	}
 }
 
-const reportPerms = definePerm.plugin(Reports, {
+const reportPerms = definePluginPermissions(Reports, {
 	scopes: {
 		guild: { type: BigInt },
 		project: { type: String },
@@ -59,7 +65,7 @@ export async function createPublicFixture() {
 		await createTestHost({ services: [sqlite(libsql({ directory: dir.path })), permissions()] }),
 	)
 	const [manager, reports, reader] = await host.start([
-		Permissions.nodeAddress(),
+		PermissionsPlugin.nodeAddress(),
 		Reports.nodeAddress(),
 		ReportReader.nodeAddress(),
 	])
@@ -67,20 +73,22 @@ export async function createPublicFixture() {
 	const scopes = [guild.of(17n), project.of('A')]
 	const staticAction = reportPerms.actions['report.0']
 	const context = (subjectKey: string, signal?: AbortSignal) =>
-		createContext(subjectKey, { scopes, signal })
+		createPermContext(subjectKey, { scopes, signal })
 	const known = context('member:known', new AbortController().signal)
 	const addresses = reports.actions.map(({ definition, action }) => ({ definition, action }))
 	const grant = await manager.setGrant({
 		expectedRevision: 0,
 		owner: { kind: 'role', roleId: BASE_ROLE_ID },
 		target: { definition: Reports.address(), pattern: 'report.*' },
-		selector: allOf(guild.eq(17n), project.eq('A')),
+		selector: allOfScopes(guild.eq(17n), project.eq('A')),
 		effect: 'allow',
 	})
 	if (grant.isErr()) throw new Error(grant.error.message)
 	for (const scope of scopes) {
 		assert.equal(
-			await reports.can(createContext(known.subjectKey, { scopes: [scope], signal: known.signal })),
+			await reports.can(
+				createPermContext(known.subjectKey, { scopes: [scope], signal: known.signal }),
+			),
 			false,
 		)
 	}

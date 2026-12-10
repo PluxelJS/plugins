@@ -10,9 +10,9 @@ import type { S3mini } from 's3mini'
  */
 export type S3Client = Omit<S3mini, `_${string}`>
 
-export class S3NotRunningError extends Error {
-	override name = 'S3NotRunningError'
-	readonly code = 'S3_NOT_RUNNING'
+export class S3StoppedError extends Error {
+	override readonly name = 'S3StoppedError'
+	readonly code = 's3_stopped'
 
 	constructor() {
 		super('S3 capability belongs to a stopped or replaced provider or consumer.')
@@ -20,8 +20,8 @@ export class S3NotRunningError extends Error {
 }
 
 export class S3BucketNotFoundError extends Error {
-	override name = 'S3BucketNotFoundError'
-	readonly code = 'S3_BUCKET_NOT_FOUND'
+	override readonly name = 'S3BucketNotFoundError'
+	readonly code = 's3_bucket_not_found'
 
 	constructor(readonly bucketId: string) {
 		super(`S3 bucket "${bucketId}" is not configured.`)
@@ -30,8 +30,8 @@ export class S3BucketNotFoundError extends Error {
 
 /** Stable failure for S3 operations that a provider cannot implement without changing semantics. */
 export class S3UnsupportedOperationError extends Error {
-	override name = 'S3UnsupportedOperationError'
-	readonly code = 'S3_UNSUPPORTED_OPERATION'
+	override readonly name = 'S3UnsupportedOperationError'
+	readonly code = 's3_unsupported_operation'
 
 	constructor(readonly operation: string) {
 		super(`The active S3 provider does not support ${operation}.`)

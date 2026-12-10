@@ -48,7 +48,7 @@ it('keeps backend failure distinct from quota denial', async () => {
 	])
 	const messages = host.require(MessagingPlugin.nodeAddress())
 	await expect(messages.send('tenant', 'alice')).rejects.toMatchObject({
-		code: 'RATES_UNAVAILABLE',
+		code: 'rates_unavailable',
 	})
 	expect(messages.deliveredCount()).toBe(0)
 })

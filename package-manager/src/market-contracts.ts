@@ -97,14 +97,16 @@ export type MarketReadResult<T> =
 			ok: false
 			error: Readonly<{
 				code:
-					| 'UNKNOWN_MARKET'
-					| 'INVALID_QUERY'
-					| 'NOT_INDEXED'
-					| 'MARKET_UNAVAILABLE'
-					| 'INVALID_RESPONSE'
+					| 'unknown_market'
+					| 'invalid_query'
+					| 'not_indexed'
+					| 'market_unavailable'
+					| 'invalid_response'
 				message: string
 			}>
 	  }>
 export type MarketPackageIdentity = Readonly<{ registry: string; name: string }>
 export type MarketReleaseIdentity = MarketPackageIdentity & Readonly<{ version: string }>
 export type MarketInstallRequest = MarketReleaseIdentity & Readonly<{ marketId: string }>
+export type MarketPackageLookup = Readonly<{ marketId: string; name: string; registry?: string }>
+export type MarketReleaseLookup = MarketPackageLookup & Readonly<{ version: string }>

@@ -119,7 +119,7 @@ describe('Typst editable body conversion', () => {
 			ok: false,
 			issues: expect.arrayContaining([
 				expect.objectContaining({
-					code: expect.stringMatching(/^(INVALID_TYPST|UNSUPPORTED_SYNTAX)$/),
+					code: expect.stringMatching(/^(invalid_typst|unsupported_syntax)$/),
 					from: expect.any(Number),
 					to: expect.any(Number),
 				}),
@@ -136,7 +136,7 @@ describe('Typst editable body conversion', () => {
 				ok: false,
 				issues: [
 					{
-						code: 'UNSUPPORTED_SYNTAX',
+						code: 'unsupported_syntax',
 						from: encoder.encode(prefix).length,
 						to: encoder.encode(prefix + inner).length,
 						message: 'Links must not be nested',
@@ -161,7 +161,7 @@ describe('Typst editable body conversion', () => {
 			ok: false,
 			issues: [
 				{
-					code: 'INVALID_DOCUMENT',
+					code: 'invalid_document',
 					path: ['content', 0, 'content', 0, 'attrs', 'expression'],
 				},
 			],
@@ -202,7 +202,7 @@ describe('Typst editable body conversion', () => {
 			ok: false,
 			issues: [
 				{
-					code: 'INVALID_DOCUMENT',
+					code: 'invalid_document',
 					path: ['content', 0, 'content', 0, 'marks', 0, 'attrs', 'href'],
 				},
 			],
@@ -220,7 +220,7 @@ describe('Typst editable body conversion', () => {
 		}
 		expect(printTypstDocument({ type: 'doc', content: [paragraph] })).toMatchObject({
 			ok: false,
-			issues: [{ code: 'INVALID_DOCUMENT', path: ['content', 0, 'text'] }],
+			issues: [{ code: 'invalid_document', path: ['content', 0, 'text'] }],
 		})
 		expect(accessed).toBe(false)
 
@@ -233,7 +233,7 @@ describe('Typst editable body conversion', () => {
 		})
 		expect(printTypstDocument({ type: 'doc', content })).toMatchObject({
 			ok: false,
-			issues: [{ code: 'INVALID_DOCUMENT', path: ['content'] }],
+			issues: [{ code: 'invalid_document', path: ['content'] }],
 		})
 		expect(accessed).toBe(false)
 
@@ -241,7 +241,7 @@ describe('Typst editable body conversion', () => {
 		tooMany.length = 1_000_001
 		expect(printTypstDocument({ type: 'doc', content: tooMany })).toMatchObject({
 			ok: false,
-			issues: [{ code: 'INVALID_DOCUMENT', path: ['content'] }],
+			issues: [{ code: 'invalid_document', path: ['content'] }],
 		})
 	})
 
@@ -255,7 +255,7 @@ describe('Typst editable body conversion', () => {
 			ok: false,
 			issues: [
 				{
-					code: 'INVALID_DOCUMENT',
+					code: 'invalid_document',
 					path: ['content', 0, 'attrs', 'source'],
 					message: 'Unknown attribute',
 				},
@@ -275,7 +275,7 @@ describe('Typst editable body conversion', () => {
 			ok: false,
 			issues: [
 				{
-					code: 'INVALID_DOCUMENT',
+					code: 'invalid_document',
 					path: ['content', 0, 'content', 0, 'attrs', 'expression'],
 				},
 			],

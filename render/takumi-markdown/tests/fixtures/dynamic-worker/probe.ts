@@ -35,7 +35,7 @@ export class MarkdownMathProbePlugin extends BasePlugin {
 				width: 64,
 				height: 32,
 			})
-			return Response.json({ code: 'UNEXPECTED_SUCCESS' }, { status: 500 })
+			return Response.json({ code: 'unexpected_success' }, { status: 500 })
 		} catch (error) {
 			return Response.json({
 				code: error instanceof MarkdownError ? error.code : 'UNEXPECTED_ERROR',

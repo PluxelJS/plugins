@@ -21,7 +21,7 @@ describe('source preservation across independently authored scope and trivia', (
 			baseRevision: projection.revision,
 			document,
 		})
-		expect(result).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+		expect(result).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 		expect(project.snapshot().files['main.typ']).toBe(source)
 		expect(project.revision).toBe(0)
 	})
@@ -38,7 +38,7 @@ describe('source preservation across independently authored scope and trivia', (
 				project.edit({ path: projection.path, baseRevision: projection.revision, document }),
 			).toMatchObject({
 				ok: false,
-				issues: [{ code: 'UNSUPPORTED_EDIT' }],
+				issues: [{ code: 'unsupported_edit' }],
 			})
 			expect(project.snapshot().files['main.typ']).toBe(source)
 		},
@@ -116,7 +116,7 @@ describe('source preservation across independently authored scope and trivia', (
 			project.edit({ path: projection.path, baseRevision: projection.revision, document }),
 		).toMatchObject({
 			ok: false,
-			issues: [{ code: 'SYNTAX_ERROR' }],
+			issues: [{ code: 'syntax_error' }],
 		})
 		expect(project.snapshot().files['main.typ']).toBe(source)
 	})

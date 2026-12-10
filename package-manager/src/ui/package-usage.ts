@@ -1,5 +1,5 @@
 import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 
 type PackagePlugin = Readonly<
 	Pick<
@@ -15,7 +15,7 @@ export type PackageUsage = Readonly<{ name: string; plugins: readonly PackagePlu
 /** Group reported nodes by their declared npm identity. A host observation has no installed version. */
 export async function readPackageUsage({
 	management,
-}: Pick<WorkbenchHostFacade, 'management'>): Promise<readonly PackageUsage[] | null> {
+}: Pick<WorkbenchShellFacade, 'management'>): Promise<readonly PackageUsage[] | null> {
 	if (!management) return null
 	const catalog = await management.catalog.snapshot()
 	const packages = new Map<string, PackagePlugin[]>()

@@ -2,13 +2,13 @@ import type { Workbench } from '@pluxel/workbench'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import type { Logger, Meter, Tracer } from '@opentelemetry/api'
 import {
-	CONFIG_SCHEMA,
 	BasePlugin,
-	type EvtChannel,
+	type EventChannel,
 	formatPluginNodeReference,
 	Plugin,
 	defineServiceRef,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { OtelConfig, type OtelSignal } from './config.ts'
 import { safeErrorType } from './diagnostics.ts'
 import type { OtlpExportState } from './otlp.ts'
@@ -20,7 +20,16 @@ const WorkbenchRef = defineServiceRef<Workbench>()
 export { OtelConfig } from './config.ts'
 export type { OtelPluginConfig, OtelSignal } from './config.ts'
 export type { OtelProviders } from './sdk.ts'
-export { OtelWorkbench } from './workbench.ts'
+export type { OtlpExportState } from './otlp.ts'
+
+export class OtelStoppedError extends Error {
+	override readonly name = 'OtelStoppedError'
+	readonly code = 'otel_stopped'
+
+	constructor() {
+		super('Otel is not running')
+	}
+}
 
 const DIAGNOSTIC_LOG_INTERVAL_MS = 60_000
 
@@ -35,7 +44,7 @@ export abstract class Otel extends BasePlugin {
 	private readonly loggers = new WeakMap<object, Logger>()
 	private readonly otlpFailures = new Map<OtelSignal, FailureState>()
 	private readonly otlpStates = new Map<OtelSignal, OtlpExportState>()
-	private workbenchDataChanged?: EvtChannel<[]>
+	private workbenchDataChanged?: EventChannel<[]>
 	private runtime: OtelRuntime | undefined
 	private prometheusPath: string | undefined
 	private prometheusFailureLogAt = Number.NEGATIVE_INFINITY
@@ -120,8 +129,7 @@ export abstract class Otel extends BasePlugin {
 		cache: WeakMap<object, T>,
 		create: (runtime: OtelRuntime, scopeName: string) => T,
 	): T {
-		const runtime = this.runtime
-		if (!runtime) throw new Error('Otel is not running')
+		const runtime = this.requireRuntime()
 		const owner = this.ctx.caller ?? this.ctx
 		const key = owner as object
 		const existing = cache.get(key)
@@ -133,7 +141,7 @@ export abstract class Otel extends BasePlugin {
 
 	private requireRuntime(): OtelRuntime {
 		const runtime = this.runtime
-		if (!runtime) throw new Error('Otel is not running')
+		if (!runtime) throw new OtelStoppedError()
 		return runtime
 	}
 

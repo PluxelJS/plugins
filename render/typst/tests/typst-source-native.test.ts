@@ -432,7 +432,7 @@ it('preserves LaTeX, template reference policy, caption self/mutual refs and rea
 			maxOutputBytes,
 			fontPaths: [fontPath],
 		})
-		expect(failure).toMatchObject({ ok: false, code: 'COMPILE_FAILED' })
+		expect(failure).toMatchObject({ ok: false, code: 'compile_failed' })
 		expect(png(1).equals(firstImage)).toBe(true)
 		expect(() => png(2)).toThrow('Requested Typst revision is no longer available')
 		expect(project.undo().ok).toBe(true)

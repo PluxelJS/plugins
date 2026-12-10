@@ -27,7 +27,7 @@ describe('OIDC authorization start', () => {
 			() => undefined,
 		)
 		const response = await client.start(
-			new Request('https://admin.example/__pluxel/admin-access/oidc/start'),
+			new Request('https://admin.example/__pluxel/management-access/oidc/start'),
 			'/plugins',
 		)
 		const location = new URL(response.headers.get('location')!)
@@ -35,7 +35,7 @@ describe('OIDC authorization start', () => {
 		expect(location.searchParams.get('prompt')).toBe('select_account')
 		expect(location.searchParams.get('client_id')).toBe('pluxel-client')
 		expect(location.searchParams.get('redirect_uri')).toBe(
-			'https://admin.example/__pluxel/admin-access/oidc/callback',
+			'https://admin.example/__pluxel/management-access/oidc/callback',
 		)
 		expect(location.searchParams.get('code_challenge_method')).toBe('S256')
 		expect(location.searchParams.get('code_challenge')).toHaveLength(43)
@@ -45,7 +45,7 @@ describe('OIDC authorization start', () => {
 		expect(response.headers.get('set-cookie')).toContain('SameSite=Lax')
 		expect(response.headers.get('set-cookie')).toContain('__Secure-pluxel_admin_oidc_state=')
 		expect(response.headers.get('set-cookie')).toContain(
-			'Path=/__pluxel/admin-access/oidc/callback',
+			'Path=/__pluxel/management-access/oidc/callback',
 		)
 		expect(fetchMock).toHaveBeenCalledOnce()
 	})
@@ -101,7 +101,7 @@ describe('OIDC authorization start', () => {
 			() => secret,
 		)
 		const started = await client.start(
-			new Request('https://admin.example/__pluxel/admin-access/oidc/start'),
+			new Request('https://admin.example/__pluxel/management-access/oidc/start'),
 			'/plugins',
 		)
 		const location = new URL(started.headers.get('location')!)
@@ -110,7 +110,7 @@ describe('OIDC authorization start', () => {
 		const cookie = started.headers.get('set-cookie')!.split(';', 1)[0]!
 		const result = await client.callback(
 			new Request(
-				`https://admin.example/__pluxel/admin-access/oidc/callback?state=${state}&code=code`,
+				`https://admin.example/__pluxel/management-access/oidc/callback?state=${state}&code=code`,
 				{ headers: { cookie } },
 			),
 		)
@@ -126,7 +126,7 @@ describe('OIDC authorization start', () => {
 
 		includeAzp = false
 		const secondStart = await client.start(
-			new Request('https://admin.example/__pluxel/admin-access/oidc/start'),
+			new Request('https://admin.example/__pluxel/management-access/oidc/start'),
 			'/plugins',
 		)
 		const secondLocation = new URL(secondStart.headers.get('location')!)
@@ -136,7 +136,7 @@ describe('OIDC authorization start', () => {
 		await expect(
 			client.callback(
 				new Request(
-					`https://admin.example/__pluxel/admin-access/oidc/callback?state=${secondState}&code=code`,
+					`https://admin.example/__pluxel/management-access/oidc/callback?state=${secondState}&code=code`,
 					{ headers: { cookie: secondCookie } },
 				),
 			),

@@ -19,12 +19,12 @@ import {
 import { useMemo, useState } from 'react'
 import {
 	BASE_ROLE_ID,
-	type PermissionAction,
+	type PermissionCatalogAction,
 	type PermissionOwnerPolicy,
 	type PermissionRoleOverview,
 	type PermissionScope,
-	type PolicyRoleRef,
-	type SerializedScopeSelector,
+	type PermissionRoleRef,
+	type PermissionScopeSelectorDto,
 } from '../../contracts.ts'
 import { GrantTable } from '../grant-table.tsx'
 import { type ownerPolicyQuery, usePermissionLocale } from '../manager.scope.ts'
@@ -73,13 +73,13 @@ export function RoleWorkspace({
 	readonly roles: readonly ProjectedRole[]
 	readonly baselineRoles: readonly PermissionRoleOverview[]
 	readonly roleNameMap: ReadonlyMap<string, string>
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly writable: boolean
 	readonly refresh: number
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onDraftChange(next: StagingDraft): void
 	onSelect(selection: EntitySelection): void
 }) {
@@ -167,7 +167,7 @@ export function RoleWorkspace({
 		}
 	}
 
-	function setParents(nextParents: readonly PolicyRoleRef[]) {
+	function setParents(nextParents: readonly PermissionRoleRef[]) {
 		onDraftChange(stageSetRoleParents(draft, role.ref, nextParents, baselineRoles))
 	}
 

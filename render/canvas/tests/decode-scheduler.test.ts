@@ -23,7 +23,7 @@ describe('DecodeScheduler', () => {
 		})
 		await expect(
 			scheduler.run(firstOwner, new AbortController().signal, async () => 'overflow'),
-		).rejects.toMatchObject({ code: 'DECODE_BUSY' })
+		).rejects.toMatchObject({ code: 'decode_busy' })
 		const other = scheduler.run(secondOwner, new AbortController().signal, async () => {
 			order.push('other')
 			return 'other'

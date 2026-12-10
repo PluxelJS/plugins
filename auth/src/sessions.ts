@@ -1,7 +1,7 @@
 import { digestToken, randomToken, utf8 } from './crypto.ts'
 import type {
 	ManagementAccessMethod,
-	ManagementAccessPrincipal,
+	ManagementProviderPrincipal,
 } from '@pluxel/services/management/access'
 
 const SECURE_SESSION_COOKIE = '__Host-pluxel_admin_session'
@@ -13,7 +13,7 @@ const MAX_PENDING_COMMITS = 256
 const MAX_COOKIE_HEADER_BYTES = 8_192
 
 type Session = Readonly<{
-	principal: ManagementAccessPrincipal
+	principal: ManagementProviderPrincipal
 	method: ManagementAccessMethod
 	localOnly: boolean
 	expiresAt: number
@@ -43,7 +43,7 @@ export class SessionStore {
 	private readonly pendingCommits = new Map<string, PendingCommit>()
 
 	create(
-		principal: ManagementAccessPrincipal,
+		principal: ManagementProviderPrincipal,
 		method: ManagementAccessMethod,
 		secure: boolean = true,
 		now: number = Date.now(),
@@ -55,7 +55,7 @@ export class SessionStore {
 	}
 
 	issueCommit(
-		principal: ManagementAccessPrincipal,
+		principal: ManagementProviderPrincipal,
 		method: ManagementAccessMethod,
 		secure: boolean,
 		now: number = Date.now(),
@@ -64,7 +64,7 @@ export class SessionStore {
 	}
 
 	issueBoundCommit(
-		principal: ManagementAccessPrincipal,
+		principal: ManagementProviderPrincipal,
 		method: ManagementAccessMethod,
 		secure: boolean,
 		now: number = Date.now(),
@@ -158,7 +158,7 @@ export class SessionStore {
 	}
 
 	private createSession(
-		principal: ManagementAccessPrincipal,
+		principal: ManagementProviderPrincipal,
 		method: ManagementAccessMethod,
 		secure: boolean,
 		now: number,
@@ -181,7 +181,7 @@ export class SessionStore {
 		method: ManagementAccessMethod,
 		allowLocalCookie: boolean = false,
 		now: number = Date.now(),
-	): ManagementAccessPrincipal | undefined {
+	): ManagementProviderPrincipal | undefined {
 		this.prune(now)
 		const candidates: readonly Readonly<{ token?: string; localOnly: boolean }>[] = [
 			{ token: readCookie(request, SECURE_SESSION_COOKIE), localOnly: false },

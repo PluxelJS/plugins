@@ -1,10 +1,5 @@
-import {
-	CONFIG_SCHEMA,
-	BasePlugin,
-	Plugin,
-	defineServiceRef,
-	type PluginContext,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef, type PluginContext } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { Result } from '@pluxel/core/better-result'
 import { PermissionEngine, PermissionEngineError, type Perm } from '@pluxel/services/permissions'
 import { Sqlite } from '@pluxel/services/sqlite'
@@ -12,13 +7,13 @@ import type { Workbench } from '@pluxel/workbench'
 import { CandidateDirectory } from './candidates.ts'
 import { PermissionsConfig } from './config.ts'
 import {
-	type PermissionAction,
+	type PermissionCatalogAction,
 	type PermissionActionQuery,
-	type PermissionAddress,
+	type PermissionActionAddress,
 	type PermissionApplyReceipt,
 	type PermissionBatchExplainResult,
 	type PermissionCandidateHandle,
-	type PermissionCandidateSource,
+	type PermissionCandidateProvider,
 	type PermissionCatalogPage,
 	type PermissionContextInput,
 	type PermissionEditError,
@@ -41,19 +36,19 @@ import {
 	type PermissionPolicySubject,
 	type PermissionPolicySubjectQuery,
 	type PermissionRole,
-	type PermissionRoleCreate,
-	type PermissionRoleEdit,
+	type PermissionRoleCreateInput,
+	type PermissionRoleUpdateInput,
 	type PermissionRoleOverview,
-	type PermissionRoleParentsEdit,
+	type PermissionRoleParentsInput,
 	type PermissionScope,
-	type PermissionScopeEntry,
+	type PermissionScopedPolicyEntry,
 	type PermissionScopeFilter,
 	type PermissionSelector,
 	type PermissionStatus,
 	type PermissionSubjectRoleSummary,
 	type PermissionVersionedEdit,
 	type PermissionWorkspaceOverview,
-	type PolicyChange,
+	type PermissionPolicyChange,
 } from './contracts.ts'
 import { PermissionsDatabase } from './database.ts'
 import {
@@ -99,11 +94,11 @@ import { PolicyStore, storedOwner } from './policy-store.ts'
 import { invalidPolicyResult, PermissionRuntime } from './runtime.ts'
 import { PermissionsWorkbench } from './workbench.ts'
 
-export { scopeCandidates } from './candidates.ts'
-export { PermissionsConfig } from './config.ts'
+export { definePermissionScopeCandidates } from './candidates.ts'
+export { PermissionsConfig, type PermissionsPluginConfig } from './config.ts'
 export { BASE_ROLE_ID } from './contracts.ts'
 export type * from './contracts.ts'
-export { PermissionPageError } from './page.ts'
+export { PermissionCursorStaleError } from './page.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 const MAX_BATCH_EXPLAIN = 64
@@ -126,12 +121,16 @@ const generations = new WeakMap<
 
 function generation(info: NodeInfo) {
 	const state = generations.get(info)
-	if (!state) throw new PermissionEngineError('NOT_READY', 'Permissions policy is unavailable')
+	if (!state)
+		throw new PermissionEngineError({
+			reason: 'not_ready',
+			message: 'Permissions policy is unavailable',
+		})
 	return state
 }
 
 function unwrapSingleChangeErr(error: PermissionEditError): PermissionEditError {
-	if (error.code !== 'INVALID_POLICY') return error
+	if (error.code !== 'invalid_policy') return error
 	const stripped = error.field.replace(/^changes\[0\]\.?/, '')
 	return { ...error, field: stripped || error.field }
 }
@@ -151,7 +150,7 @@ function actionPageLimit(value: unknown): number {
 }
 
 @Plugin({ displayName: 'Permissions' })
-export class Permissions extends BasePlugin {
+export class PermissionsPlugin extends BasePlugin {
 	declare static readonly [CONFIG_SCHEMA]: typeof PermissionsConfig
 	private readonly config = this.configs.use(PermissionsConfig)
 	private readonly candidates = new CandidateDirectory()
@@ -194,12 +193,12 @@ export class Permissions extends BasePlugin {
 	}
 
 	/** Make subject and/or typed scope candidate sources available to authorized Workbench readers until disposed or the caller stops. */
-	registerCandidates(source: PermissionCandidateSource): PermissionCandidateHandle {
+	registerCandidates(source: PermissionCandidateProvider): PermissionCandidateHandle {
 		return this.candidates.register(source, this.ctx.caller ?? this.ctx)
 	}
 
 	/** Current adopted policy and catalog revisions. */
-	status(): PermissionStatus {
+	getStatus(): PermissionStatus {
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		return {
 			enforce: runtime.enforce,
@@ -209,7 +208,7 @@ export class Permissions extends BasePlugin {
 	}
 
 	/** Check the actual decision for a catalog address. An inactive action is denied. */
-	can(address: PermissionAddress, context: PermissionContextInput): Promise<boolean> {
+	can(address: PermissionActionAddress, context: PermissionContextInput): Promise<boolean> {
 		try {
 			const { decisions, runtime } = generation(this.ctx.pluginInfo)
 			const event = decisionContext(runtime.catalog.scopes, context)
@@ -225,7 +224,7 @@ export class Permissions extends BasePlugin {
 	}
 
 	/** Bind address checks to one subject, scope set and policy revision in this process. */
-	access(context: PermissionContextInput): Promise<Perm.Access<PermissionAddress>> {
+	access(context: PermissionContextInput): Promise<Perm.Access<PermissionActionAddress>> {
 		try {
 			const { decisions, runtime } = generation(this.ctx.pluginInfo)
 			const event = decisionContext(runtime.catalog.scopes, context)
@@ -236,7 +235,7 @@ export class Permissions extends BasePlugin {
 	}
 
 	explain(
-		address: PermissionAddress,
+		address: PermissionActionAddress,
 		context: PermissionContextInput,
 	): Promise<PermissionExplanation> {
 		const target = resolveActionAddress(address)
@@ -251,7 +250,7 @@ export class Permissions extends BasePlugin {
 	}
 
 	batchExplain(
-		addresses: readonly PermissionAddress[],
+		addresses: readonly PermissionActionAddress[],
 		context: PermissionContextInput,
 	): Promise<PermissionBatchExplainResult> {
 		if (!Array.isArray(addresses)) throw new TypeError('addresses must be an array')
@@ -264,31 +263,31 @@ export class Permissions extends BasePlugin {
 		return batchExplain(runtime, targets, contextKeys(scopes, decisionContext(scopes, context)))
 	}
 
-	async effectivePermissions(
+	async getEffectivePermissions(
 		context: PermissionContextInput,
 		options: {
-			readonly definition?: PermissionPluginFilter
+			readonly plugin?: PermissionPluginFilter
 			readonly locale?: string
 		} = {},
-	): Promise<readonly PermissionAction[]> {
-		fields(options, ' definition locale ', 'effectivePermissions options')
-		const { definition, locale } = options
+	): Promise<readonly PermissionCatalogAction[]> {
+		fields(options, ' plugin locale ', 'getEffectivePermissions options')
+		const { plugin, locale } = options
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		return effectivePermissions(
 			runtime,
 			subjectContextKeys(runtime.catalog.scopes, context),
-			definition === undefined ? undefined : definitionKey(definition),
+			plugin === undefined ? undefined : definitionKey(plugin),
 			locale === undefined ? undefined : textKey(locale, 'locale'),
 		)
 	}
 
-	subjectRoleSummary(
+	getSubjectRoleSummary(
 		context: PermissionContextInput,
 		options: {
 			readonly outranks?: PermissionContextInput | { readonly rank: number | null }
 		} = {},
 	): Promise<PermissionSubjectRoleSummary> {
-		fields(options, ' outranks ', 'subjectRoleSummary options')
+		fields(options, ' outranks ', 'getSubjectRoleSummary options')
 		const { outranks } = options
 		const runtime = generation(this.ctx.pluginInfo).runtime
 		const scopes = runtime.catalog.scopes
@@ -307,9 +306,9 @@ export class Permissions extends BasePlugin {
 
 	async listActions(
 		input: PermissionActionQuery = {},
-	): Promise<PermissionCatalogPage<PermissionAction>> {
-		fields(input, ' definition query cursor locale limit ')
-		const definition = input.definition === undefined ? undefined : definitionKey(input.definition)
+	): Promise<PermissionCatalogPage<PermissionCatalogAction>> {
+		fields(input, ' plugin query cursor locale limit ')
+		const definition = input.plugin === undefined ? undefined : definitionKey(input.plugin)
 		const search =
 			input.query === undefined || input.query === ''
 				? ''
@@ -462,10 +461,10 @@ export class Permissions extends BasePlugin {
 	}
 
 	listGrants(input: PermissionGrantQuery = {}): Promise<PermissionPolicyPage<PermissionGrant>> {
-		fields(input, ' owner definition effect patternPrefix cursor signal ')
+		fields(input, ' owner plugin effect patternPrefix cursor signal ')
 		const signal = optionalSignal(input.signal)
 		const owner = input.owner === undefined ? undefined : storedOwner(permissionOwner(input.owner))
-		const definition = input.definition === undefined ? undefined : definitionKey(input.definition)
+		const definition = input.plugin === undefined ? undefined : definitionKey(input.plugin)
 		const grantEffect = input.effect === undefined ? undefined : effect(input.effect)
 		const patternPrefix =
 			input.patternPrefix === undefined || input.patternPrefix === ''
@@ -519,7 +518,7 @@ export class Permissions extends BasePlugin {
 
 	listByScope(
 		input: PermissionScopeFilter & Paged & WithSignal,
-	): Promise<PermissionPolicyPage<PermissionScopeEntry>> {
+	): Promise<PermissionPolicyPage<PermissionScopedPolicyEntry>> {
 		fields(input, ' scope scopeId definition key value cursor signal ')
 		const signal = optionalSignal(input.signal)
 		const token = input.cursor
@@ -558,7 +557,7 @@ export class Permissions extends BasePlugin {
 					revision,
 					entries,
 					(entry) => [entry.kind, entry.id],
-					(entry): PermissionScopeEntry =>
+					(entry): PermissionScopedPolicyEntry =>
 						entry.kind === 'grant'
 							? { kind: 'grant', grant: publicGrant(entry.grant) }
 							: { kind: 'membership', membership: publicMembership(entry.membership) },
@@ -568,7 +567,7 @@ export class Permissions extends BasePlugin {
 	}
 
 	async applyChanges(
-		input: PermissionVersionedEdit & { readonly changes: readonly PolicyChange[] },
+		input: PermissionVersionedEdit & { readonly changes: readonly PermissionPolicyChange[] },
 	): Promise<PermissionEditResult<PermissionApplyReceipt>> {
 		fields(input, ' changes expectedRevision signal ')
 		const signal = optionalSignal(input.signal)
@@ -634,7 +633,7 @@ export class Permissions extends BasePlugin {
 	revokeGrant(input: PermissionVersionedEdit & GrantTarget): Promise<PermissionEditResult> {
 		fields(input, ' grantId owner target selector expectedRevision signal ')
 		const { expectedRevision, signal, ...target } = input
-		const change: PolicyChange =
+		const change: PermissionPolicyChange =
 			'grantId' in target
 				? { kind: 'revoke-grant', ...target }
 				: { kind: 'revoke-grant-by-key', ...target }
@@ -645,15 +644,17 @@ export class Permissions extends BasePlugin {
 		})
 	}
 
-	assignRole(
+	setMembership(
 		input: PermissionVersionedEdit & PermissionMembershipInput,
 	): Promise<PermissionEditResult> {
 		fields(input, ' subjectKey roleId selector expiresAt expectedRevision signal ')
-		const { expectedRevision, signal, ...membership } = input
+		const { expectedRevision, signal, roleId: membershipRoleId, ...membership } = input
 		return this.applyChanges({
 			expectedRevision,
 			...(signal !== undefined ? { signal } : {}),
-			changes: [{ kind: 'assign-role', ...membership }],
+			changes: [
+				{ kind: 'set-membership', ...membership, role: { kind: 'role', roleId: membershipRoleId } },
+			],
 		})
 	}
 
@@ -675,7 +676,7 @@ export class Permissions extends BasePlugin {
 	): Promise<PermissionEditResult> {
 		fields(input, ' membershipId subjectKey roleId selector expectedRevision signal ')
 		const { expectedRevision, signal, ...target } = input
-		const change: PolicyChange =
+		const change: PermissionPolicyChange =
 			'membershipId' in target
 				? { kind: 'revoke-membership', ...target }
 				: { kind: 'revoke-membership-by-key', ...target }
@@ -724,7 +725,7 @@ export class Permissions extends BasePlugin {
 	}
 
 	async createRole(
-		input: PermissionRoleCreate,
+		input: PermissionRoleCreateInput & PermissionVersionedEdit,
 	): Promise<PermissionEditResult<PermissionEditReceipt & RoleTarget>> {
 		fields(input, ' name rank description parentIds expectedRevision signal ')
 		const signal = optionalSignal(input.signal)
@@ -756,7 +757,9 @@ export class Permissions extends BasePlugin {
 		})
 	}
 
-	async updateRole(input: PermissionRoleEdit): Promise<PermissionEditResult> {
+	async updateRole(
+		input: PermissionRoleUpdateInput & PermissionVersionedEdit,
+	): Promise<PermissionEditResult> {
 		fields(input, ' roleId name rank description expectedRevision signal ')
 		const signal = optionalSignal(input.signal)
 		const id = roleId(input.roleId)
@@ -791,7 +794,9 @@ export class Permissions extends BasePlugin {
 		return unwrapSingleChangeError(result)
 	}
 
-	async setRoleParents(input: PermissionRoleParentsEdit): Promise<PermissionEditResult> {
+	async setRoleParents(
+		input: PermissionRoleParentsInput & PermissionVersionedEdit,
+	): Promise<PermissionEditResult> {
 		fields(input, ' roleId parentIds expectedRevision signal ')
 		const signal = optionalSignal(input.signal)
 		const id = roleId(input.roleId)

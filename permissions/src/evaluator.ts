@@ -9,7 +9,7 @@ import {
 import { EMPTY_MASK, maskOffset, visitMaskWords, type CompactMask } from './compact-mask.ts'
 import {
 	BASE_ROLE_ID,
-	type ActiveRole,
+	type PermissionActiveRole,
 	type PermissionRole,
 	type PermissionSubjectRoleSummary,
 } from './contracts.ts'
@@ -60,7 +60,7 @@ export interface BindingInput {
 	readonly isSuperSubject: boolean
 }
 
-const BASE_ONLY_ROLES: readonly ActiveRole[] = Object.freeze([
+const BASE_ONLY_ROLES: readonly PermissionActiveRole[] = Object.freeze([
 	Object.freeze({ roleId: BASE_ROLE_ID, rank: null, expiresAt: null, isBase: true }),
 ])
 
@@ -374,7 +374,10 @@ export class AccessView implements PermissionEngine.View {
 
 	assertCurrentForInspection(): void {
 		if (!this.#currentForInspection(this.expiresAt ?? Infinity))
-			throw new PermissionEngineError('STALE_VIEW', 'Permissions view is stale')
+			throw new PermissionEngineError({
+				reason: 'stale_view',
+				message: 'Permissions view is stale',
+			})
 	}
 
 	/** The true policy bitmap for management projection, independently of preview. */
@@ -400,7 +403,7 @@ export class AccessView implements PermissionEngine.View {
 		return this.#currentForInspection(deadline, peer) ? summary : undefined
 	}
 
-	#roles(): readonly ActiveRole[] {
+	#roles(): readonly PermissionActiveRole[] {
 		if (this.#explicitRoles.length === 0) return BASE_ONLY_ROLES
 		return Object.freeze([
 			...this.#explicitRoles.map(({ role, expiresAt }) =>

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { plugin, createHost, defineHostApplication, type PluginHost } from '@pluxel/host'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
-import { Permissions } from '@pluxel/plugin-permissions'
+import { PermissionsPlugin } from '@pluxel/plugin-permissions'
 import { commands, Commands } from '@pluxel/commands/pluxel'
 import { permissions, permContext } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
@@ -12,7 +12,7 @@ import { Entrypoints, ProjectNotFound, reportCommands, Reports, ReportStore } fr
 
 export default defineHostApplication(({ env }) => ({
 	plugins: [
-		plugin(Permissions, { autoStart: true }),
+		plugin(PermissionsPlugin, { autoStart: true }),
 		plugin(ReportStore, { autoStart: true }),
 		plugin(Reports, { autoStart: true }),
 		plugin(Entrypoints, { autoStart: true }),
@@ -146,8 +146,8 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	assert.equal(revoked.allowed, false)
 	assert.equal(revoked.policyRevision, granted.policyRevision + 1)
 	assert.equal(await exportFrom(exportReport()), 'ForbiddenError')
-	await host.stopNode(Permissions.nodeAddress())
-	await assert.rejects(endpoints.fromDiscord(session, 7n), { reason: 'NOT_READY' })
+	await host.stopNode(PermissionsPlugin.nodeAddress())
+	await assert.rejects(endpoints.fromDiscord(session, 7n), { reason: 'not_ready' })
 	const unavailable = await exportFrom(exportReport())
 	assert.equal(unavailable, 'DependencyError')
 	const unavailableReads = store.readCount() - 4

@@ -24,3 +24,5 @@ export const PermissionsConfig = v.strictObject({
 		}),
 	),
 })
+
+export type PermissionsPluginConfig = v.InferOutput<typeof PermissionsConfig>

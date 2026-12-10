@@ -1,4 +1,4 @@
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
@@ -8,7 +8,9 @@ export default defineConfig({
 				// Lower the consumer in exactly the same way as a business plugin.
 				// Node's default package conditions select the built service and provider.
 				ssr: { external: true },
-				plugins: [pluxel({ include: ['**/bench/public-fixture.ts', '**/bench/catalog.bench.ts'] })],
+				plugins: [
+					pluxelVite({ include: ['**/bench/public-fixture.ts', '**/bench/catalog.bench.ts'] }),
+				],
 				test: {
 					name: 'public',
 					server: {

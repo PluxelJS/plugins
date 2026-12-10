@@ -21,10 +21,10 @@ import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
 	BASE_ROLE_ID,
-	type PermissionAction,
+	type PermissionCatalogAction,
 	type PermissionRoleOverview,
 	type PermissionScope,
-	type SerializedScopeSelector,
+	type PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { useLocalizedCandidate, type PickedCandidate } from './candidate-input.tsx'
 import { EntityEditor } from './entity-editor.tsx'
@@ -70,7 +70,7 @@ import {
 
 const EMPTY_ROLES: readonly PermissionRoleOverview[] = []
 const EMPTY_SCOPES: readonly PermissionScope[] = []
-const EMPTY_ACTIONS: readonly PermissionAction[] = []
+const EMPTY_ACTIONS: readonly PermissionCatalogAction[] = []
 const MAX_RECENT_ENTITIES = 5
 const MAX_RECENT_CONTEXTS = 5
 
@@ -189,7 +189,7 @@ function PermissionsManager() {
 	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
 
 	const handleUseContext = useCallback(
-		(selector: SerializedScopeSelector, label: string) => {
+		(selector: PermissionScopeSelectorDto, label: string) => {
 			const normalized = normalizeSelector(selector)
 			if (normalized.length === 0) return
 			const key = selectorKey(normalized)
@@ -295,13 +295,13 @@ function PermissionsManager() {
 			}
 			const failure = result.error
 			switch (failure.code) {
-				case 'REVISION_CONFLICT':
+				case 'revision_conflict':
 					setSaveError({
 						conflict: true,
 						message: m.revision_conflict({ currentRevision: failure.currentRevision }, { locale }),
 					})
 					break
-				case 'INVALID_POLICY':
+				case 'invalid_policy':
 					setSaveError({
 						message: m.policy_validation_failed(
 							{ field: failure.field, message: failure.message },
@@ -309,13 +309,13 @@ function PermissionsManager() {
 						),
 					})
 					break
-				case 'COMMIT_UNKNOWN':
+				case 'commit_unknown':
 					setSaveError({
 						conflict: true,
 						message: m.save_result_unknown({}, { locale }),
 					})
 					break
-				case 'FORBIDDEN':
+				case 'forbidden':
 					setSaveError({ message: m.session_read_only({}, { locale }) })
 					break
 			}

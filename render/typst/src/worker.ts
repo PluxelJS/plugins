@@ -33,7 +33,7 @@ export type TypstWorkerOutput =
 	  }>
 	| Readonly<{
 			ok: false
-			code: 'COMPILE_FAILED' | 'LIMIT_EXCEEDED'
+			code: 'compile_failed' | 'limit_exceeded'
 			diagnostics: readonly TypstDiagnostic[]
 	  }>
 
@@ -47,20 +47,20 @@ let compiled:
 export function renderTypstPage(input: TypstRenderWorkerInput): TypstPageImage {
 	validateRenderPage(input)
 	if (!compiled || input.revision !== compiled.revision)
-		throw new TypstError('STALE_REVISION', 'Requested Typst revision is no longer available')
+		throw new TypstError('stale_revision', 'Requested Typst revision is no longer available')
 	const scale = validateRenderPage(input, compiled.navigation.pages)
 	if (!Number.isSafeInteger(input.maxOutputBytes) || input.maxOutputBytes <= 0)
-		throw new TypstError('INVALID_INPUT', 'maxOutputBytes must be a positive safe integer')
+		throw new TypstError('invalid_input', 'maxOutputBytes must be a positive safe integer')
 	let rendered
 	try {
 		rendered = compiled.document.renderPage(input.page, scale, input.region, input.maxOutputBytes)
 	} catch (cause) {
 		if (cause instanceof Error && cause.message === 'PNG exceeds configured output byte limit')
-			throw new TypstError('LIMIT_EXCEEDED', cause.message, { cause })
+			throw new TypstError('limit_exceeded', cause.message, { cause })
 		throw cause
 	}
 	if (rendered.data.byteLength > input.maxOutputBytes)
-		throw new TypstError('LIMIT_EXCEEDED', 'PNG exceeds configured output byte limit')
+		throw new TypstError('limit_exceeded', 'PNG exceeds configured output byte limit')
 	return { ...rendered, revision: input.revision, page: input.page, format: 'png' }
 }
 
@@ -156,14 +156,14 @@ export default function compileTypst(input: TypstCompileWorkerInput): TypstWorke
 			input.root,
 		)
 		const document = result.result
-		if (!document) return { ok: false, code: 'COMPILE_FAILED', diagnostics }
+		if (!document) return { ok: false, code: 'compile_failed', diagnostics }
 		const navigation = (document as NavigationDocument).navigation()
 		const navigationBytes = Buffer.byteLength(JSON.stringify(navigation))
 		const vector = compiler.vector(document)
 		if (vector.byteLength + navigationBytes > input.maxOutputBytes) {
 			return {
 				ok: false,
-				code: 'LIMIT_EXCEEDED',
+				code: 'limit_exceeded',
 				diagnostics: [
 					...diagnostics,
 					{
@@ -177,7 +177,7 @@ export default function compileTypst(input: TypstCompileWorkerInput): TypstWorke
 		if (pdf.byteLength > input.maxOutputBytes - vector.byteLength - navigationBytes) {
 			return {
 				ok: false,
-				code: 'LIMIT_EXCEEDED',
+				code: 'limit_exceeded',
 				diagnostics: [
 					...diagnostics,
 					{

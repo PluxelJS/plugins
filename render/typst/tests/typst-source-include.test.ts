@@ -261,7 +261,7 @@ describe('native static include content', () => {
 			expect(editor.isEditable).toBe(false)
 			editor.setEditable(true)
 			editor.commands.insertContentAt(0, { type: 'typstInclude', attrs: { module: 'chapter.typ' } })
-			expect(issues.at(-1)?.code).toBe('READ_ONLY')
+			expect(issues.at(-1)?.code).toBe('read_only')
 			expect(project.snapshot().files['main.typ']).toBe(source)
 		} finally {
 			editor.destroy()
@@ -286,7 +286,7 @@ describe('native static include content', () => {
 			template.setEditable(true)
 			template.commands.setNodeSelection(0)
 			template.commands.updateAttributes('typstInclude', { module: 'other.typ' })
-			expect(issues.at(-1)?.code).toBe('READ_ONLY')
+			expect(issues.at(-1)?.code).toBe('read_only')
 			expect(chapter.commands.insertContentAt(1, { type: 'text', text: '已更新：' })).toBe(true)
 			expect(project.snapshot().files).toEqual({
 				'main.typ': source,

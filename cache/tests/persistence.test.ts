@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { createTestHost } from '@pluxel/test'
-import { Passthrough, type FsConfig } from '@pluxel/core/fs'
+import { Passthrough, type ZenFsConfig } from '@pluxel/core/fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Cache, CachePlugin, MemoryCacheBackendPlugin } from '../src/index.ts'
 
@@ -26,7 +26,7 @@ async function durableStorage() {
 	return {
 		mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },
 		durableMounts: ['/'],
-	} satisfies FsConfig
+	} satisfies ZenFsConfig
 }
 
 async function snapshotPath(prefix: string) {
@@ -36,7 +36,7 @@ async function snapshotPath(prefix: string) {
 }
 
 async function withPersistentCache(
-	storage: FsConfig,
+	storage: ZenFsConfig,
 	fn: (cache: Cache) => Promise<void>,
 	options: {
 		mode?: 'best-effort' | 'durable'
@@ -180,7 +180,7 @@ describe('MemoryCacheBackendPlugin persistence', () => {
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				plugin: parsePluginNodeAddress(MemoryCacheBackendPlugin.nodeAddress()),
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: expect.stringMatching(/durable|ephemeral/i),
 			}),
 		)
@@ -223,7 +223,7 @@ describe('MemoryCacheBackendPlugin persistence', () => {
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				plugin: parsePluginNodeAddress(MemoryCacheBackendPlugin.nodeAddress()),
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: expect.stringContaining('could not be restored'),
 			}),
 		)

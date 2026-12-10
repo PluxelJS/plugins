@@ -1,13 +1,17 @@
-import { BASE_ROLE_ID, type PermissionRoleOverview, type PolicyRoleRef } from '../../contracts.ts'
-import type { PolicyChangeDto } from '../../workbench.ts'
+import {
+	BASE_ROLE_ID,
+	type PermissionRoleOverview,
+	type PermissionRoleRef,
+} from '../../contracts.ts'
+import type { PermissionPolicyChangeDto } from '../../workbench.ts'
 import { roleRefListsEqual, sortRoleRefs } from './keys.ts'
 import type { StagingDraft } from './types.ts'
 
 export function compileStagedChanges(
 	draft: StagingDraft,
 	baselineRoles: readonly PermissionRoleOverview[],
-): PolicyChangeDto[] {
-	const changes: PolicyChangeDto[] = []
+): PermissionPolicyChangeDto[] {
+	const changes: PermissionPolicyChangeDto[] = []
 	const deletedSet = new Set(draft.deletedRoleIds)
 	const baselineById = new Map<number, PermissionRoleOverview>()
 	for (const role of baselineRoles) baselineById.set(role.roleId, role)
@@ -67,7 +71,7 @@ export function compileStagedChanges(
 			),
 		)
 		const baseline = baselineById.get(roleId)
-		const baselineParents: PolicyRoleRef[] = (baseline?.parentIds ?? [])
+		const baselineParents: PermissionRoleRef[] = (baseline?.parentIds ?? [])
 			.filter((pid) => !deletedSet.has(pid))
 			.map((id) => ({ kind: 'role', roleId: id }))
 		if (roleRefListsEqual(validParents, baselineParents)) continue
@@ -130,23 +134,14 @@ export function compileStagedChanges(
 	for (const member of draft.addedMemberships) {
 		if (member.role.kind === 'role') {
 			if (deletedSet.has(member.role.roleId)) continue
-			changes.push({
-				kind: 'assign-role',
-				subjectKey: member.subjectKey,
-				roleId: member.role.roleId,
-				selector: member.selector,
-				expiresAt: member.expiresAt,
-			})
-		} else {
-			if (!(member.role.ref in draft.createdRoles)) continue
-			changes.push({
-				kind: 'assign-role',
-				subjectKey: member.subjectKey,
-				roleRef: member.role.ref,
-				selector: member.selector,
-				expiresAt: member.expiresAt,
-			})
-		}
+		} else if (!(member.role.ref in draft.createdRoles)) continue
+		changes.push({
+			kind: 'set-membership',
+			subjectKey: member.subjectKey,
+			role: member.role,
+			selector: member.selector,
+			expiresAt: member.expiresAt,
+		})
 	}
 
 	return changes

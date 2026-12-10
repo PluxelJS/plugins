@@ -76,7 +76,7 @@ export class PermissionCatalog {
 		return this.#slots
 	}
 
-	get scopes(): PermissionEngine.Scopes {
+	get scopes(): PermissionEngine.ScopeCatalog {
 		return this.refresh().scopes
 	}
 

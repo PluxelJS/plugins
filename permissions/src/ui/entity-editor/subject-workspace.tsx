@@ -16,10 +16,10 @@ import {
 } from '@mantine/core'
 import { useEffect, useMemo, useState } from 'react'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionOwnerPolicy,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../../contracts.ts'
 import { ExpirySelectControl, resolveExpirySelection } from '../expiry-picker.tsx'
 import { GrantTable } from '../grant-table.tsx'
@@ -87,14 +87,14 @@ export function SubjectWorkspace({
 	readonly policyQuery: ReturnType<typeof ownerPolicyQuery.useQuery>
 	readonly roles: readonly ProjectedRole[]
 	readonly roleNameMap: ReadonlyMap<string, string>
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly writable: boolean
 	readonly refresh: number
 	readonly policyRevision: number
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onDraftChange(next: StagingDraft): void
 	onSelect(selection: EntitySelection): void
 	onRefresh(): void
@@ -109,14 +109,14 @@ export function SubjectWorkspace({
 	// Bind Role popover
 	const [bindOpen, setBindOpen] = useState(false)
 	const [bindRoleKey, setBindRoleKey] = useState<string | null>(null)
-	const [bindSelector, setBindSelector] = useState<SerializedScopeSelector>([])
+	const [bindSelector, setBindSelector] = useState<PermissionScopeSelectorDto>([])
 	const [bindExpiryPreset, setBindExpiryPreset] = useState('permanent')
 	const [bindCustomMinutes, setBindCustomMinutes] = useState<number | string>(60)
 
 	// Temporary Mute preset popover
 	const [muteOpen, setMuteOpen] = useState(false)
 	const [muteActionKey, setMuteActionKey] = useState<string | null>(null)
-	const [muteSelector, setMuteSelector] = useState<SerializedScopeSelector>([])
+	const [muteSelector, setMuteSelector] = useState<PermissionScopeSelectorDto>([])
 	const [muteMinutes, setMuteMinutes] = useState<number | string>(15)
 
 	const selection: EntitySelection = { kind: 'subject', subjectKey }
@@ -521,7 +521,7 @@ function SubjectMembershipChip({
 	readonly writable: boolean
 	readonly draft: StagingDraft
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	onDraftChange(next: StagingDraft): void
 	onJumpToRole(): void
 }) {
@@ -549,7 +549,7 @@ function SubjectMembershipChip({
 					: 'indigo'
 
 	function update(patch: {
-		readonly selector?: SerializedScopeSelector
+		readonly selector?: PermissionScopeSelectorDto
 		readonly expiresAt?: number | null
 	}) {
 		if (membership.localId) {
@@ -653,17 +653,19 @@ function SubjectMembershipPopoverBody({
 	readonly membership: ProjectedMembershipRow
 	readonly scopes: readonly PermissionScope[]
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	readonly writable: boolean
 	onUpdate(patch: {
-		readonly selector?: SerializedScopeSelector
+		readonly selector?: PermissionScopeSelectorDto
 		readonly expiresAt?: number | null
 	}): void
 	onClose(): void
 	onJumpToRole(): void
 }) {
 	const locale = usePermissionLocale()
-	const [selectorDraft, setSelectorDraft] = useState<SerializedScopeSelector>(membership.selector)
+	const [selectorDraft, setSelectorDraft] = useState<PermissionScopeSelectorDto>(
+		membership.selector,
+	)
 	const [expiryPreset, setExpiryPreset] = useState(
 		membership.expiresAt === null ? 'permanent' : 'keep',
 	)

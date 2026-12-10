@@ -15,7 +15,7 @@ export async function renderChart(
 	try {
 		return Result.ok(await charts.render(input))
 	} catch (error) {
-		if (error instanceof EChartsError && error.code === 'RENDER_BUSY') {
+		if (error instanceof EChartsError && error.code === 'render_busy') {
 			return Result.err(new ChartBusy({ message: 'Chart renderer is busy; retry later.' }))
 		}
 		throw error

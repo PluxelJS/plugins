@@ -192,11 +192,11 @@ describe('@pluxel/plugin-rates public API', () => {
 			const limiter = rates.use('valid', Fixed)
 			await expect(limiter.consume('\ud800')).rejects.toBeInstanceOf(RatesInvalidArgumentError)
 			await expect(limiter.consume(Number.NaN)).rejects.toMatchObject({
-				code: 'RATES_INVALID_ARGUMENT',
+				code: 'rates_invalid_argument',
 				argument: 'identity',
 			})
 			await expect(limiter.consume('x', { cost: 3 })).rejects.toMatchObject({
-				code: 'RATES_INVALID_ARGUMENT',
+				code: 'rates_invalid_argument',
 				argument: 'cost',
 			})
 			await expect(limiter.consume('x'.repeat(1_025))).rejects.toBeInstanceOf(
@@ -245,19 +245,19 @@ describe('@pluxel/plugin-rates public API', () => {
 			await expect(
 				host.require(ConsumerA.nodeAddress()).local.consume('user'),
 			).rejects.toMatchObject({
-				code: 'RATES_UNAVAILABLE',
+				code: 'rates_unavailable',
 				cause: expect.any(TypeError),
 			})
 			await expect(
 				host.require(ConsumerA.nodeAddress()).local.consume('other'),
 			).rejects.toMatchObject({
-				code: 'RATES_UNAVAILABLE',
+				code: 'rates_unavailable',
 				cause: expect.any(TypeError),
 			})
 			await expect(
 				host.require(ConsumerA.nodeAddress()).local.consume('third'),
 			).rejects.toMatchObject({
-				code: 'RATES_UNAVAILABLE',
+				code: 'rates_unavailable',
 				cause: expect.any(TypeError),
 			})
 		}
@@ -521,7 +521,7 @@ describe('@pluxel/plugin-rates memory algorithms', () => {
 			const limiter = host.require(ConsumerA.nodeAddress()).rates.use('capacity', Fixed)
 			await limiter.consume('existing')
 			await expect(limiter.consume('attacker')).rejects.toMatchObject({
-				code: 'RATES_UNAVAILABLE',
+				code: 'rates_unavailable',
 				retryAfterMs: 1_000,
 			})
 			vi.advanceTimersByTime(1_000)

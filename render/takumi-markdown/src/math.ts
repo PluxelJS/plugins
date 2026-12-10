@@ -21,13 +21,13 @@ export function createTypstMathExtension(
 				formulas += 1
 				if (formulas > limits.maxFormulas) {
 					throw new MarkdownError(
-						'FORMULA_TOO_LARGE',
+						'formula_too_large',
 						'Typst math exceeds the configured formula-count limit',
 					)
 				}
 				const source = validateTypstMathFormula(formula, limits.maxFormulaCharacters)
 				if (totalSvgBytes >= limits.maxTotalSvgBytes) {
-					throw new MarkdownError('SVG_TOO_LARGE', 'Typst math SVGs exceed the total byte limit')
+					throw new MarkdownError('svg_too_large', 'Typst math SVGs exceed the total byte limit')
 				}
 				let svg: Uint8Array
 				try {
@@ -46,14 +46,14 @@ export function createTypstMathExtension(
 					// Optional providers stay type-only imports. Match TypstError and its documented compile/limit codes;
 					// admission, native/IO, lifecycle and unexpected failures keep their original contracts.
 					if (cause instanceof Error && cause.name === 'TypstError' && 'code' in cause) {
-						if (cause.code === 'LIMIT_EXCEEDED') {
-							throw new MarkdownError('SVG_TOO_LARGE', 'Typst formula exceeds its byte limit', {
+						if (cause.code === 'limit_exceeded') {
+							throw new MarkdownError('svg_too_large', 'Typst formula exceeds its byte limit', {
 								cause,
 							})
 						}
-						if (cause.code === 'COMPILE_FAILED') {
+						if (cause.code === 'compile_failed') {
 							throw new MarkdownError(
-								'FORMULA_COMPILE_FAILED',
+								'formula_compile_failed',
 								'Typst failed to compile the math formula',
 								{
 									cause,
@@ -65,7 +65,7 @@ export function createTypstMathExtension(
 				}
 				context.signal.throwIfAborted()
 				if (svg.byteLength > limits.maxTotalSvgBytes - totalSvgBytes) {
-					throw new MarkdownError('SVG_TOO_LARGE', 'Typst math SVGs exceed the total byte limit')
+					throw new MarkdownError('svg_too_large', 'Typst math SVGs exceed the total byte limit')
 				}
 				totalSvgBytes += svg.byteLength
 				const { width, height } = svgSize(svg)
@@ -116,7 +116,7 @@ function svgSize(svg: Uint8Array): Readonly<{ width: number; height: number }> {
 		values[2]! <= 0 ||
 		values[3]! <= 0
 	) {
-		throw new MarkdownError('FORMULA_COMPILE_FAILED', 'Typst math SVG has invalid dimensions')
+		throw new MarkdownError('formula_compile_failed', 'Typst math SVG has invalid dimensions')
 	}
 	return { width: (values[2]! * 96) / 72, height: (values[3]! * 96) / 72 }
 }

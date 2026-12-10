@@ -39,11 +39,11 @@ export function validateRenderPage(
 		!Number.isSafeInteger(input.page) ||
 		input.page < 1
 	)
-		throw new TypstError('INVALID_INPUT', 'revision and page must be positive safe integers')
+		throw new TypstError('invalid_input', 'revision and page must be positive safe integers')
 	const scale = input.scale === undefined ? 2 : input.scale
 	if (!Number.isFinite(scale) || scale <= 0 || Math.fround(scale) <= 0)
-		throw new TypstError('INVALID_INPUT', 'scale must be positive and finite')
-	if (scale > 8) throw new TypstError('LIMIT_EXCEEDED', 'scale exceeds 8 pixels per point')
+		throw new TypstError('invalid_input', 'scale must be positive and finite')
+	if (scale > 8) throw new TypstError('limit_exceeded', 'scale exceeds 8 pixels per point')
 	const region = input.region
 	if (
 		region !== undefined &&
@@ -55,17 +55,17 @@ export function validateRenderPage(
 			region.width <= 0 ||
 			region.height <= 0)
 	)
-		throw new TypstError('INVALID_INPUT', 'region must be a finite positive rectangle')
+		throw new TypstError('invalid_input', 'region must be a finite positive rectangle')
 	if (!pages) return scale
 	const page = pages[input.page - 1]
-	if (!page) throw new TypstError('INVALID_INPUT', 'page is outside the compiled document')
+	if (!page) throw new TypstError('invalid_input', 'page is outside the compiled document')
 	if (region && (region.x + region.width > page.width || region.y + region.height > page.height))
-		throw new TypstError('INVALID_INPUT', 'region must stay inside the page')
+		throw new TypstError('invalid_input', 'region must stay inside the page')
 	const width = Math.max(1, Math.round(Math.fround(Math.fround(scale) * Math.fround(page.width))))
 	const height = Math.max(1, Math.round(Math.fround(Math.fround(scale) * Math.fround(page.height))))
 	if (width > 8192 || height > 8192 || width * height > 16_000_000)
 		throw new TypstError(
-			'LIMIT_EXCEEDED',
+			'limit_exceeded',
 			'Full page raster exceeds 8192 pixels per side or 16000000 pixels; reduce scale even when cropping',
 		)
 	return scale

@@ -1,7 +1,7 @@
 import { PublicPackageLookup } from './npm-package-document.tsx'
 import { marketplaceStyles } from './marketplace.styles.ts'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { versionRelation } from './package-version.ts'
 import {
 	packageMutationLimit,
@@ -25,7 +25,7 @@ type WorkbenchMarketplaceProps = Readonly<{
 	onChange(items: readonly MarketSelectionItem[]): void
 	onPrepare(requests: readonly MarketInstallRequest[]): void
 	usage: readonly PackageUsage[] | null | undefined
-	host: WorkbenchHostFacade
+	host: WorkbenchShellFacade
 	title: string
 }>
 

@@ -45,7 +45,7 @@ describe('source project transactions', () => {
 				{ path: 'a.typ', from: 4, to: 7, text: 'x' },
 			],
 		})
-		expect(invalid).toMatchObject({ ok: false, issues: [{ code: 'INVALID_PATCH', path: 'a.typ' }] })
+		expect(invalid).toMatchObject({ ok: false, issues: [{ code: 'invalid_patch', path: 'a.typ' }] })
 		expect(project.snapshot()).toMatchObject({
 			revision: 0,
 			files: { 'a.typ': '甲😀乙', 'b.typ': 'other' },
@@ -59,7 +59,7 @@ describe('source project transactions', () => {
 					{ path: 'b.typ', from: 2, to: 5, text: 'y' },
 				],
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'INVALID_PATCH' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'invalid_patch' }] })
 		expect(
 			project.apply({ baseRevision: 0, patches: [{ path: 'a.typ', from: 3, to: 7, text: '🧪' }] })
 				.ok,
@@ -81,7 +81,7 @@ describe('source project transactions', () => {
 					{ path: 'b.typ', from: 0, to: 1, text: 'new' },
 				],
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'READ_ONLY', path: 'b.typ' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'read_only', path: 'b.typ' }] })
 		expect(project.snapshot().files).toEqual({ 'a.typ': 'A', 'b.typ': 'B' })
 		expect(project.canUndo).toBe(false)
 	})
@@ -100,7 +100,7 @@ describe('source project transactions', () => {
 		expect(project.undo()).toMatchObject({ ok: true, value: { revision: 2, files } })
 		expect(project.redo()).toMatchObject({ ok: true, value: { revision: 3 } })
 		expect(project.snapshot().files['data/sales.json']).toBe('{"sales":2}')
-		expect(project.redo()).toMatchObject({ ok: false, issues: [{ code: 'NO_HISTORY' }] })
+		expect(project.redo()).toMatchObject({ ok: false, issues: [{ code: 'no_history' }] })
 	})
 
 	it('rejects stale prepared edits after Agent replacement and resets history', () => {
@@ -121,14 +121,14 @@ describe('source project transactions', () => {
 			}),
 		).toMatchObject({
 			ok: false,
-			issues: [{ code: 'CONFLICT' }],
+			issues: [{ code: 'conflict' }],
 		})
 		expect(
 			project.apply({
 				baseRevision: 1,
 				patches: [{ path: 'main.typ', from: 0, to: 5, text: 'Stale' }],
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'CONFLICT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'conflict' }] })
 		expect(project.snapshot().files['main.typ']).toBe('Agent')
 		expect(project.canUndo).toBe(false)
 		expect(project.canRedo).toBe(false)
@@ -153,7 +153,7 @@ describe('source project transactions', () => {
 		const template = { 'main.typ': 'Template' }
 		expect(
 			project.replace({ baseRevision: 1, files: template, writablePaths: ['body.typ'] }),
-		).toMatchObject({ ok: false, issues: [{ code: 'INVALID_PATH' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'invalid_path' }] })
 		expect(project.isWritable('body.typ')).toBe(true)
 		expect(project.canUndo).toBe(true)
 
@@ -211,7 +211,7 @@ describe('source project transactions', () => {
 		expect(project.open('main.typ').editable).toBe(false)
 		expect(project.diagnostics()).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ code: 'SYNTAX_ERROR', path: 'main.typ', revision: 1 }),
+				expect.objectContaining({ code: 'syntax_error', path: 'main.typ', revision: 1 }),
 			]),
 		)
 		expect(
@@ -252,13 +252,13 @@ describe('source project transactions', () => {
 			parser,
 		)
 		const diagnostics = project.diagnostics()
-		expect(diagnostics.filter((entry) => entry.code === 'DUPLICATE_LABEL')).toHaveLength(2)
-		expect(diagnostics.filter((entry) => entry.code === 'UNRESOLVED_REFERENCE')).toEqual([
+		expect(diagnostics.filter((entry) => entry.code === 'duplicate_label')).toHaveLength(2)
+		expect(diagnostics.filter((entry) => entry.code === 'unresolved_reference')).toEqual([
 			expect.objectContaining({ severity: 'warning', path: 'a.typ' }),
 			expect.objectContaining({ severity: 'warning', path: 'a.typ' }),
 		])
 		expect(project.renameLabel({ baseRevision: 0, from: 'sec:same', to: 'sec:new' })).toMatchObject(
-			{ ok: false, issues: [{ code: 'DUPLICATE_LABEL' }] },
+			{ ok: false, issues: [{ code: 'duplicate_label' }] },
 		)
 		expect(project.revision).toBe(0)
 	})
@@ -268,7 +268,7 @@ describe('source project transactions', () => {
 		const project = createTypstSourceProjectState({ files, writablePaths: ['a.typ'] }, parser)
 		expect(project.renameLabel({ baseRevision: 0, from: 'sec:a', to: 'sec:b' })).toMatchObject({
 			ok: false,
-			issues: [{ code: 'READ_ONLY', path: 'b.typ' }],
+			issues: [{ code: 'read_only', path: 'b.typ' }],
 		})
 		expect(project.snapshot().files).toEqual(files)
 	})
@@ -319,7 +319,7 @@ describe('source project transactions', () => {
 			project.prepareEdit({ path: projection.path, baseRevision: projection.revision, document }),
 		).toMatchObject({
 			ok: false,
-			issues: [{ code: 'READ_ONLY', path: 'refs.typ' }],
+			issues: [{ code: 'read_only', path: 'refs.typ' }],
 		})
 		expect(project.snapshot().files).toEqual(files)
 		expect(project.revision).toBe(0)
@@ -493,7 +493,7 @@ describe('source project transactions', () => {
 				toPath: 'a.typ',
 				at: bytes(source),
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 		expect(
 			project.move({
 				baseRevision: 0,
@@ -502,7 +502,7 @@ describe('source project transactions', () => {
 				toPath: 'b.typ',
 				at: bytes('#let image(..args) = [different]\n'),
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 		expect(project.snapshot().files['a.typ']).toBe(source)
 		expect(project.revision).toBe(0)
 	})
@@ -516,7 +516,7 @@ describe('source project transactions', () => {
 		)
 		expect(
 			project.move({ baseRevision: 0, path: 'a.typ', label: 'fig:a', toPath: 'b.typ', at: 0 }),
-		).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 		expect(
 			project.copy({
 				baseRevision: 0,
@@ -526,7 +526,7 @@ describe('source project transactions', () => {
 				toPath: 'b.typ',
 				at: 0,
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 		expect(project.snapshot().files['a.typ']).toBe(source)
 		expect(project.snapshot().files['b.typ']).toBe('')
 	})
@@ -708,7 +708,7 @@ describe('declared component transfers', () => {
 					toPath: 'b.typ',
 					at: bytes(value.destination),
 				}),
-			).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+			).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 			expect(project.snapshot().files).toEqual(files)
 		}
 		const source = imports + figure + '\n#show figure: it => it\nTail'
@@ -733,7 +733,7 @@ describe('declared component transfers', () => {
 				toPath: 'main.typ',
 				at: bytes(source),
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'UNSUPPORTED_EDIT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'unsupported_edit' }] })
 	})
 })
 

@@ -1,3 +1,4 @@
+import type { Perm } from '@pluxel/services/permissions'
 import { m } from '#i18n/messages'
 import {
 	Badge,
@@ -18,11 +19,10 @@ import {
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { useMemo, useState } from 'react'
 import type {
-	PermissionAction,
-	PermissionEffect,
+	PermissionCatalogAction,
 	PermissionOwnerPolicy,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { usePermissionLocale, multiRolePoliciesQuery } from './manager.scope.ts'
 import { ContextChipsEditor, type RecentContextPreset } from './scope-input.tsx'
@@ -53,13 +53,13 @@ import {
 type MatrixCellState =
 	| {
 			readonly kind: 'direct'
-			readonly effect: PermissionEffect
+			readonly effect: Perm.ActionEffect
 			readonly row: ProjectedGrantRow
 			readonly staged: boolean
 	  }
 	| {
 			readonly kind: 'inherited'
-			readonly effect: PermissionEffect
+			readonly effect: Perm.ActionEffect
 			readonly sourceLabel: string
 	  }
 	| { readonly kind: 'unset' }
@@ -81,13 +81,13 @@ export function MatrixView({
 }: {
 	readonly roles: readonly ProjectedRole[]
 	readonly roleNameMap: ReadonlyMap<string, string>
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly writable: boolean
 	readonly refresh: number
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	readonly initialViewFilter?: MatrixViewFilter
 	onDraftChange(next: StagingDraft): void
 }) {
@@ -106,7 +106,7 @@ export function MatrixView({
 	const defaultRoleKeys = useMemo(() => activeRoles.slice(0, 6).map((r) => r.key), [activeRoles])
 
 	const [chosenRoleKeys, setChosenRoleKeys] = useState<string[] | null>(null)
-	const [targetSelector, setTargetSelector] = useState<SerializedScopeSelector>([])
+	const [targetSelector, setTargetSelector] = useState<PermissionScopeSelectorDto>([])
 	const [search, setSearch] = useState('')
 	const [pluginFilter, setPluginFilter] = useState<string | null>(null)
 	const [viewFilter, setViewFilter] = useState<MatrixViewFilter>(initialViewFilter)
@@ -161,7 +161,7 @@ export function MatrixView({
 			.map(([value, label]) => ({ value, label }))
 	}, [actions])
 
-	function resolveCell(role: ProjectedRole, action: PermissionAction): MatrixCellState {
+	function resolveCell(role: ProjectedRole, action: PermissionCatalogAction): MatrixCellState {
 		const projected = projectedByRoleKey.get(role.key)
 		if (!projected) return { kind: 'unset' }
 		const defKey = formatPluginDefinitionReference(action.definition)
@@ -228,7 +228,7 @@ export function MatrixView({
 			string,
 			{
 				label: string
-				rows: { action: PermissionAction; cells: MatrixCellState[] }[]
+				rows: { action: PermissionCatalogAction; cells: MatrixCellState[] }[]
 			}
 		>()
 		for (const action of actions) {
@@ -328,7 +328,7 @@ export function MatrixView({
 	const baseRole = useMemo(() => activeRoles.find((r) => r.isBase), [activeRoles])
 	const hasBaseSelected = baseRole !== undefined && selectedKeys.includes(baseRole.key)
 
-	function cycleCell(role: ProjectedRole, action: PermissionAction, cell: MatrixCellState) {
+	function cycleCell(role: ProjectedRole, action: PermissionCatalogAction, cell: MatrixCellState) {
 		if (!writable) return
 		if (cell.kind !== 'direct') {
 			// unset / inherited -> set direct allow
@@ -604,14 +604,14 @@ function MatrixPluginGroup({
 }: {
 	readonly label: string
 	readonly rows: readonly {
-		readonly action: PermissionAction
+		readonly action: PermissionCatalogAction
 		readonly cells: readonly MatrixCellState[]
 	}[]
 	readonly expanded: boolean
 	readonly selectedRoles: readonly ProjectedRole[]
 	readonly writable: boolean
 	onToggle(): void
-	onCycle(role: ProjectedRole, action: PermissionAction, cell: MatrixCellState): void
+	onCycle(role: ProjectedRole, action: PermissionCatalogAction, cell: MatrixCellState): void
 }) {
 	const locale = usePermissionLocale()
 	return (

@@ -21,18 +21,20 @@ import {
 	packageMutationLimit,
 	type LocalPackageLocation,
 	type ManagedPackage,
-	type RegistryInspection,
+	type PackageRegistryInspection,
 	type PackageManagerSnapshot,
 	type PackageMutationFailure,
 	type PackageMutationResult,
-	type PackageInstallConfirmation,
+	type PackageInstallConfirmationResult,
 	type PackageInstallPlan,
 	type PackagePreparationResult,
 	type PackageMarket,
 	type MarketInstallRequest,
 	type MarketCatalogFilters,
+	type MarketPackageLookup,
 	type MarketPackageQuery,
 	type MarketRelease,
+	type MarketReleaseLookup,
 	type MarketReleaseQuery,
 } from './contracts.ts'
 import { defaultNpmMirrors, marketInstallRequestSchema, PackageMarketClient } from './market.ts'
@@ -153,7 +155,7 @@ export class ManagedPackageStore {
 					'Managed package store already has a writer. Close that process; remove a stale .writer only during offline maintenance.',
 					{ cause },
 				),
-				{ code: 'PACKAGE_STORE_WRITER_CONFLICT' },
+				{ code: 'package_store_writer_conflict' },
 			)
 		}
 		try {
@@ -234,7 +236,7 @@ export class ManagedPackageStore {
 		return searchRegistry(this.engine.readConfig({ dir: this.rootDir }), query, includeAll, signal)
 	}
 
-	async inspectRegistry(spec: string): Promise<RegistryInspection> {
+	async inspectRegistry(spec: string): Promise<PackageRegistryInspection> {
 		this.assertOpen()
 		if (typeof spec !== 'string') throw new TypeError('Enter a registry package name.')
 		const request = this.parseRequest(spec)
@@ -283,9 +285,9 @@ export class ManagedPackageStore {
 		return readLocalPackage(location, process.cwd(), this.installation?.packages ?? [])
 	}
 
-	marketPackages(marketId: string, query?: MarketPackageQuery) {
+	listMarketPackages(marketId: string, query?: MarketPackageQuery) {
 		this.assertOpen()
-		return this.market.packages(marketId, query)
+		return this.market.listPackages(marketId, query)
 	}
 
 	marketFacets(marketId: string, filters?: MarketCatalogFilters) {
@@ -293,19 +295,19 @@ export class ManagedPackageStore {
 		return this.market.facets(marketId, filters)
 	}
 
-	marketPackage(marketId: string, name: string, registry?: string) {
+	getMarketPackage(input: MarketPackageLookup) {
 		this.assertOpen()
-		return this.market.package(marketId, name, registry)
+		return this.market.getPackage(input)
 	}
 
-	marketRelease(marketId: string, name: string, version: string, registry?: string) {
+	getMarketRelease(input: MarketReleaseLookup) {
 		this.assertOpen()
-		return this.market.release(marketId, name, version, registry)
+		return this.market.getRelease(input)
 	}
 
-	marketReleases(marketId: string, name: string, query?: MarketReleaseQuery) {
+	listMarketReleases(marketId: string, name: string, query?: MarketReleaseQuery) {
 		this.assertOpen()
-		return this.market.releases(marketId, name, query)
+		return this.market.listReleases(marketId, name, query)
 	}
 
 	prepareInstall(specs: readonly string[]): Promise<PackagePreparationResult> {
@@ -323,7 +325,7 @@ export class ManagedPackageStore {
 						throw new Error(`Conflicting specs for package ${request.name}`)
 					requests.set(request.name, request)
 				} catch (error) {
-					failed.push(failure(input, 'INVALID_SPEC', error))
+					failed.push(failure(input, 'invalid_spec', error))
 				}
 			}
 			if (failed.length > 0) return { ok: false, failed }
@@ -341,7 +343,7 @@ export class ManagedPackageStore {
 				failed: [
 					failure(
 						'',
-						'INVALID_SPEC',
+						'invalid_spec',
 						new Error(`Select between 1 and ${packageMutationLimit} market releases`),
 					),
 				],
@@ -355,7 +357,7 @@ export class ManagedPackageStore {
 				failed.push(
 					failure(
 						`<item ${index + 1}>`,
-						'INVALID_SPEC',
+						'invalid_spec',
 						new Error('Select a market, canonical registry, package name and exact version'),
 					),
 				)
@@ -363,7 +365,7 @@ export class ManagedPackageStore {
 				failed.push(
 					failure(
 						parsed.output.name,
-						'INVALID_SPEC',
+						'invalid_spec',
 						new Error('Select one release per package name'),
 					),
 				)
@@ -379,11 +381,7 @@ export class ManagedPackageStore {
 		const checked = new Map<string, CheckedPlugin>()
 		for (let start = 0; start < selections.length; start += MAX_CONCURRENT_RELEASE_READS) {
 			const batch = selections.slice(start, start + MAX_CONCURRENT_RELEASE_READS)
-			const reads = await Promise.all(
-				batch.map(({ marketId, name, version, registry }) =>
-					this.market.release(marketId, name, version, registry),
-				),
-			)
+			const reads = await Promise.all(batch.map((release) => this.market.getRelease(release)))
 			const failed: PackageMutationFailure[] = []
 			for (const [index, read] of reads.entries()) {
 				const request = batch[index]!
@@ -398,7 +396,7 @@ export class ManagedPackageStore {
 					failed.push(
 						failure(
 							`${request.name}@${request.version}`,
-							'MARKET_FAILED',
+							'market_failed',
 							new Error(read.error.message),
 						),
 					)
@@ -413,7 +411,7 @@ export class ManagedPackageStore {
 			try {
 				const graph = await resolvePluginDependencies(checked, this.market, installed.packages)
 				if (graph.ok === false)
-					return { ok: false, failed: [failure(graph.name, 'MARKET_FAILED', graph.message)] }
+					return { ok: false, failed: [failure(graph.name, 'market_failed', graph.message)] }
 				for (const [name, release] of graph.selected) {
 					if (checked.has(name)) continue
 					const requiredBy = graph.requirements
@@ -424,7 +422,7 @@ export class ManagedPackageStore {
 			} catch (error) {
 				this.assertOpen()
 				this.options.signal?.throwIfAborted()
-				return { ok: false, failed: [failure('', 'MARKET_FAILED', error)] }
+				return { ok: false, failed: [failure('', 'market_failed', error)] }
 			}
 		}
 		const requests = [...resolved.values()].map(({ name, version }) => ({
@@ -436,7 +434,7 @@ export class ManagedPackageStore {
 	}
 
 	/** Confirms the same private revision; no re-resolution, downloads or build scripts occur here. */
-	confirmInstall(planId: string): Promise<PackageInstallConfirmation> {
+	confirmInstall(planId: string): Promise<PackageInstallConfirmationResult> {
 		return this.serialize(async () => {
 			const pending = this.pending
 			if (
@@ -451,7 +449,7 @@ export class ManagedPackageStore {
 					[
 						failure(
 							'',
-							'INVALID_PLAN',
+							'invalid_plan',
 							new Error('Installation preview expired or changed; prepare it again'),
 						),
 					],
@@ -503,14 +501,14 @@ export class ManagedPackageStore {
 					return confirmationResult(
 						names.filter((name) => !unpublished.has(name)),
 						error.unpublished.length > 0
-							? error.unpublished.map((name) => failure(name, 'INSTALL_FAILED', error))
-							: [failure('', 'INSTALL_FAILED', error)],
+							? error.unpublished.map((name) => failure(name, 'install_failed', error))
+							: [failure('', 'install_failed', error)],
 						pending.sources.filter(({ name }) => !unpublished.has(name)),
 					)
 				}
 				return confirmationResult(
 					[],
-					names.map((name) => failure(name, 'INSTALL_FAILED', error)),
+					names.map((name) => failure(name, 'install_failed', error)),
 				)
 			} finally {
 				if (this.installation !== pending.installation)
@@ -521,7 +519,7 @@ export class ManagedPackageStore {
 
 	private async prepare(
 		requests: readonly PackageRequest[],
-		marketReleases?: ReadonlyMap<string, CheckedMarketRelease>,
+		listMarketReleases?: ReadonlyMap<string, CheckedMarketRelease>,
 	): Promise<PackagePreparationResult> {
 		await this.discardPending()
 		const next = cloneManifest(await this.readManifest())
@@ -532,7 +530,7 @@ export class ManagedPackageStore {
 			prepared = await this.acquireInstallation(
 				next,
 				requests.map((r) => r.name),
-				marketReleases,
+				listMarketReleases,
 				previous,
 			)
 			const lock = parseYaml(await readFile(resolve(prepared.directory, 'pnpm-lock.yaml'), 'utf8'))
@@ -552,7 +550,7 @@ export class ManagedPackageStore {
 						`Cannot verify the prepared release of ${pkg.name}`,
 						undefined,
 					)
-				const expected = marketReleases?.get(pkg.name)
+				const expected = listMarketReleases?.get(pkg.name)
 				if (
 					expected &&
 					(expected.version !== resolution.version || expected.integrity !== resolution.integrity)
@@ -629,8 +627,8 @@ export class ManagedPackageStore {
 				failed:
 					(error instanceof PublicMutationError || error instanceof PackageSourceConflict) &&
 					error.input
-						? [failure(error.input, 'INSTALL_FAILED', error)]
-						: requests.map((request) => failure(request.input, 'INSTALL_FAILED', error)),
+						? [failure(error.input, 'install_failed', error)]
+						: requests.map((request) => failure(request.input, 'install_failed', error)),
 			}
 		}
 	}
@@ -667,7 +665,7 @@ export class ManagedPackageStore {
 						failed.push(
 							failure(
 								input,
-								'INVALID_SPEC',
+								'invalid_spec',
 								new Error(`Conflicting specs for package ${parsed.name}`),
 							),
 						)
@@ -677,7 +675,7 @@ export class ManagedPackageStore {
 				requests.set(parsed.name, parsed)
 				next.dependencies[parsed.name] = parsed.wanted
 			} catch (error) {
-				failed.push(failure(input, 'INVALID_SPEC', error))
+				failed.push(failure(input, 'invalid_spec', error))
 			}
 		}
 		const requested = [...requests.keys()]
@@ -694,9 +692,9 @@ export class ManagedPackageStore {
 					[
 						...failed,
 						...error.unpublished.map((name) =>
-							failure(requests.get(name)?.input ?? name, 'INSTALL_FAILED', error),
+							failure(requests.get(name)?.input ?? name, 'install_failed', error),
 						),
-						...(pending.size > 0 ? [] : [failure('', 'INSTALL_FAILED', error)]),
+						...(pending.size > 0 ? [] : [failure('', 'install_failed', error)]),
 					],
 				)
 			}
@@ -705,7 +703,7 @@ export class ManagedPackageStore {
 				[
 					...failed,
 					...[...requests.values()].map((request) =>
-						failure(request.input, 'INSTALL_FAILED', error),
+						failure(request.input, 'install_failed', error),
 					),
 				],
 			)
@@ -722,7 +720,7 @@ export class ManagedPackageStore {
 				[
 					failure(
 						'',
-						'REMOVE_FAILED',
+						'remove_failed',
 						new Error('The installation changed. Refresh packages and review removal again.'),
 					),
 				],
@@ -736,7 +734,7 @@ export class ManagedPackageStore {
 		for (const raw of inputs) {
 			const name = raw.trim()
 			if (!isPackageName(name)) {
-				failed.push(failure(raw, 'INVALID_SPEC', new Error('Expected an npm package name')))
+				failed.push(failure(raw, 'invalid_spec', new Error('Expected an npm package name')))
 				continue
 			}
 			if (!Object.hasOwn(next.dependencies, name)) {
@@ -748,7 +746,7 @@ export class ManagedPackageStore {
 					failed.push(
 						failure(
 							raw,
-							'REMOVE_FAILED',
+							'remove_failed',
 							readErrorCode(error) === 'ENOENT' ? new Error('Package is not managed') : error,
 						),
 					)
@@ -776,14 +774,14 @@ export class ManagedPackageStore {
 					removed.filter((name) => !pending.has(name)),
 					[
 						...failed,
-						...error.unpublished.map((name) => failure(name, 'REMOVE_FAILED', error)),
-						...(pending.size > 0 ? [] : [failure('', 'REMOVE_FAILED', error)]),
+						...error.unpublished.map((name) => failure(name, 'remove_failed', error)),
+						...(pending.size > 0 ? [] : [failure('', 'remove_failed', error)]),
 					],
 				)
 			}
 			return mutationResult(
 				[],
-				[...failed, ...removed.map((name) => failure(name, 'REMOVE_FAILED', error))],
+				[...failed, ...removed.map((name) => failure(name, 'remove_failed', error))],
 			)
 		}
 	}
@@ -829,7 +827,7 @@ export class ManagedPackageStore {
 	private async acquireInstallation(
 		next: ManagedManifest,
 		requested: readonly string[],
-		marketReleases?: ReadonlyMap<string, CheckedMarketRelease>,
+		listMarketReleases?: ReadonlyMap<string, CheckedMarketRelease>,
 		previous?: PackageManagerSnapshot,
 	): Promise<PreparedInstallation> {
 		if (!this.writer) throw new Error('Package store must be initialized before mutation')
@@ -845,7 +843,7 @@ export class ManagedPackageStore {
 			}
 			let result: Awaited<ReturnType<PnpmEngine['install']>>
 			const options = this.installOptions(next, directory)
-			for (const expected of marketReleases?.values() ?? []) {
+			for (const expected of listMarketReleases?.values() ?? []) {
 				const scope = expected.name.startsWith('@') ? expected.name.split('/')[0]! : undefined
 				const registry = (scope && options.registries?.[scope]) || options.registries?.default
 				const base = registry?.replace(/\/$/, '')
@@ -1305,7 +1303,7 @@ function normalizeMutationInputs(values: unknown): NormalizedMutationInputs {
 		return {
 			inputs: [],
 			failed: [
-				failure('', 'INVALID_SPEC', new TypeError('Package mutation specs must be an array')),
+				failure('', 'invalid_spec', new TypeError('Package mutation specs must be an array')),
 			],
 			tooLarge: false,
 			overflowInput: '',
@@ -1315,7 +1313,7 @@ function normalizeMutationInputs(values: unknown): NormalizedMutationInputs {
 		return {
 			inputs: [],
 			failed: [
-				failure('', 'INVALID_SPEC', new Error('Package mutation requires at least one input')),
+				failure('', 'invalid_spec', new Error('Package mutation requires at least one input')),
 			],
 			tooLarge: false,
 			overflowInput: '',
@@ -1340,7 +1338,7 @@ function normalizeMutationInputs(values: unknown): NormalizedMutationInputs {
 			failed.push(
 				failure(
 					`<item ${index + 1}>`,
-					'INVALID_SPEC',
+					'invalid_spec',
 					new TypeError('Package mutation inputs must be strings'),
 				),
 			)
@@ -1363,11 +1361,11 @@ function failure(
 		input,
 		code:
 			error instanceof InvalidInstallPlan
-				? 'INVALID_PLAN'
+				? 'invalid_plan'
 				: error instanceof PackageSourceConflict
-					? 'SOURCE_CONFLICT'
-					: readErrorCode(error) === 'HOST_GRAPH_BUSY'
-						? 'HOST_GRAPH_BUSY'
+					? 'source_conflict'
+					: readErrorCode(error) === 'host_graph_busy'
+						? 'host_graph_busy'
 						: code,
 		message:
 			error instanceof PublicMutationError
@@ -1401,7 +1399,7 @@ function confirmationResult(
 	succeeded: readonly string[],
 	failed: readonly PackageMutationFailure[],
 	completedEntries: readonly PluginSourcePublication[] = [],
-): PackageInstallConfirmation {
+): PackageInstallConfirmationResult {
 	const published: string[] = []
 	const withdrawn: string[] = []
 	for (const { action, name } of completedEntries) {
@@ -1421,27 +1419,35 @@ function mutationBatchTooLarge(overflowInput: string): PackageMutationResult {
 		[
 			failure(
 				overflowInput,
-				'INVALID_SPEC',
+				'invalid_spec',
 				new Error(`A package mutation accepts at most ${packageMutationLimit} unique inputs`),
 			),
 		],
 	)
 }
 
-class InvalidInstallPlan extends Error {}
+class InvalidInstallPlan extends Error {
+	override readonly name = 'InvalidInstallPlan'
+	readonly code = 'invalid_plan'
+}
 
 class PublicMutationError extends Error {
+	override readonly name: string = 'PublicMutationError'
+	readonly code: string = 'package_mutation_failed'
+
 	constructor(
 		message: string,
 		cause: unknown,
 		readonly input?: string,
 	) {
 		super(message, { cause })
-		this.name = 'PublicMutationError'
 	}
 }
 
 class EntryPublicationError extends PublicMutationError {
+	override readonly name = 'EntryPublicationError'
+	override readonly code = 'entry_publication_failed'
+
 	constructor(
 		readonly unpublished: readonly string[],
 		cause: unknown,

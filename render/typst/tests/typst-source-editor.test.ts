@@ -25,7 +25,7 @@ describe('native source editor', () => {
 			// A caller changing the native view flag cannot bypass project admission.
 			template.setEditable(true)
 			template.commands.insertContentAt(1, { type: 'text', text: '越权修改' })
-			expect(issues.at(-1)?.code).toBe('READ_ONLY')
+			expect(issues.at(-1)?.code).toBe('read_only')
 			body.commands.insertContentAt(1, { type: 'text', text: '更新：' })
 			expect(
 				project.apply({
@@ -91,7 +91,7 @@ describe('native source editor', () => {
 			editor.view.dispatch(old)
 			expect(project.snapshot().files['main.typ']).toBe('Agent 最新正文')
 			expect(editor.getText()).toContain('Agent 最新正文')
-			expect(issues.at(-1)?.code).toBe('CONFLICT')
+			expect(issues.at(-1)?.code).toBe('conflict')
 		} finally {
 			editor.destroy()
 		}

@@ -1,8 +1,9 @@
 export const PAGE_SIZE = 50
 export const MAX_ACTION_PAGE_SIZE = 500
 
-export class PermissionPageError extends Error {
-	readonly code = 'CURSOR_STALE' as const
+export class PermissionCursorStaleError extends Error {
+	override readonly name = 'PermissionCursorStaleError'
+	readonly code = 'cursor_stale' as const
 }
 
 export function cursor<K>(token: string | undefined, query: string, parse: (value: unknown) => K) {
@@ -22,7 +23,7 @@ export function cursor<K>(token: string | undefined, query: string, parse: (valu
 		!Number.isSafeInteger(parts[1]) ||
 		parts[1] < 0
 	)
-		throw new PermissionPageError(
+		throw new PermissionCursorStaleError(
 			'Permissions cursor no longer matches this query. Read the first page again.',
 		)
 	return { revision: parts[1], after: parse(parts[2]) }
@@ -38,7 +39,9 @@ export function page<T, Out>(
 	pageSize: number = PAGE_SIZE,
 ) {
 	if (expected !== undefined && expected !== revision)
-		throw new PermissionPageError('Permissions changed between pages. Read the first page again.')
+		throw new PermissionCursorStaleError(
+			'Permissions changed between pages. Read the first page again.',
+		)
 	const visible = items.slice(0, pageSize)
 	return {
 		items: visible.map(project),

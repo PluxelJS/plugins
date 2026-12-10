@@ -1,5 +1,4 @@
 import {
-	CONFIG_SCHEMA,
 	type Context,
 	BasePlugin,
 	encodePluginNodeAddressBytes,
@@ -8,6 +7,7 @@ import {
 	pluginNodeAddressEqual,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import * as v from 'valibot'
@@ -26,7 +26,7 @@ import type {
 	RateIdentity,
 	RateLimiter,
 	RatePolicy,
-	RatesBinding,
+	RatesScope,
 	ResolvedRatePolicy,
 } from './types.ts'
 import {
@@ -54,7 +54,7 @@ export type {
 	RateLimiter,
 	RatePolicy,
 	RatesArgument,
-	RatesBinding,
+	RatesScope,
 	RatesErrorCode,
 	ResolvedRatePolicy,
 	WindowRatePolicy,
@@ -74,8 +74,8 @@ export const MemoryRatesBackendConfig = v.object({
 export type MemoryRatesBackendPluginConfig = v.InferOutput<typeof MemoryRatesBackendConfig>
 
 /** Abstract caller-aware admission capability. Consumers depend on this token. */
-export abstract class Rates extends BasePlugin implements RatesBinding {
-	abstract readonly global: RatesBinding
+export abstract class Rates extends BasePlugin implements RatesScope {
+	abstract readonly global: RatesScope
 	abstract use(name: string, policy: RatePolicy): RateLimiter
 }
 
@@ -143,11 +143,11 @@ export class RatesPlugin extends Rates {
 		return this.binding(false).use(name, policy)
 	}
 
-	override get global(): RatesBinding {
+	override get global(): RatesScope {
 		return this.binding(true)
 	}
 
-	private binding(global: boolean): RatesBinding {
+	private binding(global: boolean): RatesScope {
 		this.assertActive()
 		const owner = this.owner()
 		return { use: (name, policy) => this.open(owner, global, name, policy) }

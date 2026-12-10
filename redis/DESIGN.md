@@ -42,7 +42,7 @@ fail closed。这样正常 allow 保持与 `limit` 无关的读取量，deny 不
 - `RedisRatesBackendPlugin`：内置四算法 `RatesBackend` adapter；
 - `RedisConfig`：连接与有界 queue 配置；
 - `RedisClient`：client type；
-- `RedisNotRunningError` / `RedisConnectionNotFoundError` / `RedisConnectionError`：稳定的 lifecycle 与 selection failure。
+- `RedisStoppedError` / `RedisConnectionNotFoundError` / `RedisConnectionError`：稳定的 lifecycle 与 selection failure。
 
 不包装普通 node-redis command。额外 facade 会制造第二套 Redis API，并阻碍 transaction、stream、pub/sub 与新命令。
 

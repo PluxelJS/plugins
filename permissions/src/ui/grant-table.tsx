@@ -1,3 +1,4 @@
+import type { Perm } from '@pluxel/services/permissions'
 import { m } from '#i18n/messages'
 import {
 	Alert,
@@ -19,12 +20,11 @@ import {
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { useEffect, useMemo, useState } from 'react'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionChangeOwner,
-	PermissionEffect,
 	PermissionInheritedGrant,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
 import { DirectGrantRow, GrantPluginGroupRows, InheritedGrantRow } from './grant-table/rows.tsx'
@@ -149,7 +149,7 @@ export function GrantTable({
 	readonly owner: PermissionChangeOwner
 	readonly directGrants: readonly ProjectedGrantRow[]
 	readonly inheritedGrants: readonly PermissionInheritedGrant[]
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly roles: readonly ProjectedRole[]
 	readonly roleNameMap: ReadonlyMap<string, string>
@@ -158,7 +158,7 @@ export function GrantTable({
 	readonly refresh?: number
 	readonly truncated?: boolean
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	readonly defaultGroupByPlugin?: boolean
 	onDraftChange(next: StagingDraft): void
 	onJumpToRole(selection: EntitySelection): void
@@ -192,7 +192,7 @@ export function GrantTable({
 
 	// Bulk popovers
 	const [bulkScopeOpen, setBulkScopeOpen] = useState(false)
-	const [bulkScopeDraft, setBulkScopeDraft] = useState<SerializedScopeSelector>([])
+	const [bulkScopeDraft, setBulkScopeDraft] = useState<PermissionScopeSelectorDto>([])
 	const [bulkExpiryOpen, setBulkExpiryOpen] = useState(false)
 	const [bulkExpiryPreset, setBulkExpiryPreset] = useState('permanent')
 	const [bulkExpiryMinutes, setBulkExpiryMinutes] = useState<number | string>(60)
@@ -272,7 +272,7 @@ export function GrantTable({
 		setPage(1)
 	}, [needle, pluginFilter, scopeFilter, effectFilter, stagedOnly, showInherited])
 
-	const matchesScopeFilter = (selector: SerializedScopeSelector) => {
+	const matchesScopeFilter = (selector: PermissionScopeSelectorDto) => {
 		if (!scopeFilter) return true
 		if (scopeFilter === GLOBAL_SCOPE_FILTER) return selector.length === 0
 		return selector.some((t) => termScopeId(t) === scopeFilter)
@@ -529,8 +529,8 @@ export function GrantTable({
 	function updateRow(
 		row: ProjectedGrantRow,
 		patch: {
-			readonly effect?: PermissionEffect
-			readonly selector?: SerializedScopeSelector
+			readonly effect?: Perm.ActionEffect
+			readonly selector?: PermissionScopeSelectorDto
 			readonly expiresAt?: number | null
 		},
 	) {
@@ -576,7 +576,7 @@ export function GrantTable({
 		setSelectedKeys(new Set())
 	}
 
-	function overrideInherited(entry: PermissionInheritedGrant, effect: PermissionEffect) {
+	function overrideInherited(entry: PermissionInheritedGrant, effect: Perm.ActionEffect) {
 		const targetDefKey = formatPluginDefinitionReference(entry.grant.definition)
 		const exactDirect = directGrants.find(
 			(row) =>

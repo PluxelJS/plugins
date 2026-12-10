@@ -119,7 +119,7 @@ describe.skipIf(!redisUrl)('Redis 7 rates integration', () => {
 				await backend.consume({ key: 'cross-type-policy', owner: null, policy: logPolicy, cost: 1 })
 				await expect(
 					backend.consume({ key: 'cross-type-policy', owner: null, policy: fixed, cost: 1 }),
-				).rejects.toMatchObject({ code: 'RATES_POLICY_CONFLICT', active: logPolicy })
+				).rejects.toMatchObject({ code: 'rates_policy_conflict', active: logPolicy })
 				await backend.consume({ key: 'owner-mismatch', owner: null, policy: fixed, cost: 1 })
 				await expect(
 					backend.consume({

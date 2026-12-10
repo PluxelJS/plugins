@@ -1,6 +1,7 @@
 import { deserialize, serialize } from 'node:v8'
 import { CacheBackend, type CacheValue } from '@pluxel/plugin-cache'
-import { CONFIG_SCHEMA, Plugin } from '@pluxel/core'
+import { Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as v from 'valibot'
 import { Redis, type RedisConnection } from './client.ts'
 import { defineRedisScript } from './scripts.ts'
@@ -54,7 +55,7 @@ export const RedisCacheBackendConfig = v.object({
 
 export type RedisCacheBackendPluginConfig = v.InferOutput<typeof RedisCacheBackendConfig>
 
-/** CacheBackend adapter shipped with @pluxel/redis. */
+/** CacheBackend adapter shipped with @pluxel/plugin-redis. */
 @Plugin(CacheBackend, { displayName: 'Redis Cache Backend' })
 export class RedisCacheBackendPlugin extends CacheBackend {
 	declare static readonly [CONFIG_SCHEMA]: typeof RedisCacheBackendConfig

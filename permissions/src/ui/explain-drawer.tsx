@@ -15,11 +15,11 @@ import {
 import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionExplanation,
 	PermissionOwner,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { actionAddress, CandidateInput } from './candidate-input.tsx'
 import { usePermissionLocale, managerScope } from './manager.scope.ts'
@@ -50,7 +50,7 @@ export function ExplainDrawer({
 	readonly opened: boolean
 	onClose(): void
 	readonly initialSubjectKey?: string
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly roleNameMap: ReadonlyMap<string, string>
 	readonly refresh: number
@@ -59,11 +59,11 @@ export function ExplainDrawer({
 }) {
 	const locale = usePermissionLocale()
 	const reasons = {
-		'super-subject': m.deployment_super_subject({}, { locale }),
+		super_subject: m.deployment_super_subject({}, { locale }),
 		rule: m.allowed_by_rule({}, { locale }),
 		default: m.allowed_by_default({}, { locale }),
-		'explicit-deny': m.denied_by_rule({}, { locale }),
-		'default-deny': m.denied_by_default({}, { locale }),
+		explicit_deny: m.denied_by_rule({}, { locale }),
+		default_deny: m.denied_by_default({}, { locale }),
 		undeclared: m.undeclared_action({}, { locale }),
 	} as const
 
@@ -91,7 +91,7 @@ export function ExplainDrawer({
 	const [manualMode, setManualMode] = useState(false)
 	const [manualDefinition, setManualDefinition] = useState('')
 	const [manualAction, setManualAction] = useState('')
-	const [context, setContext] = useState<SerializedScopeSelector>([])
+	const [context, setContext] = useState<PermissionScopeSelectorDto>([])
 	const [result, setResult] = useState<{ data: PermissionExplanation; refresh: number }>()
 	const [pending, setPending] = useState(false)
 	const [error, setError] = useState<string>()
@@ -105,7 +105,7 @@ export function ExplainDrawer({
 	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
 
 	const actionByKey = useMemo(() => {
-		const map = new Map<string, PermissionAction>()
+		const map = new Map<string, PermissionCatalogAction>()
 		for (const item of actions) {
 			map.set(actionLookupKey(item.definition, item.action), item)
 		}

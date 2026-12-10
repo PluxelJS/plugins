@@ -3,7 +3,7 @@ import { handleCookieCommit } from '../src/cookie-commit.ts'
 import { SessionStore } from '../src/sessions.ts'
 
 function request(ticket: string, origin: string = 'https://admin.example'): Request {
-	return new Request('https://admin.example/__pluxel/admin-access/cookie/commit', {
+	return new Request('https://admin.example/__pluxel/management-access/cookie/commit', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json', origin },
 		body: JSON.stringify({ ticket }),

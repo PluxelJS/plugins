@@ -7,7 +7,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
 import { build } from 'vite'
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { it } from 'vitest'
 
 const run = promisify(execFile)
@@ -407,10 +407,10 @@ it('consumes isolated built source, editor, browser and native artifacts', async
  assert.equal(accepted(printTypstDocument(reopened.document)).source,printed.source);
  const unsupported=parseTypstDocument('#let editorial-note = 1\n正文');
  assert.equal(unsupported.ok,false);
- assert.equal(unsupported.issues[0].code,'UNSUPPORTED_SYNTAX');
+ assert.equal(unsupported.issues[0].code,'unsupported_syntax');
  const invalid=printTypstDocument({type:'doc',content:[{type:'paragraph',attrs:{path:'server-note.typ'}}]});
  assert.equal(invalid.ok,false);
- assert.equal(invalid.issues[0].code,'INVALID_DOCUMENT');
+ assert.equal(invalid.issues[0].code,'invalid_document');
  await writeFile('document-view.json',JSON.stringify({revision:1,document:reopened.document,references:[
   {id:'chapter-actions',title:'行动',kind:'heading'}
  ]}));
@@ -833,7 +833,7 @@ it('consumes isolated built source, editor, browser and native artifacts', async
 		configFile: false,
 		root: nativeChecker,
 		logLevel: 'error',
-		plugins: [pluxel()],
+		plugins: [pluxelVite()],
 		build: {
 			ssr: join(nativeChecker, 'acceptance-native-runner.ts'),
 			outDir: 'run',

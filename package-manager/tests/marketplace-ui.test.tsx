@@ -230,7 +230,7 @@ it('opens same-registry dependency details and returns to the exact release and 
 			if (props.identity.name === pkg.name) return createElement(data.Package, props)
 			if (props.identity.name === 'missing-plugin')
 				return props.children({
-					data: { ok: false, error: { code: 'NOT_INDEXED', message: 'Not indexed' } },
+					data: { ok: false, error: { code: 'not_indexed', message: 'Not indexed' } },
 					isFetching: false,
 					refetch: async () => {},
 				})

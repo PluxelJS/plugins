@@ -155,18 +155,26 @@ export type InvoiceImageResult =
 	  }
 
 export class InvoiceError extends Error {
-	override readonly name = 'InvoiceError'
+	override readonly name: string = 'InvoiceError'
 	constructor(
 		readonly code:
-			| 'BUSY'
-			| 'NOT_RUNNING'
-			| 'TIMEOUT'
-			| 'VLM_NOT_CONFIGURED'
-			| 'VLM_HTTP'
-			| 'VLM_RESPONSE',
+			| 'busy'
+			| 'stopped'
+			| 'timeout'
+			| 'vlm_not_configured'
+			| 'vlm_http'
+			| 'vlm_response',
 		message: string,
 		readonly httpStatus?: number,
 	) {
 		super(message)
+	}
+}
+
+export class InvoiceStoppedError extends InvoiceError {
+	override readonly name = 'InvoiceStoppedError'
+
+	constructor(message: string) {
+		super('stopped', message)
 	}
 }

@@ -21,7 +21,7 @@ vi.mock('s3mini', () => ({
 	},
 }))
 
-import { S3, S3NotRunningError, S3Plugin } from '../src/index.ts'
+import { S3, S3StoppedError, S3Plugin } from '../src/index.ts'
 import { DocumentsPlugin } from './fixtures/result-consumer.ts'
 
 @Plugin()
@@ -169,7 +169,7 @@ describe('S3Plugin remote backend', () => {
 			expect(eastClient).not.toBe(westClient)
 			expect(host.require(S3ConsumerA.nodeAddress()).s3.bucketIds()).toEqual(['east', 'west'])
 			expect(() => host.require(S3ConsumerA.nodeAddress()).s3.bucket('missing')).toThrowError(
-				expect.objectContaining({ code: 'S3_BUCKET_NOT_FOUND' }),
+				expect.objectContaining({ code: 's3_bucket_not_found' }),
 			)
 			expect(s3Mock.configs.map((config) => config.endpoint).sort()).toEqual([
 				'https://east-bucket.s3.example.com',
@@ -224,7 +224,7 @@ describe('S3Plugin remote backend', () => {
 			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
 
 			await host.stop(S3Plugin.nodeAddress())
-			await expect(pending).rejects.toBeInstanceOf(S3NotRunningError)
+			await expect(pending).rejects.toBeInstanceOf(S3StoppedError)
 			expect(() => bucket.client).toThrow('Plugin owner stopped')
 		}
 	})

@@ -178,7 +178,10 @@ export function createSnapshot(
 }
 
 function notReady() {
-	return new PermissionEngineError('NOT_READY', 'Permissions policy is unavailable')
+	return new PermissionEngineError({
+		reason: 'not_ready',
+		message: 'Permissions policy is unavailable',
+	})
 }
 
 export class PermissionRuntime implements PermissionEngine.Runtime {
@@ -441,7 +444,10 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		signal?.throwIfAborted()
 		this.current()
 		if (this.#pendingWrites >= MAX_PENDING_WRITES)
-			throw new PermissionEngineError('OVERLOADED', 'Permissions write queue is full')
+			throw new PermissionEngineError({
+				reason: 'overloaded',
+				message: 'Permissions write queue is full',
+			})
 		this.#pendingWrites++
 		let started = false
 		let released = false
@@ -489,7 +495,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 					if (error instanceof StorageCommitUnknown) {
 						this.recover(error)
 						return Result.err({
-							code: 'COMMIT_UNKNOWN',
+							code: 'commit_unknown',
 							message:
 								'Permissions could not confirm this commit. Read current policy after recovery.',
 						} as const)
@@ -550,10 +556,10 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 				if (error !== RETRY) throw error
 			}
 		}
-		throw new PermissionEngineError(
-			'POLICY_BUSY',
-			'Permissions policy changed repeatedly during the read',
-		)
+		throw new PermissionEngineError({
+			reason: 'policy_busy',
+			message: 'Permissions policy changed repeatedly during the read',
+		})
 	}
 
 	read<T extends { readonly revision: number }>(
@@ -775,7 +781,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 
 function conflict(currentRevision: number) {
 	return Result.err({
-		code: 'REVISION_CONFLICT',
+		code: 'revision_conflict',
 		currentRevision,
 		message: 'Permissions policy has changed',
 	} as const)
@@ -783,7 +789,7 @@ function conflict(currentRevision: number) {
 
 export function invalidPolicyResult(error: InvalidPolicy) {
 	return Result.err({
-		code: 'INVALID_POLICY',
+		code: 'invalid_policy',
 		field: error.field,
 		message: error.message,
 	} as const)

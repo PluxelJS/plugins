@@ -1,9 +1,11 @@
-import { CONFIG_SCHEMA, BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { Playwright } from '@pluxel/plugin-playwright'
 import type { BrowserContext } from 'playwright-core'
 import { InvoiceConfig, InvoiceCredentialSchema } from './config.ts'
 import {
 	InvoiceError,
+	InvoiceStoppedError,
 	type InvoiceExtraction,
 	type InvoiceImage,
 	type InvoiceImageResult,
@@ -26,6 +28,7 @@ export {
 	type InvoiceLineItem,
 	type InvoiceDetailIssue,
 	InvoiceError,
+	InvoiceStoppedError,
 	type InvoiceExtraction,
 	type InvoiceImage,
 	type InvoiceImageResult,
@@ -55,7 +58,7 @@ export class InvoicePlugin extends BasePlugin {
 			async () => {
 				generation.active = false
 				for (const controller of generation.calls.keys())
-					controller.abort(new InvoiceError('NOT_RUNNING', 'Invoice plugin stopped'))
+					controller.abort(new InvoiceStoppedError('Invoice plugin stopped'))
 				await Promise.allSettled(generation.calls.values())
 				this.apiKey = undefined
 				if (this.generation === generation) this.generation = undefined
@@ -111,7 +114,7 @@ export class InvoicePlugin extends BasePlugin {
 	private async model(image: InvoiceImage, prompt: string, signal: AbortSignal) {
 		if (!this.config.vlm || !this.apiKey)
 			throw new InvoiceError(
-				'VLM_NOT_CONFIGURED',
+				'vlm_not_configured',
 				'Configure the invoice VLM and its Vault credential before image recognition',
 			)
 		return await complete(this.config.vlm, this.apiKey, image, prompt, signal)
@@ -133,9 +136,9 @@ export class InvoicePlugin extends BasePlugin {
 			)
 		options.signal?.throwIfAborted()
 		const generation = this.generation
-		if (!generation?.active) throw new InvoiceError('NOT_RUNNING', 'Invoice plugin is not running')
+		if (!generation?.active) throw new InvoiceStoppedError('Invoice plugin is not running')
 		if (generation.calls.size >= this.config.maxConcurrent)
-			throw new InvoiceError('BUSY', 'Invoice capacity is full')
+			throw new InvoiceError('busy', 'Invoice capacity is full')
 		const controller = new AbortController()
 		const signal = options.signal
 			? AbortSignal.any([controller.signal, options.signal])
@@ -144,7 +147,7 @@ export class InvoicePlugin extends BasePlugin {
 		const owner = this.ctx.caller ?? this.ctx
 		const cleanup = owner.effects.defer(
 			async () => {
-				controller.abort(new InvoiceError('NOT_RUNNING', 'Invoice caller stopped'))
+				controller.abort(new InvoiceStoppedError('Invoice caller stopped'))
 				await task?.then(
 					(): undefined => undefined,
 					(): undefined => undefined,
@@ -154,7 +157,7 @@ export class InvoicePlugin extends BasePlugin {
 		)
 		const timer = setTimeout(
 			() =>
-				controller.abort(new InvoiceError('TIMEOUT', 'Invoice operation exceeded its time budget')),
+				controller.abort(new InvoiceError('timeout', 'Invoice operation exceeded its time budget')),
 			this.config.timeoutMs,
 		)
 		try {

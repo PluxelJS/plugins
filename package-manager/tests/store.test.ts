@@ -176,7 +176,7 @@ describe('ManagedPackageStore', () => {
 					ok: false,
 					failed: [
 						{
-							code: 'SOURCE_CONFLICT',
+							code: 'source_conflict',
 							message: expect.stringContaining('package:alpha::Provider'),
 						},
 					],
@@ -193,7 +193,7 @@ describe('ManagedPackageStore', () => {
 			})
 			expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'HOST_GRAPH_BUSY' }],
+				failed: [{ code: 'host_graph_busy' }],
 			})
 			expect(await store.snapshot()).toMatchObject({ revision: 0, packages: [] })
 			expect(await readdir(store.entriesDir)).toEqual([])
@@ -224,7 +224,7 @@ describe('ManagedPackageStore', () => {
 			await rm(betaEntry)
 			expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN', message: expect.stringContaining('beta') }],
+				failed: [{ code: 'invalid_plan', message: expect.stringContaining('beta') }],
 			})
 			expect(await store.snapshot()).toMatchObject({
 				revision: old.revision,
@@ -296,7 +296,7 @@ describe('ManagedPackageStore', () => {
 			})
 			expect(await store.confirmInstall(result.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 				published: [],
 				withdrawn: [],
 			})
@@ -318,7 +318,7 @@ describe('ManagedPackageStore', () => {
 		try {
 			expect(
 				await store.prepareInstall(['alpha@1.0.0', 'https://invalid/package.tgz']),
-			).toMatchObject({ ok: false, failed: [{ code: 'INVALID_SPEC' }] })
+			).toMatchObject({ ok: false, failed: [{ code: 'invalid_spec' }] })
 			expect(install).not.toHaveBeenCalled()
 			const first = await store.prepareInstall(['alpha@1.0.0'])
 			const second = await store.prepareInstall(['beta@2.0.0'])
@@ -326,7 +326,7 @@ describe('ManagedPackageStore', () => {
 			expect(await readdir(resolve(rootDir, 'revisions'))).toHaveLength(1)
 			expect(await store.confirmInstall(first.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 			})
 			expect(await store.confirmInstall(second.plan.id)).toMatchObject({
 				ok: true,
@@ -353,14 +353,14 @@ describe('ManagedPackageStore', () => {
 			await store.install(['beta@1.0.0'])
 			expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 			})
 			const expired = await store.prepareInstall(['alpha@1.0.0'])
 			if (!expired.ok) throw new Error('Expected prepared installation')
 			vi.spyOn(Date, 'now').mockReturnValue(expired.plan.expiresAt)
 			expect(await store.confirmInstall(expired.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 			})
 			const snapshot = await store.snapshot()
 			expect(snapshot.packages.map(({ name }) => name)).toEqual(['beta'])
@@ -385,7 +385,7 @@ describe('ManagedPackageStore', () => {
 		expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 			ok: false,
 			succeeded: [],
-			failed: [{ code: 'INSTALL_FAILED' }],
+			failed: [{ code: 'install_failed' }],
 			published: [],
 			withdrawn: [],
 		})
@@ -428,7 +428,7 @@ describe('ManagedPackageStore', () => {
 				failed: [
 					{
 						input: 'beta@2.1.0-rc.1',
-						code: 'INSTALL_FAILED',
+						code: 'install_failed',
 						message: expect.stringContaining('integrity'),
 					},
 				],
@@ -441,7 +441,7 @@ describe('ManagedPackageStore', () => {
 				.mockRejectedValueOnce(new Error('offline'))
 			expect(await store.prepareMarketInstall([alpha, beta])).toMatchObject({
 				ok: false,
-				failed: [{ input: 'beta@2.1.0-rc.1', code: 'MARKET_FAILED' }],
+				failed: [{ input: 'beta@2.1.0-rc.1', code: 'market_failed' }],
 			})
 			expect(install).toHaveBeenCalledTimes(1)
 			const direct = await store.prepareInstall(['alpha@0.9.0'])
@@ -474,7 +474,7 @@ describe('ManagedPackageStore', () => {
 			})
 			expect(await store.confirmInstall(selected.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 			})
 			expect(install).toHaveBeenCalledTimes(3)
 			expect(await store.snapshot()).toMatchObject({
@@ -602,7 +602,7 @@ describe('ManagedPackageStore', () => {
 			]) {
 				expect(await store.prepareMarketInstall(requests)).toMatchObject({
 					ok: false,
-					failed: [{ code: 'INVALID_SPEC' }],
+					failed: [{ code: 'invalid_spec' }],
 				})
 			}
 			expect(fetch).not.toHaveBeenCalled()
@@ -650,7 +650,7 @@ describe('ManagedPackageStore', () => {
 				)
 			expect(await store.prepareMarketInstall(selections)).toMatchObject({
 				ok: false,
-				failed: [{ input: '@example/plugin@1.0.0', code: 'MARKET_FAILED' }],
+				failed: [{ input: '@example/plugin@1.0.0', code: 'market_failed' }],
 			})
 			expect(install).not.toHaveBeenCalled()
 			fetch
@@ -661,7 +661,7 @@ describe('ManagedPackageStore', () => {
 				failed: [
 					{
 						input: '@example/plugin@1.0.0',
-						code: 'INSTALL_FAILED',
+						code: 'install_failed',
 						message: expect.stringContaining('same registry'),
 					},
 				],
@@ -794,7 +794,7 @@ describe('ManagedPackageStore', () => {
 			expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 				ok: false,
 				succeeded: ['alpha'],
-				failed: [{ input: 'beta', code: 'INSTALL_FAILED' }],
+				failed: [{ input: 'beta', code: 'install_failed' }],
 				published: ['alpha'],
 				withdrawn: [],
 			})
@@ -809,7 +809,7 @@ describe('ManagedPackageStore', () => {
 			expect(await readdir(resolve(rootDir, 'revisions'))).toHaveLength(1)
 			expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 				ok: false,
-				failed: [{ code: 'INVALID_PLAN' }],
+				failed: [{ code: 'invalid_plan' }],
 			})
 		} finally {
 			await store.close()
@@ -833,7 +833,7 @@ describe('ManagedPackageStore', () => {
 			expect(result).toMatchObject({
 				ok: false,
 				succeeded: ['alpha'],
-				failed: [{ input: 'beta@1.0.0', code: 'INSTALL_FAILED' }],
+				failed: [{ input: 'beta@1.0.0', code: 'install_failed' }],
 			})
 			const published = await store.snapshot()
 			expect(published.packages).toMatchObject([
@@ -869,7 +869,7 @@ describe('ManagedPackageStore', () => {
 			await mkdir(betaEntry)
 			expect(await store.remove(['beta'])).toMatchObject({
 				ok: false,
-				failed: [{ input: 'beta', code: 'REMOVE_FAILED' }],
+				failed: [{ input: 'beta', code: 'remove_failed' }],
 			})
 			expect(await store.snapshot()).toMatchObject({ packages: [], pendingRemovals: ['beta'] })
 
@@ -879,7 +879,7 @@ describe('ManagedPackageStore', () => {
 			expect(await store.confirmInstall(prepared.plan.id)).toMatchObject({
 				ok: false,
 				succeeded: ['alpha'],
-				failed: [{ input: 'beta', code: 'INSTALL_FAILED' }],
+				failed: [{ input: 'beta', code: 'install_failed' }],
 				published: ['alpha'],
 				withdrawn: [],
 			})
@@ -931,7 +931,7 @@ describe('ManagedPackageStore', () => {
 			expect(await store.remove(['alpha'])).toMatchObject({
 				ok: false,
 				succeeded: [],
-				failed: [{ input: 'alpha', code: 'REMOVE_FAILED' }],
+				failed: [{ input: 'alpha', code: 'remove_failed' }],
 			})
 			expect(await readFile(entry, 'utf8')).toBe(original)
 			const afterFailure = await store.snapshot()
@@ -1090,7 +1090,7 @@ describe('ManagedPackageStore', () => {
 			expect(await removal).toMatchObject({
 				ok: false,
 				succeeded: [],
-				failed: [{ code: 'REMOVE_FAILED' }],
+				failed: [{ code: 'remove_failed' }],
 			})
 			expect(install).toHaveBeenCalledTimes(2)
 			const current = await store.snapshot()
@@ -1270,16 +1270,16 @@ describe('ManagedPackageStore', () => {
 
 		expect(result.ok).toBe(false)
 		expect(result.failed).toHaveLength(7)
-		expect(result.failed.every(({ code }) => code === 'INVALID_SPEC')).toBe(true)
+		expect(result.failed.every(({ code }) => code === 'invalid_spec')).toBe(true)
 		await expect(store.install(null as never)).resolves.toMatchObject({
 			ok: false,
-			failed: [{ code: 'INVALID_SPEC' }],
+			failed: [{ code: 'invalid_spec' }],
 		})
 		await expect(
 			store.install(Array.from({ length: 101 }, () => 'alpha@1.0.0')),
 		).resolves.toMatchObject({
 			ok: false,
-			failed: [{ code: 'INVALID_SPEC' }],
+			failed: [{ code: 'invalid_spec' }],
 		})
 		expect(install).not.toHaveBeenCalled()
 	})

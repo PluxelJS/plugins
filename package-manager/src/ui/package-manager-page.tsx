@@ -14,12 +14,12 @@ import {
 	Title,
 } from '@mantine/core'
 import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { IconDownload, IconRefresh } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
 	LocalPackageLocation,
-	PackageInstallConfirmation,
+	PackageInstallConfirmationResult,
 	PackageInstallPlan,
 	PackageMutationFailure,
 	PackageMutationResult,
@@ -69,7 +69,7 @@ export function PackageManagerPage({
 	title,
 	initialTab,
 }: Readonly<{
-	host: WorkbenchHostFacade
+	host: WorkbenchShellFacade
 	state: ReturnType<PackageManagerResources['usePackageManager']>
 	RegistryDiscovery: ReturnType<typeof createRegistryDiscovery>
 	marketData: MarketplaceData
@@ -571,7 +571,7 @@ function MutationReceipt({
 	sourceUpdates: PackageInstallPlan['sourceUpdates']
 }> &
 	(
-		| { action: 'install'; result: PackageInstallConfirmation }
+		| { action: 'install'; result: PackageInstallConfirmationResult }
 		| { action: 'remove'; result: PackageMutationResult }
 	)) {
 	const published = action === 'install' ? result.published : []

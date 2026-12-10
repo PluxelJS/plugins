@@ -79,7 +79,7 @@ export function createDocumentService(options: {
 		}
 		const version: unknown = JSON.parse(marker)
 		if (typeof version !== 'string' || !/^version-[a-z0-9]{6}$/i.test(version))
-			throw new DocumentInputError('MIGRATION_REQUIRED', '已有保存文件需要先转换为 Typst 章节。')
+			throw new DocumentInputError('migration_required', '已有保存文件需要先转换为 Typst 章节。')
 		return version
 	}
 
@@ -101,7 +101,7 @@ export function createDocumentService(options: {
 		return withSavedDocument(client.documentId, async () => {
 			const previous = await savedVersion(client.documentId)
 			if (previous !== client.savedVersion)
-				throw new DocumentInputError('CONFLICT', '另一会话已保存，请重新打开文档后再修改。')
+				throw new DocumentInputError('conflict', '另一会话已保存，请重新打开文档后再修改。')
 			if (previous && !client.model.dirty) return
 			const marker = savedPath(client.documentId)
 			const parent = dirname(marker)
@@ -141,7 +141,7 @@ export function createDocumentService(options: {
 		} catch (error) {
 			options.onError(error)
 			client.issue = {
-				code: 'COMPILE_FAILED',
+				code: 'compile_failed',
 				message: '内容已接纳，排版暂未完成。请检查本次修改，或撤销后重试。',
 			}
 		}
@@ -149,16 +149,16 @@ export function createDocumentService(options: {
 
 	async function open(id: string, documentId: unknown): Promise<Client> {
 		if (typeof documentId !== 'string' || !/^[0-9a-f-]{36}$/.test(documentId))
-			throw new DocumentInputError('INVALID_DOCUMENT', '文档标识无效。')
+			throw new DocumentInputError('invalid_document', '文档标识无效。')
 		const existing = clients.get(id)
 		if (existing) {
 			const client = await existing
 			if (client.documentId !== documentId)
-				throw new DocumentInputError('INVALID_DOCUMENT', '请重新打开文档。')
+				throw new DocumentInputError('invalid_document', '请重新打开文档。')
 			return client
 		}
 		if (!options.canOpen())
-			throw new DocumentInputError('BUSY', '打开的文档过多，请先关闭其他演示。')
+			throw new DocumentInputError('busy', '打开的文档过多，请先关闭其他演示。')
 		const pending = (async () => {
 			const saved = await withSavedDocument(documentId, () => readSaved(documentId))
 			const model = new DocumentProject(saved.files)
@@ -233,7 +233,7 @@ export function createDocumentService(options: {
 			const client =
 				request.action === 'open' ? await open(id, request.documentId) : await clients.get(id)
 			if (!client || client.closing)
-				throw new DocumentInputError('CLOSED', '文档已关闭，请重新打开。')
+				throw new DocumentInputError('closed', '文档已关闭，请重新打开。')
 			const result = client.tail.then(async () => {
 				if (request.action === 'pdf') {
 					if (
@@ -241,7 +241,7 @@ export function createDocumentService(options: {
 						request.revision !== client.model.revision ||
 						client.compiled.revision !== client.model.revision
 					)
-						throw new DocumentInputError('STALE_PREVIEW', '请等待当前排版完成后再导出。')
+						throw new DocumentInputError('stale_preview', '请等待当前排版完成后再导出。')
 					return client.session.exportPdf(client.compiled.nativeRevision)
 				}
 				if (request.action !== 'open') client.model.checkRevision(request.baseRevision)
@@ -275,7 +275,7 @@ export function createDocumentService(options: {
 						await save(client)
 						break
 					default:
-						throw new DocumentInputError('INVALID_ACTION', '不支持这项文档操作。')
+						throw new DocumentInputError('invalid_action', '不支持这项文档操作。')
 				}
 				await compile(client)
 				return view(id, client)
@@ -286,14 +286,14 @@ export function createDocumentService(options: {
 		async image(id: string, revision: number, page: number) {
 			const client = await clients.get(id)
 			if (!client || client.closing)
-				throw new DocumentInputError('CLOSED', '文档已关闭，请重新打开。')
+				throw new DocumentInputError('closed', '文档已关闭，请重新打开。')
 			const result = client.tail.then(async () => {
 				if (
 					!client.compiled ||
 					client.compiled.revision !== revision ||
 					revision !== client.model.revision
 				)
-					throw new DocumentInputError('STALE_PREVIEW', '预览已更新。')
+					throw new DocumentInputError('stale_preview', '预览已更新。')
 				const rendered = await client.session.renderPage({
 					revision: client.compiled.nativeRevision,
 					page,

@@ -1,10 +1,10 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
 import {
-	createContext,
-	definePerm,
-	formatScopeId,
-	parseScopeId,
+	createPermContext,
+	definePluginPermissions,
+	formatPermissionScopeId,
+	parsePermissionScopeId,
 	Perm,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
@@ -14,7 +14,7 @@ import { createTestHost, type TestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import type { WorkbenchPrincipal } from '@pluxel/workbench'
 import { expect, it } from 'vitest'
-import { Permissions, scopeCandidates } from '../src/index.ts'
+import { PermissionsPlugin, definePermissionScopeCandidates } from '../src/index.ts'
 import { PermissionsWorkbench, type PermissionWriteDto } from '../src/workbench.ts'
 import { workbenchAccess } from '../src/workbench-target.ts'
 
@@ -36,7 +36,7 @@ class WorkbenchReports extends BasePlugin {
 	readonly project = workbenchReportPerms.scopes.scope
 
 	event(subjectKey: string) {
-		return createContext(subjectKey, {
+		return createPermContext(subjectKey, {
 			scopes: [this.targetGuild.of(bigId), this.targetChannel.of(5)],
 		})
 	}
@@ -46,7 +46,7 @@ class WorkbenchReports extends BasePlugin {
 	}
 }
 
-const workbenchReportPerms = definePerm.plugin(WorkbenchReports, {
+const workbenchReportPerms = definePluginPermissions(WorkbenchReports, {
 	scopes: {
 		'discord.guild': { type: BigInt },
 		'discord.channel': { type: Number },
@@ -76,7 +76,7 @@ class AlphaRoomPlugin extends BasePlugin {
 	}
 }
 
-const alphaRoomPerms = definePerm.plugin(AlphaRoomPlugin, {
+const alphaRoomPerms = definePluginPermissions(AlphaRoomPlugin, {
 	scopes: { room: { type: String, label: 'Alpha Room' } },
 	actions: {
 		'room.enter': {
@@ -95,7 +95,7 @@ class BetaRoomPlugin extends BasePlugin {
 	}
 }
 
-const betaRoomPerms = definePerm.plugin(BetaRoomPlugin, {
+const betaRoomPerms = definePluginPermissions(BetaRoomPlugin, {
 	scopes: { room: { type: String, label: 'Beta Room' } },
 	actions: {
 		'room.enter': {
@@ -108,7 +108,7 @@ const betaRoomPerms = definePerm.plugin(BetaRoomPlugin, {
 
 @Plugin()
 class WorkbenchCandidateSource extends BasePlugin {
-	constructor(private readonly permissions: Permissions) {
+	constructor(private readonly permissions: PermissionsPlugin) {
 		super()
 	}
 
@@ -135,7 +135,7 @@ class WorkbenchCandidateSource extends BasePlugin {
 				}
 			},
 			scopes: [
-				scopeCandidates(guild, (query, { signal }) => {
+				definePermissionScopeCandidates(guild, (query, { signal }) => {
 					signal.throwIfAborted()
 					return {
 						items: [
@@ -146,10 +146,10 @@ class WorkbenchCandidateSource extends BasePlugin {
 						],
 					}
 				}),
-				scopeCandidates(alphaRoomPerms.scopes.room, () => ({
+				definePermissionScopeCandidates(alphaRoomPerms.scopes.room, () => ({
 					items: [{ value: 'a-1', label: 'Alpha #1' }],
 				})),
-				scopeCandidates(betaRoomPerms.scopes.room, () => ({
+				definePermissionScopeCandidates(betaRoomPerms.scopes.room, () => ({
 					items: [{ value: 'b-1', label: 'Beta #1' }],
 				})),
 			],
@@ -168,7 +168,7 @@ class BulkCatalogPlugin extends BasePlugin {
 	}
 }
 
-const bulkPerms = definePerm.plugin(BulkCatalogPlugin, {
+const bulkPerms = definePluginPermissions(BulkCatalogPlugin, {
 	actions: Object.fromEntries(
 		Array.from({ length: 65 }, (_, i) => [
 			`bulk.act${String(i).padStart(2, '0')}`,
@@ -182,7 +182,7 @@ const bulkPerms = definePerm.plugin(BulkCatalogPlugin, {
 
 function openPermissions(host: TestHost<true>, principal: WorkbenchPrincipal = writer) {
 	return host.workbench.open({
-		target: Permissions.nodeAddress(),
+		target: PermissionsPlugin.nodeAddress(),
 		entry: PermissionsWorkbench.manager,
 		principal,
 		location: '/permissions',
@@ -208,7 +208,7 @@ it('searches authenticated candidates and applies their canonical subject and re
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(Permissions.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { enforce: true, workbench: whitelist },
 	})
 	await host.start(WorkbenchReports.nodeAddress())
@@ -256,9 +256,9 @@ it('searches authenticated candidates and applies their canonical subject and re
 	expect(guildCandidate.value).toBe(String(bigId))
 	expect(guildCandidate.label).toBe('公會 A')
 	expect(guildCandidate.scopeId).toBe(guild.scopeId)
-	const dimension = parseScopeId(guildCandidate.scopeId)
+	const dimension = parsePermissionScopeId(guildCandidate.scopeId)
 	const edit = {
-		expectedRevision: permissions.status().policyRevision,
+		expectedRevision: permissions.getStatus().policyRevision,
 		changes: [
 			{
 				kind: 'set-grant',
@@ -276,7 +276,7 @@ it('searches authenticated candidates and applies their canonical subject and re
 	} as const
 	await expect(reading.api.applyChangesDto(edit)).resolves.toMatchObject({
 		ok: false,
-		error: { code: 'FORBIDDEN' },
+		error: { code: 'forbidden' },
 	})
 	await expect(
 		editing.api.applyChangesDto({
@@ -313,7 +313,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(Permissions.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { workbench: whitelist },
 	})
 	const reports = await host.start(WorkbenchReports.nodeAddress())
@@ -328,25 +328,25 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		read.createRoleDto({ name: 'Unauthorised', expectedRevision: 0 }),
 	).resolves.toMatchObject({
 		ok: false,
-		error: { code: 'FORBIDDEN' },
+		error: { code: 'forbidden' },
 	})
 	const definition = WorkbenchReports.address()
 	const availableScopes = await read.listScopesDto({})
 	expect(availableScopes.items).toEqual([
 		{
-			scopeId: formatScopeId(definition, 'discord.channel'),
+			scopeId: formatPermissionScopeId(definition, 'discord.channel'),
 			definition,
 			key: 'discord.channel',
 			codec: 'integerId',
 		},
 		{
-			scopeId: formatScopeId(definition, 'discord.guild'),
+			scopeId: formatPermissionScopeId(definition, 'discord.guild'),
 			definition,
 			key: 'discord.guild',
 			codec: 'bigintId',
 		},
 		{
-			scopeId: formatScopeId(definition, 'scope'),
+			scopeId: formatPermissionScopeId(definition, 'scope'),
 			definition,
 			key: 'scope',
 			codec: 'stringId',
@@ -383,7 +383,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		}),
 	).rejects.toThrow(/Duplicate|Conflicting/i)
 	await expect(read.explainDto(input)).resolves.toMatchObject({
-		decision: { allowed: false, reason: 'default-deny' },
+		decision: { allowed: false, reason: 'default_deny' },
 	})
 
 	const assigned = saved(
@@ -391,9 +391,9 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 			expectedRevision: role.policyRevision,
 			changes: [
 				{
-					kind: 'assign-role',
+					kind: 'set-membership',
 					subjectKey: input.subjectKey,
-					roleId: role.roleId,
+					role: { kind: 'role', roleId: role.roleId },
 					selector: [selector[0]!],
 				},
 				{
@@ -436,7 +436,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	const registrationTranslations = translated
 	expect(await reports.can(rawContext)).toBe(true)
 	expect(translated).toBe(registrationTranslations)
-	const effective = await permissions.effectivePermissions(rawContext, { locale: 'zh-TW' })
+	const effective = await permissions.getEffectivePermissions(rawContext, { locale: 'zh-TW' })
 	expect(effective).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({ action: 'report.export', label: '匯出', description: '匯出報表' }),
@@ -483,7 +483,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		}),
 	)
 	const blocked = await read.explainDto(input)
-	expect(blocked.decision).toEqual({ allowed: false, reason: 'explicit-deny', until: expiresAt })
+	expect(blocked.decision).toEqual({ allowed: false, reason: 'explicit_deny', until: expiresAt })
 	expect(blocked.source).toMatchObject({
 		kind: 'grant',
 		tier: 'subject',
@@ -518,7 +518,7 @@ it('keeps local administration usable when Workbench denies every principal', as
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(Permissions.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { workbench: {} },
 	})
 	await expect(permissions.listRoles()).resolves.toMatchObject({ policyRevision: 0 })
@@ -531,7 +531,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(Permissions.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { enforce: false, workbench: whitelist },
 	})
 	const reports = await host.start(WorkbenchReports.nodeAddress())
@@ -550,7 +550,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 		target: { definition, pattern: action },
 		effect: 'deny',
 	} as const
-	const status = permissions.status()
+	const status = permissions.getStatus()
 	expect(status.enforce).toBe(false)
 	saved(
 		await editing.api.applyChangesDto({
@@ -582,7 +582,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 	expect(trace).toMatchObject({
 		allowed: true,
 		enforced: false,
-		decision: { allowed: false, reason: 'explicit-deny', until },
+		decision: { allowed: false, reason: 'explicit_deny', until },
 		expiresAt: firstExpiry,
 	})
 	expect(
@@ -592,7 +592,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 		enforced: false,
 		decision: { allowed: false, reason: 'undeclared' },
 	})
-	const effective = await permissions.effectivePermissions(context)
+	const effective = await permissions.getEffectivePermissions(context)
 	expect(effective.map((entry) => entry.action)).toEqual(['report.read'])
 })
 
@@ -602,7 +602,7 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	await host.start(Permissions.nodeAddress(), {
+	await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { workbench: whitelist, superSubjects: ['member:root'] },
 	})
 	await host.start(WorkbenchReports.nodeAddress())
@@ -613,10 +613,10 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 	// Read-only principal cannot mutate role parents or apply changes.
 	await expect(
 		reading.api.setRoleParentsDto({ roleId: 2, parentIds: [], expectedRevision: 0 }),
-	).resolves.toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+	).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } })
 	await expect(
 		reading.api.applyChangesDto({ expectedRevision: 0, changes: [] }),
-	).resolves.toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+	).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } })
 
 	// Atomic multi-op batch over Workbench RPC.
 	const created = saved(
@@ -644,9 +644,9 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 					effect: 'allow',
 				},
 				{
-					kind: 'assign-role',
+					kind: 'set-membership',
 					subjectKey: 'member:alice',
-					roleRef: 'mod',
+					role: { kind: 'new-role', ref: 'mod' },
 				},
 				{
 					kind: 'set-grant',
@@ -721,7 +721,7 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 	})
 	expect(batch.results[1]).toMatchObject({
 		allowed: false,
-		decision: { allowed: false, reason: 'explicit-deny' },
+		decision: { allowed: false, reason: 'explicit_deny' },
 	})
 
 	// Unlink parent via setRoleParentsDto and verify immediate effect in batchExplainDto.
@@ -746,7 +746,7 @@ it('supports optional limit (1..500) on listActions with cursor safety and defau
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(Permissions.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { enforce: true, workbench: whitelist },
 	})
 	await host.start(BulkCatalogPlugin.nodeAddress())
@@ -786,7 +786,7 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 		workbench: true,
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	await host.start(Permissions.nodeAddress(), {
+	await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { enforce: true, workbench: whitelist },
 	})
 	await host.start([
@@ -798,8 +798,8 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	const api = editing.api
 
 	// The canonical scope IDs distinguish the two plugins' local room keys.
-	const alphaScopeId = formatScopeId(AlphaRoomPlugin.address(), 'room')
-	const betaScopeId = formatScopeId(BetaRoomPlugin.address(), 'room')
+	const alphaScopeId = formatPermissionScopeId(AlphaRoomPlugin.address(), 'room')
+	const betaScopeId = formatPermissionScopeId(BetaRoomPlugin.address(), 'room')
 	const alphaById = await api.searchCandidatesDto({
 		kind: 'scope',
 		scopeId: alphaScopeId,
@@ -887,7 +887,7 @@ it('routes candidate queries only to matching handlers and supports Disposable c
 		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
 	const [permissions] = await host.start([
-		Permissions.nodeAddress(),
+		PermissionsPlugin.nodeAddress(),
 		AlphaRoomPlugin.nodeAddress(),
 		BetaRoomPlugin.nodeAddress(),
 	])
@@ -899,11 +899,11 @@ it('routes candidate queries only to matching handlers and supports Disposable c
 				return { items: [{ subjectKey: 'user:1', label: 'User One' }] }
 			},
 			scopes: [
-				scopeCandidates(alphaRoomPerms.scopes.room, () => {
+				definePermissionScopeCandidates(alphaRoomPerms.scopes.room, () => {
 					calls.push('alpha')
 					return { items: [{ value: 'a-1', label: 'Alpha #1' }] }
 				}),
-				scopeCandidates(betaRoomPerms.scopes.room, () => {
+				definePermissionScopeCandidates(betaRoomPerms.scopes.room, () => {
 					calls.push('beta')
 					return { items: [{ value: 'b-1', label: 'Beta #1' }] }
 				}),

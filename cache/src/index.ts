@@ -1,5 +1,4 @@
 import {
-	CONFIG_SCHEMA,
 	type Context,
 	encodePluginNodeAddressBytes,
 	parsePluginNodeAddress,
@@ -9,6 +8,7 @@ import {
 	BasePlugin,
 	Plugin,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { deserialize, serialize } from 'node:v8'
@@ -20,7 +20,7 @@ import { writeFileAtomic, type FsPromises } from '@pluxel/core/fs'
 import { CacheBackend, type CacheBackendStore, type CacheValue } from './backend.ts'
 
 export { CacheBackend } from './backend.ts'
-export type { CacheBackendStore, CacheValue } from './backend.ts'
+export type { CacheValue } from './backend.ts'
 
 const DEFAULT_TTL_MS = 5 * 60_000
 const DEFAULT_MAX_ENTRIES = 1_000
@@ -49,6 +49,8 @@ export const CacheConfig = v.object({
 	backendFailure: v.optional(v.picklist(['required', 'bypass'] as const), 'required'),
 })
 
+export type CachePluginConfig = v.InferOutput<typeof CacheConfig>
+
 export const MemoryCacheBackendConfig = v.object({
 	maxEntries: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)), 10_000),
 	persistence: v.optional(
@@ -65,7 +67,7 @@ export const MemoryCacheBackendConfig = v.object({
 
 export type MemoryCacheBackendPluginConfig = v.InferOutput<typeof MemoryCacheBackendConfig>
 
-export interface CacheNamespaceOptions {
+export interface CacheScopeOptions {
 	/** Freshness window for local and backend writes unless overridden. */
 	ttlMs?: number
 	/** Maximum local entries retained for this namespace. */
@@ -113,7 +115,8 @@ export interface CacheStats {
 }
 
 export class CacheStoppedError extends Error {
-	override name = 'CacheStoppedError'
+	override readonly name = 'CacheStoppedError'
+	readonly code = 'cache_stopped'
 
 	constructor() {
 		super('Cache handle belongs to a stopped or replaced caller or provider.')
@@ -121,7 +124,8 @@ export class CacheStoppedError extends Error {
 }
 
 export class CacheBusyError extends Error {
-	override name = 'CacheBusyError'
+	override readonly name = 'CacheBusyError'
+	readonly code = 'cache_busy'
 
 	constructor(
 		readonly cacheName: string,
@@ -140,7 +144,8 @@ export type ResolvedCachePolicy = Readonly<{
 }>
 
 export class CachePolicyConflictError extends Error {
-	override name = 'CachePolicyConflictError'
+	override readonly name = 'CachePolicyConflictError'
+	readonly code = 'cache_policy_conflict'
 
 	constructor(
 		readonly active: ResolvedCachePolicy,
@@ -160,19 +165,19 @@ export interface LocalCache {
 	stats(): CacheStats
 }
 
-export interface CacheNamespace {
+export interface CacheScope {
 	readonly local: LocalCache
 	get<V>(key: CacheKey, options?: CacheGetOptions): Promise<V | undefined>
 	set<V>(key: CacheKey, value: V, options?: CacheSetOptions): Promise<void>
 	delete(key: CacheKey): Promise<boolean>
 	clear(): Promise<void>
 	getOrLoad<V>(key: CacheKey, load: () => V | Promise<V>, options?: CacheLoadOptions): Promise<V>
-	scope(name: string, options?: CacheNamespaceOptions): CacheNamespace
+	scope(name: string, options?: CacheScopeOptions): CacheScope
 	stats(): CacheStats
 }
 
 export interface MemoizedOptions<Args extends unknown[] = unknown[]>
-	extends CacheSetOptions, Pick<CacheNamespaceOptions, 'maxEntries'> {
+	extends CacheSetOptions, Pick<CacheScopeOptions, 'maxEntries'> {
 	/** Caller-local method scope name. Defaults to the decorated method name. */
 	name?: string
 	/** Maps arguments to a cache key. Primitive argument tuples have a stable default. */
@@ -182,14 +187,14 @@ export interface MemoizedOptions<Args extends unknown[] = unknown[]>
 export interface CachedOptions<Args extends unknown[] = unknown[]>
 	extends
 		MemoizedOptions<Args>,
-		Pick<CacheNamespaceOptions, 'maxInFlight' | 'readPolicy' | 'backendFailure'> {
+		Pick<CacheScopeOptions, 'maxInFlight' | 'readPolicy' | 'backendFailure'> {
 	skipBackendWrite?: boolean
 }
 
 export function Cached<Args extends unknown[] = unknown[]>(
 	options: CachedOptions<Args> = {},
 ): MethodDecorator {
-	const handles = new WeakMap<object, CacheNamespace>()
+	const handles = new WeakMap<object, CacheScope>()
 
 	return pluginMethodDecorator(Cache, async function (original, provider, method, ...args) {
 		const owner = this as object
@@ -309,10 +314,7 @@ type OwnerContext = Pick<Context, 'effects'> & {
 type CacheOwnerState = {
 	active: boolean
 	readonly context: OwnerContext
-	readonly handles: Map<
-		string,
-		{ readonly view: CacheNamespace; readonly policy: InternalNamespace }
-	>
+	readonly handles: Map<string, { readonly view: CacheScope; readonly policy: InternalNamespace }>
 	readonly registrations: Set<CacheRegistration>
 }
 
@@ -499,7 +501,7 @@ function methodScopeName(method: string | symbol, configured: string | undefined
 	return `method/${raw.replaceAll(/[^A-Za-z0-9._:/-]/g, '_')}`
 }
 
-function namespaceOptions(options: CacheNamespaceOptions): CacheNamespaceOptions {
+function namespaceOptions(options: CacheScopeOptions): CacheScopeOptions {
 	return {
 		ttlMs: options.ttlMs,
 		maxEntries: options.maxEntries,
@@ -511,7 +513,7 @@ function namespaceOptions(options: CacheNamespaceOptions): CacheNamespaceOptions
 
 function normalizeNamespace(
 	name: string,
-	options: CacheNamespaceOptions,
+	options: CacheScopeOptions,
 	defaults: CacheDefaults,
 ): InternalNamespace {
 	validateNamespaceOptions(options)
@@ -529,7 +531,7 @@ function normalizeNamespace(
 	return Object.freeze({ name, ttlMs, maxEntries, maxInFlight, readPolicy, backendFailure })
 }
 
-function validateNamespaceOptions(options: CacheNamespaceOptions): void {
+function validateNamespaceOptions(options: CacheScopeOptions): void {
 	if (!isPlainObject(options))
 		throw new TypeError('Cache scope policy must be an exact plain object.')
 	if (Object.getOwnPropertySymbols(options).length > 0)
@@ -618,9 +620,9 @@ function emptyStats(): MutableStats {
 /**
  * Abstract cache capability token. Consumers depend on this class; the host selects a provider.
  */
-export abstract class Cache extends BasePlugin implements CacheNamespace {
+export abstract class Cache extends BasePlugin implements CacheScope {
 	abstract readonly local: LocalCache
-	abstract readonly global: CacheNamespace
+	abstract readonly global: CacheScope
 	abstract get<V>(key: CacheKey, options?: CacheGetOptions): Promise<V | undefined>
 	abstract set<V>(key: CacheKey, value: V, options?: CacheSetOptions): Promise<void>
 	abstract delete(key: CacheKey): Promise<boolean>
@@ -630,7 +632,7 @@ export abstract class Cache extends BasePlugin implements CacheNamespace {
 		load: () => V | Promise<V>,
 		options?: CacheLoadOptions,
 	): Promise<V>
-	abstract scope(name: string, options?: CacheNamespaceOptions): CacheNamespace
+	abstract scope(name: string, options?: CacheScopeOptions): CacheScope
 	abstract stats(): CacheStats
 }
 
@@ -698,11 +700,11 @@ export class CachePlugin extends Cache {
 		return this.current().getOrLoad(key, load, options)
 	}
 
-	override get global(): CacheNamespace {
+	override get global(): CacheScope {
 		return this.open(this.owner(), true, '', undefined)
 	}
 
-	override scope(name: string, options?: CacheNamespaceOptions): CacheNamespace {
+	override scope(name: string, options?: CacheScopeOptions): CacheScope {
 		return this.open(this.owner(), false, validateScopeName(name), options)
 	}
 
@@ -710,7 +712,7 @@ export class CachePlugin extends Cache {
 		return this.current().stats()
 	}
 
-	private current(): CacheNamespace {
+	private current(): CacheScope {
 		return this.open(this.owner(), false, '', undefined)
 	}
 
@@ -741,9 +743,9 @@ export class CachePlugin extends Cache {
 		owner: CacheOwnerState,
 		global: boolean,
 		name: string,
-		options: CacheNamespaceOptions | undefined,
+		options: CacheScopeOptions | undefined,
 		parentPolicy?: ResolvedCachePolicy,
-	): CacheNamespace {
+	): CacheScope {
 		this.assertOwnerActive(owner)
 		const ownerHandleId = `${global ? 'g' : 'l'}\0${name}`
 		const existingHandle = owner.handles.get(ownerHandleId)
@@ -1175,7 +1177,7 @@ function hasErrno(error: unknown, code: string): boolean {
 	return !!error && typeof error === 'object' && 'code' in error && error.code === code
 }
 
-class NamespaceView implements CacheNamespace {
+class NamespaceView implements CacheScope {
 	readonly local: LocalCache
 	private readonly access: AsyncView
 
@@ -1185,8 +1187,8 @@ class NamespaceView implements CacheNamespace {
 		assertHandleActive: () => void,
 		private readonly openChild: (
 			name: string,
-			options: CacheNamespaceOptions | undefined,
-		) => CacheNamespace,
+			options: CacheScopeOptions | undefined,
+		) => CacheScope,
 	) {
 		this.local = new LocalView(resolved, assertHandleActive)
 		this.access = new AsyncView(resolved, assertHandleActive, backend)
@@ -1212,7 +1214,7 @@ class NamespaceView implements CacheNamespace {
 		return this.access.getOrLoad(key, load, options)
 	}
 
-	scope(name: string, options?: CacheNamespaceOptions): CacheNamespace {
+	scope(name: string, options?: CacheScopeOptions): CacheScope {
 		this.access.assertUsable()
 		return this.openChild(name, options)
 	}
@@ -1285,6 +1287,9 @@ class LocalView extends CacheViewBase implements LocalCache {
 }
 
 class BackendReadFailure extends Error {
+	override readonly name = 'BackendReadFailure'
+	readonly code = 'cache_backend_read_failed'
+
 	constructor(readonly cause: unknown) {
 		super('Cache backend read failed.', { cause })
 	}

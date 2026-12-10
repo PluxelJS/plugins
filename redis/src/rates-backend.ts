@@ -6,12 +6,8 @@ import {
 	type ResolvedRatePolicy,
 	RatesPolicyConflictError,
 } from '@pluxel/plugin-rates'
-import {
-	CONFIG_SCHEMA,
-	formatPluginNodeReference,
-	Plugin,
-	type PluginNodeAddress,
-} from '@pluxel/core'
+import { formatPluginNodeReference, Plugin, type PluginNodeAddress } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as v from 'valibot'
 import { Redis, type RedisConnection } from './client.ts'
 import { defineRedisScript, type RedisScriptDefinition, type RedisScriptRunner } from './scripts.ts'

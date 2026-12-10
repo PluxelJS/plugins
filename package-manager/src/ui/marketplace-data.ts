@@ -12,7 +12,7 @@ type Owner<T> = { read: Read<T>; fetch(): Promise<void> }
 export function createMarketplaceData(url: string): MarketplaceData {
 	function Packages({ query, children }: ComponentProps<MarketplaceData['Packages']>) {
 		const read = useCallback(
-			(client: PackageMarketClient) => client.packages(marketId, query),
+			(client: PackageMarketClient) => client.listPackages(marketId, query),
 			[query],
 		)
 		return children(useMarketRead(url, read))
@@ -29,7 +29,7 @@ export function createMarketplaceData(url: string): MarketplaceData {
 		children,
 	}: ComponentProps<MarketplaceData['Package']>) {
 		const read = useCallback(
-			(client: PackageMarketClient) => client.package(marketId, name, registry),
+			(client: PackageMarketClient) => client.getPackage({ marketId, name, registry }),
 			[registry, name],
 		)
 		return children(useMarketRead(url, read))
@@ -40,7 +40,8 @@ export function createMarketplaceData(url: string): MarketplaceData {
 		children,
 	}: ComponentProps<MarketplaceData['Releases']>) {
 		const read = useCallback(
-			(client: PackageMarketClient) => client.releases(marketId, name, { registry, cursor, limit }),
+			(client: PackageMarketClient) =>
+				client.listReleases(marketId, name, { registry, cursor, limit }),
 			[registry, name, cursor, limit],
 		)
 		return children(useMarketRead(url, read))
@@ -50,7 +51,7 @@ export function createMarketplaceData(url: string): MarketplaceData {
 		children,
 	}: ComponentProps<MarketplaceData['Release']>) {
 		const read = useCallback(
-			(client: PackageMarketClient) => client.release(marketId, name, version, registry),
+			(client: PackageMarketClient) => client.getRelease({ marketId, name, version, registry }),
 			[registry, name, version],
 		)
 		return children(useMarketRead(url, read))

@@ -133,7 +133,7 @@ export class DocumentSession implements TypstSession {
 		} & TypstOperationOptions,
 	): Promise<TypstCompiled> {
 		if (!input || typeof input !== 'object')
-			return Promise.reject(new TypstError('INVALID_INPUT', 'update requires a files object'))
+			return Promise.reject(new TypstError('invalid_input', 'update requires a files object'))
 		return this.enqueue(input, (signal) => this.compile(input.files, signal, input.template))
 	}
 
@@ -146,7 +146,7 @@ export class DocumentSession implements TypstSession {
 		return this.enqueue(input, (signal) => {
 			signal.throwIfAborted()
 			if (!this.current || input.revision !== this.current.revision)
-				throw new TypstError('STALE_REVISION', 'Requested Typst revision is no longer available')
+				throw new TypstError('stale_revision', 'Requested Typst revision is no longer available')
 			return this.execute(
 				() =>
 					this.compiler.render(
@@ -172,7 +172,7 @@ export class DocumentSession implements TypstSession {
 		try {
 			this.assertOpen()
 			if (this.queue.length >= this.config.maxQueuedOperations)
-				throw new TypstError('BUSY', 'Typst session operation queue is full')
+				throw new TypstError('busy', 'Typst session operation queue is full')
 			const operation = this.operation(input)
 			if (operation.signal.aborted) {
 				operation.dispose()
@@ -269,7 +269,7 @@ export class DocumentSession implements TypstSession {
 			if (result.ok === false)
 				throw new TypstError(
 					result.code,
-					result.code === 'COMPILE_FAILED'
+					result.code === 'compile_failed'
 						? 'Typst compilation failed'
 						: 'Typst output exceeds configured limit',
 					{ diagnostics: result.diagnostics },
@@ -302,7 +302,7 @@ export class DocumentSession implements TypstSession {
 		try {
 			return await run()
 		} catch (cause) {
-			if (cause instanceof WorkerTaskError && cause.code === 'EXECUTION_UNSETTLED')
+			if (cause instanceof WorkerTaskError && cause.code === 'execution_unsettled')
 				this.retainUnsettled(cause)
 			if (this.unsettled || this.compiler.closed) this.controller.abort(this.unsettled ?? cause)
 			throw cause
@@ -311,7 +311,7 @@ export class DocumentSession implements TypstSession {
 
 	private retainUnsettled(cause: unknown): WorkerTaskError {
 		return (this.unsettled ??= new WorkerTaskError(
-			'EXECUTION_UNSETTLED',
+			'execution_unsettled',
 			`Typst worker exit is unconfirmed; resources retained at ${this.directory}`,
 			{ cause },
 		))
@@ -334,7 +334,7 @@ export class DocumentSession implements TypstSession {
 		try {
 			this.assertOpen()
 			if (!this.current || revision !== this.current.revision)
-				throw new TypstError('STALE_REVISION', 'Requested Typst revision is no longer available')
+				throw new TypstError('stale_revision', 'Requested Typst revision is no longer available')
 			const pdf = this.current.pdf
 			return this.track(copyBytes(pdf, this.signal))
 		} catch (cause) {
@@ -344,7 +344,7 @@ export class DocumentSession implements TypstSession {
 
 	dispose(): Promise<void> {
 		if (this.closing) return this.closing
-		this.controller.abort(new TypstError('CLOSED', 'Typst session is closed'))
+		this.controller.abort(new TypstError('closed', 'Typst session is closed'))
 		this.closing = (async () => {
 			await Promise.allSettled([...(this.ready ? [this.ready] : []), ...this.pending])
 			this.current = undefined
@@ -368,7 +368,7 @@ export class DocumentSession implements TypstSession {
 	}
 
 	private assertOpen(): void {
-		if (this.signal.aborted) throw new TypstError('CLOSED', 'Typst session is closed')
+		if (this.signal.aborted) throw new TypstError('closed', 'Typst session is closed')
 	}
 	private get resourceLimits() {
 		return {

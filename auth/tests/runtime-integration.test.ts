@@ -1,5 +1,5 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import { AdminAccess } from '@pluxel/services/management/access'
+import { ManagementAccessAuthority } from '@pluxel/services/management/access'
 import { elysia } from '@pluxel/services/elysia'
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
@@ -21,7 +21,7 @@ import { AuthConfig, AuthPlugin } from '../src/index.ts'
 import { hashPassword } from '../src/password.ts'
 
 const ORIGIN = 'https://runtime.test:3000'
-const COOKIE_COMMIT_PATH = '/__pluxel/admin-access/cookie/commit'
+const COOKIE_COMMIT_PATH = '/__pluxel/management-access/cookie/commit'
 const PASSWORD = 'correct horse battery staple'
 
 function remoteRequest(path: string, init: RequestInit = {}): Request {
@@ -152,7 +152,7 @@ describe('official authentication vNext Runtime integration', () => {
 		})
 
 		const initial = host.require(AuthPlugin.nodeAddress())
-		expect(await host.ctx.service(AdminAccess)?.describe()).toMatchObject({
+		expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toMatchObject({
 			provider: { method: 'password', ready: false },
 		})
 		const store = new CredentialStore(initial.ctx.vault)
@@ -166,13 +166,17 @@ describe('official authentication vNext Runtime integration', () => {
 
 		await host.stop(AuthPlugin.nodeAddress())
 		await host.start(AuthPlugin.nodeAddress())
-		expect(await host.ctx.service(AdminAccess)?.describe()).toMatchObject({
+		expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toMatchObject({
 			provider: { method: 'password', ready: true },
 		})
 
-		const adminAccess = host.ctx.service(AdminAccess)
-		if (!adminAccess) throw new Error('Expected Management access service')
-		const authentication = await adminAccess.openSession(remoteRequest('/'), false, true)
+		const managementAccessAuthority = host.ctx.service(ManagementAccessAuthority)
+		if (!managementAccessAuthority) throw new Error('Expected Management access service')
+		const authentication = await managementAccessAuthority.openSession(
+			remoteRequest('/'),
+			false,
+			true,
+		)
 		await expect(authentication.state()).resolves.toEqual({
 			kind: 'challenge',
 			challenge: { kind: 'password', label: 'Admin' },
@@ -198,7 +202,7 @@ describe('official authentication vNext Runtime integration', () => {
 		const cookie = committed.headers.get('set-cookie')?.split(';', 1)[0]
 		expect(cookie).toContain('__Host-pluxel_admin_session=')
 
-		const restored = await adminAccess.openSession(
+		const restored = await managementAccessAuthority.openSession(
 			remoteRequest('/', { headers: { cookie: cookie! } }),
 			false,
 			true,
@@ -228,12 +232,16 @@ describe('official authentication vNext Runtime integration', () => {
 			},
 		})
 
-		const adminAccess = host.ctx.service(AdminAccess)
-		if (!adminAccess) throw new Error('Expected Management access service')
-		const authentication = await adminAccess.openSession(remoteRequest('/'), false, true)
+		const managementAccessAuthority = host.ctx.service(ManagementAccessAuthority)
+		if (!managementAccessAuthority) throw new Error('Expected Management access service')
+		const authentication = await managementAccessAuthority.openSession(
+			remoteRequest('/'),
+			false,
+			true,
+		)
 		await expect(authentication.state()).resolves.toEqual({
 			kind: 'navigate',
-			path: '/__pluxel/admin-access/oidc/start',
+			path: '/__pluxel/management-access/oidc/start',
 		})
 		authentication.release()
 	})
@@ -335,7 +343,7 @@ class AuthRuntimeSessionCarrierFixture implements AsyncDisposable {
 			})
 			this.listening = false
 		}
-		await this.host.dispose()
+		await this.host.close()
 	}
 
 	[Symbol.asyncDispose](): Promise<void> {

@@ -1,8 +1,8 @@
 import { workbench } from '@pluxel/workbench'
-import type { PackageManagerApi } from './contracts.ts'
+import type { PackageManagerWorkbenchApi } from './contracts.ts'
 
 export const PackageManagerWorkbench = workbench.define(import.meta.url, {
-	marketplace: workbench.view<PackageManagerApi>({
+	marketplace: workbench.view<PackageManagerWorkbenchApi>({
 		renderer: './ui/marketplace-page.tsx',
 		placement: {
 			kind: 'route',
@@ -13,7 +13,7 @@ export const PackageManagerWorkbench = workbench.define(import.meta.url, {
 			order: 75,
 		},
 	}),
-	manager: workbench.view<PackageManagerApi>({
+	manager: workbench.view<PackageManagerWorkbenchApi>({
 		renderer: './ui/manager.tsx',
 		placement: {
 			kind: 'route',
@@ -27,30 +27,10 @@ export const PackageManagerWorkbench = workbench.define(import.meta.url, {
 })
 
 export type {
-	RegistryCandidate,
-	RegistrySearch,
-	RegistryInspection,
+	PackageRegistryCandidate,
+	PackageRegistrySearch,
+	PackageRegistryInspection,
 	LocalPackageLocation,
-	ManagedPackage,
-	PackageManagerApi,
-	PackageManagerSnapshot,
-	PackageMarket,
-	PackageInstallPlan,
-	PackageInstallConfirmation,
-	PackageHostImpact,
-	PackagePreparationResult,
-	MarketCatalogFilters,
-	MarketCatalogFacets,
-	MarketPackageQuery,
-	MarketPackageSummary,
-	MarketPackagePage,
-	MarketPackageDetail,
-	MarketRelease,
-	MarketReleaseQuery,
-	MarketReleasePage,
-	MarketReadResult,
-	MarketInstallRequest,
-	PackageMutationFailure,
-	PackageMutationResult,
+	PackageManagerWorkbenchApi,
 } from './contracts.ts'
 export type { PackageDocument, LocalPackageDependency } from './package-document.ts'

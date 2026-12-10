@@ -719,7 +719,7 @@ try {
 	await button('应用源码').click()
 	const rejectedResponse = await rejection
 	const sourceFailure = await rejectedResponse.json()
-	assert.equal(sourceFailure.code, 'UNSUPPORTED_SYNTAX')
+	assert.equal(sourceFailure.code, 'unsupported_syntax')
 	assert.equal(await sourceEditor.inputValue(), rejectedSource)
 	assert.equal(latest.revision, redone.revision)
 	const sourceMarker = '源码视图验收'
@@ -984,7 +984,7 @@ try {
 				content: { kind: 'typst', source: '正文。' },
 			},
 			400,
-			'NOT_FOUND',
+			'not_found',
 		],
 		[
 			{
@@ -1000,9 +1000,9 @@ try {
 				},
 			},
 			400,
-			'INVALID_DOCUMENT',
+			'invalid_document',
 		],
-		[{ action: 'save', baseRevision: reopened.revision - 1 }, 409, 'CONFLICT'],
+		[{ action: 'save', baseRevision: reopened.revision - 1 }, 409, 'conflict'],
 	]) {
 		const response = await page.request.post(sessionUrl, { headers: headers(currentLease), data })
 		assert.equal(response.status(), status)

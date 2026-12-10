@@ -3,17 +3,17 @@ import { baseLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import { Alert, Button, Code, Group, Loader, Text } from '@mantine/core'
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
-import { formatScopeId } from '@pluxel/services/permissions'
+import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import type { WorkbenchQueryResult } from '@pluxel/workbench/react'
 import { useRef, useState } from 'react'
 import { patternsOf } from '../catalog.ts'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionEditReceipt,
 	PermissionGrant,
 	PermissionOwner,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import type { PermissionWriteDto } from '../workbench.ts'
 
@@ -123,7 +123,7 @@ export function termScopeId(term: {
 	readonly definition?: PluginDefinitionAddress
 	readonly key: string
 }): string {
-	return formatScopeId(term.definition, term.key)
+	return formatPermissionScopeId(term.definition, term.key)
 }
 
 export function scopeOwnerLabel(
@@ -162,7 +162,7 @@ export function scopeDisplayLabel(
 }
 
 export function scopeText(
-	selector: SerializedScopeSelector,
+	selector: PermissionScopeSelectorDto,
 	scopesMap?: ReadonlyMap<string, PermissionScope>,
 	locale: Locale = baseLocale,
 ): string {
@@ -258,9 +258,9 @@ export function actionLookupKey(definition: PluginDefinitionAddress, action: str
 }
 
 export function buildActionLookup(
-	actions: readonly PermissionAction[],
-): ReadonlyMap<string, PermissionAction> {
-	const map = new Map<string, PermissionAction>()
+	actions: readonly PermissionCatalogAction[],
+): ReadonlyMap<string, PermissionCatalogAction> {
+	const map = new Map<string, PermissionCatalogAction>()
 	for (const action of actions) {
 		map.set(actionLookupKey(action.definition, action.action), action)
 	}
@@ -279,7 +279,7 @@ export function patternMatchesAction(pattern: string, actionName: string): boole
 export function patternMatchesCatalog(
 	definition: PluginDefinitionAddress,
 	pattern: string,
-	actions: readonly PermissionAction[],
+	actions: readonly PermissionCatalogAction[],
 ): boolean {
 	const defKey = formatPluginDefinitionReference(definition)
 	for (const item of actions) {
@@ -324,25 +324,25 @@ export function usePolicyEdit(onRevision: (revision?: number) => void, onUncerta
 			}
 			const failure = result.error
 			switch (failure.code) {
-				case 'REVISION_CONFLICT':
+				case 'revision_conflict':
 					onRevision(failure.currentRevision)
 					setError(
 						m.edit_revision_conflict({ currentRevision: failure.currentRevision }, { locale }),
 					)
 					break
-				case 'COMMIT_UNKNOWN':
+				case 'commit_unknown':
 					onRevision()
 					onUncertain?.()
 					setError(m.edit_result_unknown({}, { locale }))
 					break
-				case 'INVALID_POLICY':
+				case 'invalid_policy':
 					setError(
 						locale.startsWith('zh')
 							? `${failure.field}：${failure.message}`
 							: `${failure.field}: ${failure.message}`,
 					)
 					break
-				case 'FORBIDDEN':
+				case 'forbidden':
 					setError(m.session_read_only({}, { locale }))
 					break
 			}

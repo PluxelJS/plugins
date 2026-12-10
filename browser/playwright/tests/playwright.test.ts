@@ -14,7 +14,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import {
 	Playwright,
 	PlaywrightConfig,
-	PlaywrightNotRunningError,
+	PlaywrightStoppedError,
 	PlaywrightPlugin,
 } from '../src/index.ts'
 
@@ -222,7 +222,7 @@ it('requires a connection source before the default preset calls the SDK', async
 		change.start(PlaywrightPlugin.nodeAddress()),
 	)
 	expect(report.lifecycleReport).toMatchObject({
-		issues: [{ phase: 'config', kind: 'config-failed' }],
+		issues: [{ phase: 'config', kind: 'config_failed' }],
 	})
 	expect(sdk.connect).not.toHaveBeenCalled()
 	expect(sdk.nativeConnect).not.toHaveBeenCalled()
@@ -279,7 +279,7 @@ it('rejects after disconnection and requires explicit restart', async () => {
 	const connector = await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
 	browser.connected = false
 	browser.emit('disconnected')
-	await expect(connector.newContext()).rejects.toBeInstanceOf(PlaywrightNotRunningError)
+	await expect(connector.newContext()).rejects.toBeInstanceOf(PlaywrightStoppedError)
 	expect(sdk.connect).toHaveBeenCalledOnce()
 	expect(browser.newContext).not.toHaveBeenCalled()
 })
@@ -311,7 +311,7 @@ it('drains a late acquisition when the consumer stops', async () => {
 		(error: unknown) => error,
 	)
 	const stopping = host.stop(Consumer.nodeAddress())
-	expect(await rejection).toBeInstanceOf(PlaywrightNotRunningError)
+	expect(await rejection).toBeInstanceOf(PlaywrightStoppedError)
 	const late = new TestContext()
 	deferred.resolve(late.native())
 	await stopping
@@ -335,7 +335,7 @@ it('disconnects before draining provider-owned pending SDK requests', async () =
 		(error: unknown) => error,
 	)
 	await host.stop(PlaywrightPlugin.nodeAddress())
-	expect(await rejection).toBeInstanceOf(PlaywrightNotRunningError)
+	expect(await rejection).toBeInstanceOf(PlaywrightStoppedError)
 	expect(browser.close).toHaveBeenCalledOnce()
 })
 
@@ -346,7 +346,7 @@ it('reports initialization failure without the endpoint from the native error', 
 		change.start(PlaywrightPlugin.nodeAddress(), { initialConfig }),
 	)
 	expect(failure.lifecycleReport.issues).toContainEqual(
-		expect.objectContaining({ kind: 'start-failed' }),
+		expect.objectContaining({ kind: 'start_failed' }),
 	)
 	expect(host.isRunning(PlaywrightPlugin.nodeAddress())).toBe(false)
 	expect(browser.newContext).not.toHaveBeenCalled()
@@ -379,7 +379,7 @@ it('rolls back an acquired but disconnected browser during initialization', asyn
 		change.start(PlaywrightPlugin.nodeAddress(), { initialConfig }),
 	)
 	expect(failure.lifecycleReport.issues).toContainEqual(
-		expect.objectContaining({ kind: 'start-failed' }),
+		expect.objectContaining({ kind: 'start_failed' }),
 	)
 	expect(browser.close).toHaveBeenCalledOnce()
 	expect(browser.defaultContext.close).not.toHaveBeenCalled()
@@ -476,7 +476,7 @@ it('still drains pending acquisitions when an existing context fails to close', 
 		(error: unknown) => error,
 	)
 	const stopping = host.commitExpectFail((change) => change.stop(Consumer.nodeAddress()))
-	expect(await rejected).toBeInstanceOf(PlaywrightNotRunningError)
+	expect(await rejected).toBeInstanceOf(PlaywrightStoppedError)
 	const late = new TestContext()
 	deferred.resolve(late.native())
 	const report = await stopping

@@ -5,11 +5,11 @@ import { resolveExports, type PathConditions } from 'resolve-pkg-maps'
 import { satisfies, valid, validRange } from 'semver'
 import { EnvHttpProxyAgent, request } from 'undici'
 import { readPackageSourceDefinitions, type PluginSourceDefinition } from '@pluxel/host/sources'
-import { isCompatibleWithTarget, parsePluginTargets } from '@pluxel/core/plugin-targets'
+import { isCompatibleWithHostTarget, parsePluginTargets } from '@pluxel/core/plugin-targets'
 import { manifestAt } from './local-package.ts'
 import { isPackageName, record } from './package-document.ts'
 import type { ResolvedConfig } from './pnpm-engine.ts'
-import type { RegistryCandidate, RegistryInspection } from './contracts.ts'
+import type { PackageRegistryCandidate, PackageRegistryInspection } from './contracts.ts'
 
 const coreVersion: string = createRequire(import.meta.url)('@pluxel/core/package.json').version
 
@@ -84,7 +84,7 @@ export async function searchRegistry(
 		const data: unknown = await body.json()
 		if (!record(data) || !Array.isArray(data.objects))
 			throw new Error('Registry returned an invalid search response.')
-		const packages: RegistryCandidate[] = []
+		const packages: PackageRegistryCandidate[] = []
 		for (const row of data.objects.slice(0, 20)) {
 			const pkg = record(row) ? row.package : null
 			if (
@@ -134,14 +134,14 @@ function relativeFile(path: unknown): path is string {
 /** Registry metadata is advisory. Apply these same checks to the bytes pnpm actually materializes. */
 export function inspectPluginManifest(
 	manifest: Record<string, unknown>,
-): RegistryInspection['check'] {
+): PackageRegistryInspection['check'] {
 	let targets: ReturnType<typeof parsePluginTargets>
 	try {
 		targets = parsePluginTargets(record(manifest.pluxel) ? manifest.pluxel.targets : undefined)
 	} catch (error) {
 		return { ok: false, reason: (error as Error).message }
 	}
-	if (!isCompatibleWithTarget(targets, 'node'))
+	if (!isCompatibleWithHostTarget(targets, 'node'))
 		return {
 			ok: false,
 			reason: `Managed installation requires the node target. The package declares pluxel.targets ${JSON.stringify(targets)}.`,

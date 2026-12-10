@@ -29,7 +29,7 @@ async function fixture(maxInputBytes?: number) {
 				'Typst SVG fixture startup failed',
 				JSON.stringify({ elapsedMs: performance.now() - started, summary: error.summary }),
 			)
-		await host.dispose()
+		await host.close()
 		throw error
 	}
 }
@@ -45,7 +45,7 @@ describe('Typst stateless SVG through its injected provider', () => {
 		expect(svg.byteLength).toBeGreaterThan(1_000)
 		await expect(consumer.typst.renderSvg('#missing_symbol')).rejects.toMatchObject({
 			name: 'TypstError',
-			code: 'COMPILE_FAILED',
+			code: 'compile_failed',
 			diagnostics: expect.arrayContaining([expect.objectContaining({ severity: 'error' })]),
 		})
 		// A rejected source does not retain compiler state or poison the following document.
@@ -57,10 +57,10 @@ describe('Typst stateless SVG through its injected provider', () => {
 		await using host = await fixture()
 		const consumer = host.require(SvgConsumer.nodeAddress())
 		await expect(consumer.typst.renderSvg(source, { maxOutputBytes: 1 })).rejects.toMatchObject({
-			code: 'LIMIT_EXCEEDED',
+			code: 'limit_exceeded',
 		})
 		await expect(consumer.typst.renderSvg(source, { maxOutputBytes: 0 })).rejects.toMatchObject({
-			code: 'INVALID_INPUT',
+			code: 'invalid_input',
 		})
 		const reason = new Error('request cancelled')
 		await expect(
@@ -76,7 +76,7 @@ describe('Typst stateless SVG through its injected provider', () => {
 		await host.stop(SvgConsumer.nodeAddress())
 		await host.stop(TypstPlugin.nodeAddress())
 		await expect(typst.renderSvg(source)).rejects.toBeInstanceOf(TypstError)
-		await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'CLOSED' })
+		await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'closed' })
 	})
 
 	it('counts UTF-8 bytes before dispatch, including non-BMP characters', async () => {
@@ -84,7 +84,7 @@ describe('Typst stateless SVG through its injected provider', () => {
 		await expect(
 			host.require(SvgConsumer.nodeAddress()).typst.renderSvg('😀'),
 		).rejects.toMatchObject({
-			code: 'LIMIT_EXCEEDED',
+			code: 'limit_exceeded',
 		})
 	})
 })

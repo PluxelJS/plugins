@@ -95,7 +95,7 @@ describe('Takumi shared Workers', () => {
 			const reason = new Error('cancel queued render')
 			const queued = consumer.takumi.renderInWorker('<div/>', { signal: controller.signal })
 			await expect(consumer.takumi.renderInWorker('<div/>')).rejects.toMatchObject({
-				code: 'QUEUE_FULL',
+				code: 'queue_full',
 			})
 			controller.abort(reason)
 			await expect(queued).rejects.toBe(reason)
@@ -142,7 +142,7 @@ describe('Takumi shared Workers', () => {
 			takumi.renderInWorker('<div/>', {
 				images: { sources: [{ src: 'x', data: () => new Uint8Array() }] },
 			} as never),
-		).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+		).rejects.toMatchObject({ code: 'invalid_input' })
 		await expect(renderOnMain('<div/>')).rejects.toThrow('inside a Worker task')
 	})
 })

@@ -22,7 +22,7 @@ export interface RedisScriptDefinition<
 	readonly [REDIS_SCRIPT_TYPES]?: { keys: Keys; arguments: Arguments }
 }
 
-export interface DefineRedisScriptOptions<Result> {
+export interface RedisScriptOptions<Result> {
 	name: string
 	source: string
 	numberOfKeys?: number
@@ -30,7 +30,7 @@ export interface DefineRedisScriptOptions<Result> {
 	decode: (reply: unknown) => Result
 }
 
-export type DefineRawRedisScriptOptions = Omit<DefineRedisScriptOptions<unknown>, 'decode'> & {
+export type RedisRawScriptOptions = Omit<RedisScriptOptions<unknown>, 'decode'> & {
 	decode?: undefined
 }
 
@@ -41,9 +41,13 @@ export type RedisScriptRunner<
 > = (call: RedisScriptCall<Keys, Arguments>) => Promise<Result>
 
 export class RedisScriptDecodeError extends Error {
-	override name = 'RedisScriptDecodeError'
+	override readonly name = 'RedisScriptDecodeError'
+	readonly code = 'redis_script_decode_error'
 
-	constructor(scriptName: string, cause: unknown) {
+	constructor(
+		readonly scriptName: string,
+		cause: unknown,
+	) {
 		super(`Redis script "${scriptName}" returned an invalid reply.`, { cause })
 	}
 }
@@ -52,13 +56,13 @@ export function defineRedisScript<
 	Keys extends readonly RedisArgument[] = readonly RedisArgument[],
 	Arguments extends readonly RedisArgument[] = readonly RedisArgument[],
 	Result = unknown,
->(options: DefineRedisScriptOptions<Result>): RedisScriptDefinition<Keys, Arguments, Result>
+>(options: RedisScriptOptions<Result>): RedisScriptDefinition<Keys, Arguments, Result>
 export function defineRedisScript<
 	Keys extends readonly RedisArgument[] = readonly RedisArgument[],
 	Arguments extends readonly RedisArgument[] = readonly RedisArgument[],
->(options: DefineRawRedisScriptOptions): RedisScriptDefinition<Keys, Arguments, unknown>
+>(options: RedisRawScriptOptions): RedisScriptDefinition<Keys, Arguments, unknown>
 export function defineRedisScript(
-	options: DefineRedisScriptOptions<unknown> | DefineRawRedisScriptOptions,
+	options: RedisScriptOptions<unknown> | RedisRawScriptOptions,
 ): RedisScriptDefinition {
 	const name = options.name.trim()
 	if (!name) throw new TypeError('Redis script name must not be empty.')

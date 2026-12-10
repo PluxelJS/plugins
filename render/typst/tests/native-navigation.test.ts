@@ -38,7 +38,7 @@ it('retains real successful warnings separately from errors and clears them afte
 		const failed = compile(2)
 		expect(failed).toMatchObject({
 			ok: false,
-			code: 'COMPILE_FAILED',
+			code: 'compile_failed',
 			diagnostics: expect.arrayContaining([
 				expect.objectContaining({ severity: 'error', path: 'main.typ' }),
 			]),

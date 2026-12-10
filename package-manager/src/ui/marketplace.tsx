@@ -637,7 +637,7 @@ function PackageDetails(props: PackageDetailsProps) {
 							loadingLabel="Loading dependency details"
 							retryLabel="Retry package"
 						/>
-						{query.data?.ok === false && query.data.error.code === 'NOT_INDEXED' ? (
+						{query.data?.ok === false && query.data.error.code === 'not_indexed' ? (
 							<div className="pm-detail-actions">
 								{props.onSearchSources && (
 									<button className="pm-button" type="button" onClick={props.onSearchSources}>

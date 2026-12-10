@@ -2,7 +2,7 @@ import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { defineServiceRef } from '@pluxel/core'
 import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
 import { createResolvedHost } from '@pluxel/host/internal'
-import { AdminAccess, managementAccess } from '@pluxel/services/management/access'
+import { ManagementAccessAuthority, managementAccess } from '@pluxel/services/management/access'
 import { describe, expect, it } from 'vitest'
 import { AuthPlugin } from '../src/index.ts'
 import { hashPassword } from '../src/password.ts'
@@ -58,7 +58,7 @@ describe('Auth headless deployment', () => {
 				expect(config).toMatchObject({ ok: true, config: { mode: modeConfig } })
 				expect(JSON.stringify(config)).not.toContain('deployment-client-secret')
 				expect(JSON.stringify(config)).not.toContain('"password":')
-				expect(await host.ctx.service(AdminAccess).describe()).toMatchObject({
+				expect(await host.ctx.service(ManagementAccessAuthority).describe()).toMatchObject({
 					provider: { method: mode, ready: true },
 				})
 			} finally {

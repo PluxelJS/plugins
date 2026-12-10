@@ -1,3 +1,4 @@
+import type { Perm } from '@pluxel/services/permissions'
 import { managerScope, usePermissionLocale } from './manager.scope.ts'
 import { baseLocale, resolveLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
@@ -14,12 +15,11 @@ import {
 } from '@mantine/core'
 import { useMemo, useState } from 'react'
 import type {
-	PermissionAddress,
-	PermissionCandidate,
+	PermissionActionAddress,
 	PermissionScope,
-	PermissionScopeResource,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
+import type { PermissionCandidateDto } from '../workbench-contract.ts'
 import { CandidateInput, useLocalizedCandidate, type PickedCandidate } from './candidate-input.tsx'
 import { normalizeSelector } from './staging.ts'
 import {
@@ -34,12 +34,12 @@ import {
 
 export interface RecentContextPreset {
 	readonly label: string
-	readonly selector: SerializedScopeSelector
+	readonly selector: PermissionScopeSelectorDto
 }
 
 // Single-value forms emit the event shape expected by management RPC.
-export function scopeResources(input: SerializedScopeSelector): readonly PermissionScopeResource[] {
-	const result: PermissionScopeResource[] = []
+export function scopeResources(input: PermissionScopeSelectorDto): readonly Perm.ScopeResource[] {
+	const result: Perm.ScopeResource[] = []
 	for (const { definition, key, values } of input) {
 		const first = values[0]
 		if (key.trim().length === 0 || (first?.trim().length ?? 0) === 0) continue
@@ -49,8 +49,8 @@ export function scopeResources(input: SerializedScopeSelector): readonly Permiss
 }
 
 export function selectedResources(
-	input: SerializedScopeSelector,
-): readonly PermissionScopeResource[] {
+	input: PermissionScopeSelectorDto,
+): readonly Perm.ScopeResource[] {
 	return scopeResources(input.filter(({ values }) => values.length === 1 && values[0]))
 }
 
@@ -113,16 +113,16 @@ export function ScopeInput({
 	withinPortal = true,
 	onPick,
 }: {
-	value: SerializedScopeSelector
-	onChange(value: SerializedScopeSelector): void
+	value: PermissionScopeSelectorDto
+	onChange(value: PermissionScopeSelectorDto): void
 	scopes: readonly PermissionScope[]
 	multiple?: boolean
-	action?: PermissionAddress
+	action?: PermissionActionAddress
 	recommendedScopes?: readonly string[]
 	recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	withinPortal?: boolean
-	onPick?(selection: PickedCandidate<Extract<PermissionCandidate, { kind: 'scope' }>>): void
+	onPick?(selection: PickedCandidate<Extract<PermissionCandidateDto, { kind: 'scope' }>>): void
 }) {
 	const locale = usePermissionLocale()
 	const [justAddedId, setJustAddedId] = useState<string | null>(null)
@@ -353,15 +353,15 @@ export function ContextChipsEditor({
 	withinPortal = true,
 	emptyLabel,
 }: {
-	readonly value: SerializedScopeSelector
+	readonly value: PermissionScopeSelectorDto
 	readonly scopes: readonly PermissionScope[]
-	onChange?(next: SerializedScopeSelector): void
+	onChange?(next: PermissionScopeSelectorDto): void
 	readonly writable?: boolean
 	readonly multiple?: boolean
-	readonly action?: PermissionAddress
+	readonly action?: PermissionActionAddress
 	readonly recommendedScopes?: readonly string[]
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	readonly maxVisibleChips?: number
 	readonly defaultOpened?: boolean
 	readonly withinPortal?: boolean
@@ -370,7 +370,7 @@ export function ContextChipsEditor({
 	const { host } = managerScope.useWorkbench()
 	const locale = resolveLocale(host.locale)
 	const [opened, setOpened] = useState(defaultOpened)
-	const [draft, setDraft] = useState<SerializedScopeSelector>(value)
+	const [draft, setDraft] = useState<PermissionScopeSelectorDto>(value)
 	const [picks, setPicks] = useState<ReadonlyMap<string, PickedCandidate>>(() => new Map())
 	const scopeMap = useMemo(() => scopeLabelMap(scopes), [scopes])
 
@@ -387,7 +387,7 @@ export function ContextChipsEditor({
 		setOpened(true)
 	}
 
-	function buildLabel(selector: SerializedScopeSelector): string {
+	function buildLabel(selector: PermissionScopeSelectorDto): string {
 		return selector
 			.map((term) => {
 				const scopeId = termScopeId(term)
@@ -405,7 +405,7 @@ export function ContextChipsEditor({
 			.join(' · ')
 	}
 
-	function applySelector(next: SerializedScopeSelector, presetLabel?: string) {
+	function applySelector(next: PermissionScopeSelectorDto, presetLabel?: string) {
 		const normalized = normalizeSelector(next)
 		onChange?.(normalized)
 		if (normalized.length > 0) {

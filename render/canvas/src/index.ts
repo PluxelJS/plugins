@@ -19,10 +19,12 @@ import {
 	type SvgCanvas,
 } from '@napi-rs/canvas'
 import { FontsPlugin, type DefaultFontSnapshot } from '@pluxel/plugin-fonts'
-import { CONFIG_SCHEMA, BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { CanvasConfig, type CanvasPluginConfig } from './config.ts'
 import {
 	CanvasError,
+	CanvasStoppedError,
 	type CanvasErrorCode,
 	type CanvasResourceLimits,
 	type CanvasRichInlineItem,
@@ -76,7 +78,7 @@ export class CanvasPlugin extends BasePlugin {
 	override async init(): Promise<void> {
 		if (this.config.maxQueuedDecodesPerConsumer > this.config.maxQueuedDecodes) {
 			throw new CanvasError(
-				'INVALID_IMAGE',
+				'invalid_image',
 				'maxQueuedDecodesPerConsumer must not exceed maxQueuedDecodes',
 			)
 		}
@@ -106,8 +108,7 @@ export class CanvasPlugin extends BasePlugin {
 		this.generation = generation
 		this.ctx.effects.defer(
 			async () => {
-				const reason = new CanvasError(
-					'NOT_RUNNING',
+				const reason = new CanvasStoppedError(
 					'Canvas capability belongs to a stopped plugin generation',
 				)
 				if (this.generation === generation) {
@@ -193,17 +194,17 @@ export class CanvasPlugin extends BasePlugin {
 	async decodeImage(data: Uint8Array, options: DecodeImageOptions = {}): Promise<Image> {
 		const lease = this.requireLease()
 		if (!(data instanceof Uint8Array) || data.byteLength <= 0) {
-			throw new CanvasError('INVALID_IMAGE', 'decodeImage() requires non-empty Uint8Array data')
+			throw new CanvasError('invalid_image', 'decodeImage() requires non-empty Uint8Array data')
 		}
 		if (data.byteLength > this.config.maxImageBytes) {
 			throw new CanvasError(
-				'IMAGE_BYTES_EXCEEDED',
+				'image_bytes_exceeded',
 				`Encoded image is ${data.byteLength} bytes; the configured limit is ${this.config.maxImageBytes}`,
 			)
 		}
 		const dataOwnership = resolveImageDataOwnership(options)
 		if (options.signal !== undefined && !isAbortSignal(options.signal)) {
-			throw new CanvasError('INVALID_IMAGE', 'signal must be an AbortSignal')
+			throw new CanvasError('invalid_image', 'signal must be an AbortSignal')
 		}
 		const abortLink = linkAbortSignals([lease.controller.signal, options.signal])
 		try {
@@ -217,10 +218,7 @@ export class CanvasPlugin extends BasePlugin {
 					hold(task)
 					const image = await waitForDecode(task, [abortLink.signal])
 					if (!lease.active || this.generation !== lease.generation) {
-						throw new CanvasError(
-							'NOT_RUNNING',
-							'Canvas capability belongs to a stopped plugin generation',
-						)
+						throw new CanvasStoppedError('Canvas capability belongs to a stopped plugin generation')
 					}
 					this.assertDimensions(image.width, image.height)
 					return image
@@ -252,15 +250,12 @@ export class CanvasPlugin extends BasePlugin {
 
 	private requireLease(): CanvasLease {
 		const generation = this.generation
-		if (!generation) throw new CanvasError('NOT_RUNNING', 'CanvasPlugin is not running')
+		if (!generation) throw new CanvasStoppedError('CanvasPlugin is not running')
 		const owner = this.ctx.caller ?? this.ctx
 		const existing = this.leasesByOwner.get(owner)
 		if (existing) {
 			if (!existing.active || existing.generation !== generation) {
-				throw new CanvasError(
-					'NOT_RUNNING',
-					'Canvas capability belongs to a stopped plugin generation',
-				)
+				throw new CanvasStoppedError('Canvas capability belongs to a stopped plugin generation')
 			}
 			return existing
 		}
@@ -277,7 +272,7 @@ export class CanvasPlugin extends BasePlugin {
 			owner.effects.defer(() => this.closeLease(lease), { tag: 'canvas-caller' })
 		} catch (cause) {
 			this.closeLease(lease)
-			throw new CanvasError('NOT_RUNNING', 'Canvas caller is stopped or being replaced', { cause })
+			throw new CanvasStoppedError('Canvas caller is stopped or being replaced', { cause })
 		}
 		return lease
 	}
@@ -286,8 +281,7 @@ export class CanvasPlugin extends BasePlugin {
 		if (!lease.active) return
 		lease.active = false
 		const stopped =
-			reason ??
-			new CanvasError('NOT_RUNNING', 'Canvas capability belongs to a stopped plugin generation')
+			reason ?? new CanvasStoppedError('Canvas capability belongs to a stopped plugin generation')
 		lease.controller.abort(stopped)
 		lease.generation.scheduler.closeOwner(lease.schedulerOwner, stopped)
 		this.leases.delete(lease)
@@ -305,20 +299,20 @@ export class CanvasPlugin extends BasePlugin {
 	}
 
 	private resourceLimits(): CanvasResourceLimits {
-		if (!this.limitsSnapshot) throw new CanvasError('NOT_RUNNING', 'CanvasPlugin is not running')
+		if (!this.limitsSnapshot) throw new CanvasStoppedError('CanvasPlugin is not running')
 		return this.limitsSnapshot
 	}
 
 	private textResourceLimits(): CanvasTextResourceLimits {
 		if (!this.textLimitsSnapshot) {
-			throw new CanvasError('NOT_RUNNING', 'CanvasPlugin is not running')
+			throw new CanvasStoppedError('CanvasPlugin is not running')
 		}
 		return this.textLimitsSnapshot
 	}
 
 	private workerDecodeLimits(): CanvasWorkerDecodeLimits {
 		if (!this.workerDecodeLimitsSnapshot) {
-			throw new CanvasError('NOT_RUNNING', 'CanvasPlugin is not running')
+			throw new CanvasStoppedError('CanvasPlugin is not running')
 		}
 		return this.workerDecodeLimitsSnapshot
 	}
@@ -412,19 +406,20 @@ function abortReason(signal: AbortSignal): Error {
 function decodeNativeImage(data: Uint8Array): Promise<Image> {
 	try {
 		return loadNativeImage(data).catch((cause: unknown) => {
-			throw new CanvasError('INVALID_IMAGE', 'Native image decoder rejected the image data', {
+			throw new CanvasError('invalid_image', 'Native image decoder rejected the image data', {
 				cause,
 			})
 		})
 	} catch (cause) {
 		return Promise.reject(
-			new CanvasError('INVALID_IMAGE', 'Native image decoder rejected the image data', { cause }),
+			new CanvasError('invalid_image', 'Native image decoder rejected the image data', { cause }),
 		)
 	}
 }
 
 export {
 	CanvasError,
+	CanvasStoppedError,
 	CanvasConfig,
 	DOMMatrix,
 	DOMPoint,

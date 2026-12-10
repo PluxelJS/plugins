@@ -58,7 +58,7 @@ describe('source project file creation', () => {
 				baseRevision: 1,
 				patches: [{ path: 'main.typ', from: 0, to: 0, text: 'Changed' }],
 			}),
-		).toMatchObject({ ok: false, issues: [{ code: 'READ_ONLY' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'read_only' }] })
 		expect(
 			project.apply({
 				baseRevision: 1,
@@ -87,11 +87,11 @@ describe('source project file creation', () => {
 		project.subscribe(changed)
 		expect(project.createFile({ baseRevision: 0, path: 'new.typ', contents: '' })).toMatchObject({
 			ok: false,
-			issues: [{ code: 'CONFLICT' }],
+			issues: [{ code: 'conflict' }],
 		})
 		expect(
 			project.createFile({ baseRevision: 2, path: 'main.typ', contents: 'Overwrite' }),
-		).toMatchObject({ ok: false, issues: [{ code: 'CONFLICT', path: 'main.typ' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'conflict', path: 'main.typ' }] })
 		for (const path of [
 			'',
 			'/absolute.typ',
@@ -106,13 +106,13 @@ describe('source project file creation', () => {
 		]) {
 			expect(project.createFile({ baseRevision: 2, path, contents: '' })).toMatchObject({
 				ok: false,
-				issues: [{ code: 'INVALID_PATH' }],
+				issues: [{ code: 'invalid_path' }],
 			})
 		}
 		for (const contents of ['\ud800', 12, null]) {
 			expect(
 				project.createFile({ baseRevision: 2, path: 'new.typ', contents: contents as string }),
-			).toMatchObject({ ok: false, issues: [{ code: 'INVALID_SOURCE' }] })
+			).toMatchObject({ ok: false, issues: [{ code: 'invalid_source' }] })
 		}
 		expect(project.snapshot()).toEqual(baseline)
 		expect(changed).not.toHaveBeenCalled()
@@ -148,7 +148,7 @@ describe('source project file creation', () => {
 		expect(project.open('draft.typ').editable).toBe(false)
 		expect(project.diagnostics()).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ code: 'SYNTAX_ERROR', path: 'draft.typ' }),
+				expect.objectContaining({ code: 'syntax_error', path: 'draft.typ' }),
 			]),
 		)
 	})
@@ -189,12 +189,12 @@ describe('source project file creation', () => {
 				contents: '= Target <sec:target>\n',
 			}).ok,
 		).toBe(true)
-		expect(project.diagnostics().filter((issue) => issue.code === 'UNRESOLVED_REFERENCE')).toEqual(
+		expect(project.diagnostics().filter((issue) => issue.code === 'unresolved_reference')).toEqual(
 			[],
 		)
 		expect(project.undo().ok).toBe(true)
 		expect(project.diagnostics()).toEqual(
-			expect.arrayContaining([expect.objectContaining({ code: 'UNRESOLVED_REFERENCE' })]),
+			expect.arrayContaining([expect.objectContaining({ code: 'unresolved_reference' })]),
 		)
 	})
 
@@ -282,9 +282,9 @@ describe('source project file creation', () => {
 		const changed = vi.fn()
 		project.subscribe(changed)
 		for (const { patch, code } of [
-			{ patch: { path: 'main.typ', from: 4, to: 7, text: 'x' }, code: 'INVALID_PATCH' },
-			{ patch: { path: 'lib/fixed.typ', from: 0, to: 0, text: 'x' }, code: 'READ_ONLY' },
-			{ patch: { path: 'sections/new.typ', from: 0, to: 0, text: 'x' }, code: 'NOT_FOUND' },
+			{ patch: { path: 'main.typ', from: 4, to: 7, text: 'x' }, code: 'invalid_patch' },
+			{ patch: { path: 'lib/fixed.typ', from: 0, to: 0, text: 'x' }, code: 'read_only' },
+			{ patch: { path: 'sections/new.typ', from: 0, to: 0, text: 'x' }, code: 'not_found' },
 		]) {
 			expect(
 				project.apply({
@@ -325,17 +325,17 @@ describe('source project file creation', () => {
 		project.subscribe(changed)
 		const patches = [{ path: 'main.typ', from: 0, to: 8, text: 'Would change' }]
 		for (const { createFiles, code } of [
-			{ createFiles: { 'sections/new.typ': '', 'main.typ': 'Overwrite' }, code: 'CONFLICT' },
-			{ createFiles: { 'sections/new.typ': '', '../outside.typ': '' }, code: 'INVALID_PATH' },
-			{ createFiles: { 'main.typ/child.typ': '' }, code: 'INVALID_PATH' },
-			{ createFiles: { sections: '' }, code: 'INVALID_PATH' },
-			{ createFiles: { folder: '', 'folder/child.typ': '' }, code: 'INVALID_PATH' },
+			{ createFiles: { 'sections/new.typ': '', 'main.typ': 'Overwrite' }, code: 'conflict' },
+			{ createFiles: { 'sections/new.typ': '', '../outside.typ': '' }, code: 'invalid_path' },
+			{ createFiles: { 'main.typ/child.typ': '' }, code: 'invalid_path' },
+			{ createFiles: { sections: '' }, code: 'invalid_path' },
+			{ createFiles: { folder: '', 'folder/child.typ': '' }, code: 'invalid_path' },
 			{
 				createFiles: { 'sections/new.typ': '', 'sections/bad.typ': '\ud800' },
-				code: 'INVALID_SOURCE',
+				code: 'invalid_source',
 			},
-			{ createFiles: null, code: 'INVALID_SOURCE' },
-			{ createFiles: [], code: 'INVALID_SOURCE' },
+			{ createFiles: null, code: 'invalid_source' },
+			{ createFiles: [], code: 'invalid_source' },
 		]) {
 			expect(
 				project.apply({
@@ -351,7 +351,7 @@ describe('source project file creation', () => {
 		}
 		expect(
 			project.apply({ baseRevision: 0, patches, createFiles: { 'sections/new.typ': '' } }),
-		).toMatchObject({ ok: false, issues: [{ code: 'CONFLICT' }] })
+		).toMatchObject({ ok: false, issues: [{ code: 'conflict' }] })
 		expect(changed).not.toHaveBeenCalled()
 		expect(project.snapshot()).toEqual(baseline)
 		expect(project.redo().ok).toBe(true)

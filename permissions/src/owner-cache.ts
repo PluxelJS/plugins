@@ -38,11 +38,17 @@ export function waitFor<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
 }
 
 function readOverloaded() {
-	return new PermissionEngineError('OVERLOADED', 'Permissions read queue is full')
+	return new PermissionEngineError({
+		reason: 'overloaded',
+		message: 'Permissions read queue is full',
+	})
 }
 
 function readsStopped() {
-	return new PermissionEngineError('NOT_READY', 'Permissions generation has stopped')
+	return new PermissionEngineError({
+		reason: 'not_ready',
+		message: 'Permissions generation has stopped',
+	})
 }
 
 interface QueuedRead {

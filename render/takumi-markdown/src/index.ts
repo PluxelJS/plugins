@@ -1,4 +1,5 @@
-import { CONFIG_SCHEMA, BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import type { TypstPlugin } from '@pluxel/plugin-typst'
 import {
 	TakumiPlugin,
@@ -22,7 +23,7 @@ import {
 	type MarkdownRenderLimits,
 	type TakumiMarkdownPluginConfig,
 } from './config.ts'
-import { MarkdownError, type MarkdownErrorCode } from './errors.ts'
+import { MarkdownError, MarkdownStoppedError, type MarkdownErrorCode } from './errors.ts'
 import { MARKDOWN_STYLESHEET } from './styles.ts'
 import { createTypstMathExtension } from './math.ts'
 
@@ -160,7 +161,7 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 		this.ctx.effects.defer(
 			async () => {
 				if (this.generation === generation) this.generation = undefined
-				generation.controller.abort(new MarkdownError('NOT_RUNNING', 'Markdown provider stopped'))
+				generation.controller.abort(new MarkdownStoppedError('Markdown provider stopped'))
 				await Promise.allSettled(generation.pending)
 			},
 			{ tag: 'markdown-generation' },
@@ -171,7 +172,7 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 	createRenderer(options: MarkdownRendererOptions = {}): MarkdownRenderer {
 		const generation = this.generation
 		if (!generation || generation.controller.signal.aborted) {
-			throw new MarkdownError('NOT_RUNNING', 'TakumiMarkdownPlugin is not running')
+			throw new MarkdownStoppedError('TakumiMarkdownPlugin is not running')
 		}
 		const normalized = normalizeRendererOptions(options, this.config.maxExtensions)
 		const state: MarkdownRendererState = {
@@ -186,7 +187,7 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 		let cleanup: { cancel(): void } | undefined
 		const close = async (): Promise<void> => {
 			cleanup?.cancel()
-			state.controller.abort(new MarkdownError('NOT_RUNNING', 'Markdown renderer was closed'))
+			state.controller.abort(new MarkdownStoppedError('Markdown renderer was closed'))
 			await Promise.allSettled(state.pending)
 		}
 		cleanup = (this.ctx.caller ?? this.ctx).effects.defer(close, { tag: 'markdown-renderer' })
@@ -227,17 +228,17 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 		])
 		signal.throwIfAborted()
 		if (typeof source !== 'string')
-			throw new MarkdownError('INVALID_INPUT', 'Markdown must be a string')
+			throw new MarkdownError('invalid_input', 'Markdown must be a string')
 		const theme = options.theme ?? state.theme
 		if (theme !== 'light' && theme !== 'dark') {
-			throw new MarkdownError('INVALID_INPUT', 'Markdown theme must be light or dark')
+			throw new MarkdownError('invalid_input', 'Markdown theme must be light or dark')
 		}
 		const limits = state.generation.limits
 		await assertUtf8Limit(
 			source,
 			limits.maxSourceBytes,
 			signal,
-			'MARKDOWN_TOO_LARGE',
+			'markdown_too_large',
 			'Markdown source exceeds the configured byte limit',
 		)
 		const assets = createAssetCollector({ limits, signal })
@@ -256,7 +257,7 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 					(pipeline.hast !== undefined && !Array.isArray(pipeline.hast))
 				) {
 					throw new MarkdownError(
-						'EXTENSION_FAILED',
+						'extension_failed',
 						`Invalid pipeline from Markdown extension "${extension.name}"`,
 					)
 				}
@@ -279,7 +280,7 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 				html,
 				limits.maxHtmlBytes,
 				signal,
-				'HTML_TOO_LARGE',
+				'html_too_large',
 				'Markdown output exceeds the configured HTML byte limit',
 			)
 			return await render(html, {
@@ -322,7 +323,7 @@ function mergeImages(
 	const sources = group?.sources ?? []
 	if (sources.some((image) => image.src.startsWith(INTERNAL_ASSET_PREFIX))) {
 		throw new MarkdownError(
-			'INTERNAL_ASSET_COLLISION',
+			'internal_asset_collision',
 			'Caller images use the reserved Markdown asset namespace',
 		)
 	}
@@ -376,7 +377,7 @@ function createCodeHighlighter(limits: MarkdownRenderLimits, signal: AbortSignal
 				blocks += 1
 				if (blocks > limits.maxCodeBlocks) {
 					throw new MarkdownError(
-						'CODE_LIMIT_EXCEEDED',
+						'code_limit_exceeded',
 						'Markdown exceeds the configured code-block limit',
 					)
 				}
@@ -385,7 +386,7 @@ function createCodeHighlighter(limits: MarkdownRenderLimits, signal: AbortSignal
 				bytes += blockBytes
 				if (blockBytes > limits.maxCodeBlockBytes || bytes > limits.maxTotalCodeBytes) {
 					throw new MarkdownError(
-						'CODE_LIMIT_EXCEEDED',
+						'code_limit_exceeded',
 						'Markdown code exceeds the configured byte limit',
 					)
 				}
@@ -404,16 +405,16 @@ function normalizeRendererOptions(
 	maxExtensions: number,
 ): Readonly<{ extensions: readonly NormalizedExtension[]; theme: MarkdownTheme }> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
-		throw new MarkdownError('INVALID_INPUT', 'createRenderer() options must be an object')
+		throw new MarkdownError('invalid_input', 'createRenderer() options must be an object')
 	}
 	const theme = value.theme ?? 'light'
 	if (theme !== 'light' && theme !== 'dark') {
-		throw new MarkdownError('INVALID_INPUT', 'Markdown renderer theme must be light or dark')
+		throw new MarkdownError('invalid_input', 'Markdown renderer theme must be light or dark')
 	}
 	const supplied = value.extensions ?? []
 	if (!Array.isArray(supplied) || supplied.length > maxExtensions) {
 		throw new MarkdownError(
-			'INVALID_INPUT',
+			'invalid_input',
 			'extensions must be an array with at most ' + maxExtensions + ' entries',
 		)
 	}
@@ -421,7 +422,7 @@ function normalizeRendererOptions(
 	const extensions: NormalizedExtension[] = []
 	for (const candidate of supplied) {
 		if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-			throw new MarkdownError('INVALID_INPUT', 'Every Markdown extension must be an object')
+			throw new MarkdownError('invalid_input', 'Every Markdown extension must be an object')
 		}
 		const extension = candidate as MarkdownExtension
 		if (
@@ -432,11 +433,11 @@ function normalizeRendererOptions(
 			hasControlCharacters(extension.name) ||
 			typeof extension.create !== 'function'
 		) {
-			throw new MarkdownError('INVALID_INPUT', 'Markdown extension name or factory is invalid')
+			throw new MarkdownError('invalid_input', 'Markdown extension name or factory is invalid')
 		}
 		if (names.has(extension.name)) {
 			throw new MarkdownError(
-				'INVALID_INPUT',
+				'invalid_input',
 				'Duplicate Markdown extension name: ' + extension.name,
 			)
 		}
@@ -456,7 +457,7 @@ function normalizeRendererOptions(
 
 function normalizeExtensionFeatures(value: MarkdownExtensionFeatures): MarkdownExtensionFeatures {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
-		throw new MarkdownError('INVALID_INPUT', 'Markdown extension features must be an object')
+		throw new MarkdownError('invalid_input', 'Markdown extension features must be an object')
 	}
 	const candidate = value as Record<string, unknown>
 	const normalized: {
@@ -492,7 +493,7 @@ function normalizeExtensionFeatures(value: MarkdownExtensionFeatures): MarkdownE
 				break
 			default:
 				throw new MarkdownError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'Markdown extensions cannot change the ' + key + ' parser feature',
 				)
 		}
@@ -542,7 +543,7 @@ function normalizeOptionalBoolean(value: unknown, feature: string): boolean | un
 
 function invalidFeatureOption(feature: string): MarkdownError {
 	return new MarkdownError(
-		'INVALID_INPUT',
+		'invalid_input',
 		'Markdown extension feature ' + feature + ' must use its documented boolean or option shape',
 	)
 }
@@ -618,12 +619,12 @@ function createAssetCollector(
 	const sink: MarkdownAssetSink = Object.freeze({
 		async add(asset: MarkdownAssetInput): Promise<string> {
 			if (!active) {
-				throw new MarkdownError('NOT_RUNNING', 'Generated Markdown asset sink is no longer active')
+				throw new MarkdownStoppedError('Generated Markdown asset sink is no longer active')
 			}
 			if (input.signal.aborted) input.signal.throwIfAborted()
 			if (!asset || typeof asset !== 'object' || !(asset.data instanceof Uint8Array)) {
 				throw new MarkdownError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'Generated Markdown asset requires Uint8Array data',
 				)
 			}
@@ -631,28 +632,28 @@ function createAssetCollector(
 			const byteLength = bytes.byteLength
 			if (!isAssetMediaType(mediaType)) {
 				throw new MarkdownError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'Generated Markdown asset media type is unsupported',
 				)
 			}
 			if (bytes.buffer instanceof SharedArrayBuffer || byteLength === 0) {
-				throw new MarkdownError('INVALID_INPUT', 'Generated Markdown asset bytes are invalid')
+				throw new MarkdownError('invalid_input', 'Generated Markdown asset bytes are invalid')
 			}
 			if (images.length + pendingAssets >= input.limits.maxAssets) {
 				throw new MarkdownError(
-					'ASSET_COUNT_EXCEEDED',
+					'asset_count_exceeded',
 					'Markdown extensions exceed the configured generated-asset limit',
 				)
 			}
 			if (byteLength > perAssetLimit) {
 				throw new MarkdownError(
-					'ASSET_TOO_LARGE',
+					'asset_too_large',
 					'Generated Markdown asset exceeds the configured byte limit',
 				)
 			}
 			if (byteLength > totalLimit - totalBytes - reservedBytes) {
 				throw new MarkdownError(
-					'ASSET_BYTES_EXCEEDED',
+					'asset_bytes_exceeded',
 					'Generated Markdown assets exceed the configured byte limit',
 				)
 			}
@@ -663,10 +664,7 @@ function createAssetCollector(
 			try {
 				const data = await copyBytes(bytes, input.signal)
 				if (!active) {
-					throw new MarkdownError(
-						'NOT_RUNNING',
-						'Generated Markdown asset sink is no longer active',
-					)
+					throw new MarkdownStoppedError('Generated Markdown asset sink is no longer active')
 				}
 				input.signal.throwIfAborted()
 				totalBytes += data.byteLength
@@ -698,7 +696,7 @@ async function assertTreeNodeLimit(
 	while (stack.length > 0) {
 		if (++visited > maxNodes) {
 			throw new MarkdownError(
-				'AST_LIMIT_EXCEEDED',
+				'ast_limit_exceeded',
 				'Markdown AST exceeds the configured ' + maxNodes + ' node limit',
 			)
 		}
@@ -853,5 +851,5 @@ function isLowSurrogate(value: number): boolean {
 	return value >= 0xdc00 && value <= 0xdfff
 }
 
-export { MarkdownError, TakumiMarkdownConfig }
+export { MarkdownError, MarkdownStoppedError, TakumiMarkdownConfig }
 export type { MarkdownErrorCode, MarkdownRenderLimits, TakumiMarkdownPluginConfig }

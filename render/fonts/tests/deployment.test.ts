@@ -104,7 +104,7 @@ describe('Fonts deployment without Workbench', () => {
 			expect(failure.lifecycleReport.issues).toContainEqual(
 				expect.objectContaining({
 					plugin: parsePluginNodeAddress(FontsPlugin.nodeAddress()),
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: expect.stringContaining('Cannot read configured font file'),
 				}),
 			)

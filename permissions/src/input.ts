@@ -1,15 +1,17 @@
 import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
-import { parseScopeId, type Perm, type PermissionEngine } from '@pluxel/services/permissions'
+import {
+	parsePermissionScopeId,
+	type Perm,
+	type PermissionEngine,
+} from '@pluxel/services/permissions'
 import { parseAction, parsePattern } from './catalog.ts'
 import type {
-	PermissionAddress,
+	PermissionActionAddress,
 	PermissionContextInput,
-	PermissionEffect,
 	PermissionGrantTarget,
 	PermissionOwner,
 	PermissionScopeFilter,
 	PermissionScopeInput,
-	PermissionScopeResource,
 } from './contracts.ts'
 import type { RequestKeys } from './runtime.ts'
 
@@ -66,7 +68,7 @@ export function revision(value: unknown): number {
 	return integer(value, 'expectedRevision', 0)
 }
 
-export function effect(value: unknown): PermissionEffect {
+export function effect(value: unknown): Perm.ActionEffect {
 	if (value !== 'allow' && value !== 'deny') throw new TypeError('effect must be allow or deny')
 	return value
 }
@@ -110,7 +112,10 @@ export function permissionOwner(input: PermissionOwner): PermissionOwner {
 	throw new TypeError('owner.kind must be role or subject')
 }
 
-export function contextKeys(scopes: PermissionEngine.Scopes, event: Perm.Context): RequestKeys {
+export function contextKeys(
+	scopes: PermissionEngine.ScopeCatalog,
+	event: Perm.Context,
+): RequestKeys {
 	const context = scopes.contextValues(event)
 	const { subjectKey, signal } = event
 	signal?.throwIfAborted()
@@ -122,12 +127,12 @@ export function isNativeContext(input: unknown): input is Perm.Context {
 }
 
 function normalizeScopeInputs(
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	input: readonly PermissionScopeInput[] | undefined,
-): readonly PermissionScopeResource[] | undefined {
+): readonly Perm.ScopeResource[] | undefined {
 	if (input === undefined) return undefined
 	if (!Array.isArray(input)) throw new TypeError('Permission scopes must be an array')
-	const resources: PermissionScopeResource[] = []
+	const resources: Perm.ScopeResource[] = []
 	for (let index = 0; index < input.length; index++) {
 		const item: PermissionScopeInput = input[index]!
 		// Context construction validates resources against the committed catalog.
@@ -137,9 +142,9 @@ function normalizeScopeInputs(
 }
 
 export function resolveScopeFilter(
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	input: PermissionScopeFilter,
-): PermissionScopeResource {
+): Perm.ScopeResource {
 	const hasScope = 'scope' in input && input.scope !== undefined
 	const hasScopeId = 'scopeId' in input && input.scopeId !== undefined
 	const hasKey = 'key' in input && input.key !== undefined
@@ -154,7 +159,7 @@ export function resolveScopeFilter(
 		if (hasKey || hasDefinition) {
 			throw new TypeError('scopeId cannot be combined with definition or key')
 		}
-		const { definition, key } = parseScopeId(input.scopeId!)
+		const { definition, key } = parsePermissionScopeId(input.scopeId!)
 		return scopes.resource(
 			definition !== undefined
 				? { definition, key, value: input.value! }
@@ -162,7 +167,7 @@ export function resolveScopeFilter(
 		)
 	}
 	if (hasKey) {
-		const resource = input as PermissionScopeResource
+		const resource = input as Perm.ScopeResource
 		return scopes.resource(
 			resource.definition !== undefined
 				? { definition: resource.definition, key: resource.key, value: resource.value }
@@ -172,7 +177,7 @@ export function resolveScopeFilter(
 	throw new TypeError('Expected scope, scopeId and value, or key and value')
 }
 
-export function resolveActionAddress({ definition, action }: PermissionAddress): {
+export function resolveActionAddress({ definition, action }: PermissionActionAddress): {
 	readonly definitionKey: string
 	readonly name: string
 } {
@@ -209,7 +214,7 @@ export function parseGrantTarget(target: PermissionGrantTarget): {
 }
 
 export function decisionContext(
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	input: PermissionContextInput,
 ): Perm.Context {
 	if (isNativeContext(input)) return input
@@ -226,7 +231,7 @@ export function decisionContext(
 }
 
 export function subjectContextKeys(
-	scopes: PermissionEngine.Scopes,
+	scopes: PermissionEngine.ScopeCatalog,
 	input: PermissionContextInput,
 ): RequestKeys {
 	return contextKeys(scopes, decisionContext(scopes, input))
@@ -237,6 +242,9 @@ export function compareText(a: string, b: string): number {
 }
 
 export class InvalidPolicy extends Error {
+	override readonly name = 'InvalidPolicy'
+	readonly code = 'invalid_policy'
+
 	constructor(
 		readonly field: string,
 		message: string,

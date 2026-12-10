@@ -4,9 +4,10 @@ import initCompiler, {
 } from '@myriaddreamin/typst-ts-web-compiler'
 import initRenderer, { TypstRenderer } from '@myriaddreamin/typst-ts-renderer'
 import type { DiagnosticsData } from '@myriaddreamin/typst.ts/compiler'
-import { CONFIG_SCHEMA, BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as v from 'valibot'
-import { TypstError } from './errors.ts'
+import { TypstError, TypstStoppedError } from './errors.ts'
 
 const assetUrl = v.pipe(v.string(), v.minLength(1))
 
@@ -98,12 +99,12 @@ export class TypstPlugin extends BasePlugin {
 	/** Caller-owned UTF-8 SVG bytes. One active render; syntax errors permit another call. */
 	async renderSvg(source: string, options: TypstSvgOptions = {}): Promise<Uint8Array> {
 		const generation = this.generation
-		if (!generation?.active) throw new TypstError('CLOSED', 'TypstPlugin is not running')
+		if (!generation?.active) throw new TypstStoppedError('TypstPlugin is not running')
 		if (typeof source !== 'string' || source.length === 0)
-			throw new TypstError('INVALID_INPUT', 'renderSvg requires non-empty Typst source')
-		if (generation.pending) throw new TypstError('BUSY', 'TypstPlugin is already rendering')
+			throw new TypstError('invalid_input', 'renderSvg requires non-empty Typst source')
+		if (generation.pending) throw new TypstError('busy', 'TypstPlugin is already rendering')
 		if (!options || typeof options !== 'object' || Array.isArray(options))
-			throw new TypstError('INVALID_INPUT', 'renderSvg options must be an object')
+			throw new TypstError('invalid_input', 'renderSvg options must be an object')
 		const inputFiles = options.files
 		if (
 			inputFiles !== undefined &&
@@ -112,7 +113,7 @@ export class TypstPlugin extends BasePlugin {
 				(Object.getPrototypeOf(inputFiles) !== Object.prototype &&
 					Object.getPrototypeOf(inputFiles) !== null))
 		)
-			throw new TypstError('INVALID_INPUT', 'files must be a record of absolute paths to text')
+			throw new TypstError('invalid_input', 'files must be a record of absolute paths to text')
 		const files = Object.entries(inputFiles ?? {})
 		for (const [path, content] of files) {
 			if (
@@ -127,13 +128,13 @@ export class TypstPlugin extends BasePlugin {
 				typeof content !== 'string'
 			)
 				throw new TypstError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'files require valid absolute POSIX paths and text; /main.typ is reserved',
 					{ path },
 				)
 		}
 		const pending = Promise.resolve().then(() => {
-			if (!generation.active) throw new TypstError('CLOSED', 'TypstPlugin stopped before rendering')
+			if (!generation.active) throw new TypstStoppedError('TypstPlugin stopped before rendering')
 			const { compiler, renderer } = generation
 			try {
 				if (!compiler.add_source('/main.typ', source))
@@ -147,7 +148,7 @@ export class TypstPlugin extends BasePlugin {
 					const compiled: { result?: Uint8Array; diagnostics?: DiagnosticsData['full'][] } =
 						world.get_artifact(0, 3)
 					if (!compiled.result)
-						throw new TypstError('COMPILE_FAILED', 'Typst compilation failed', {
+						throw new TypstError('compile_failed', 'Typst compilation failed', {
 							diagnostics: compiled.diagnostics?.map((diagnostic) => ({
 								severity: diagnostic.severity === 'warning' ? 'warning' : 'error',
 								message: diagnostic.message,

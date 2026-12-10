@@ -1,3 +1,4 @@
+import type { Perm } from '@pluxel/services/permissions'
 import { usePermissionLocale } from './manager.scope.ts'
 import { baseLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
@@ -30,11 +31,10 @@ import {
 import { useMemo, useState } from 'react'
 import { parsePattern } from '../catalog.ts'
 import type {
-	PermissionAction,
+	PermissionCatalogAction,
 	PermissionChangeOwner,
-	PermissionEffect,
 	PermissionScope,
-	SerializedScopeSelector,
+	PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
 import { ContextChipsEditor, type RecentContextPreset } from './scope-input.tsx'
@@ -56,7 +56,7 @@ export interface QuickAddOptionEntry {
 	readonly label: string
 	readonly definition: PluginDefinitionAddress
 	readonly pattern: string
-	readonly meta?: PermissionAction
+	readonly meta?: PermissionCatalogAction
 	readonly scopes?: readonly string[]
 }
 
@@ -64,22 +64,22 @@ export interface PluginCatalogBucket {
 	readonly defKey: string
 	readonly label: string
 	readonly definition: PluginDefinitionAddress
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly prefixGroups: readonly {
 		readonly prefix: string | null
 		readonly label: string
 		readonly wildcardPattern: string | null
-		readonly actions: readonly PermissionAction[]
+		readonly actions: readonly PermissionCatalogAction[]
 	}[]
 }
 
 export function buildPluginCatalogBuckets(
-	actions: readonly PermissionAction[],
+	actions: readonly PermissionCatalogAction[],
 	locale: Locale = baseLocale,
 ): readonly PluginCatalogBucket[] {
 	const byPlugin = new Map<
 		string,
-		{ definition: PluginDefinitionAddress; actions: PermissionAction[] }
+		{ definition: PluginDefinitionAddress; actions: PermissionCatalogAction[] }
 	>()
 	for (const item of actions) {
 		const defKey = formatPluginDefinitionReference(item.definition)
@@ -96,7 +96,7 @@ export function buildPluginCatalogBuckets(
 			const sortedActions = [...pluginActions].sort((a, b) =>
 				comparePermissionPattern(a.action, b.action),
 			)
-			const prefixMap = new Map<string, PermissionAction[]>()
+			const prefixMap = new Map<string, PermissionCatalogAction[]>()
 			for (const act of sortedActions) {
 				const dot = act.action.indexOf('.')
 				const prefix = dot > 0 ? act.action.slice(0, dot) : ''
@@ -221,21 +221,21 @@ export function QuickAddBar({
 	onDraftChange,
 }: {
 	readonly owner: PermissionChangeOwner
-	readonly actions: readonly PermissionAction[]
+	readonly actions: readonly PermissionCatalogAction[]
 	readonly scopes: readonly PermissionScope[]
 	readonly draft: StagingDraft
 	readonly recentContexts?: readonly RecentContextPreset[]
-	onUseContext?(selector: SerializedScopeSelector, label: string): void
+	onUseContext?(selector: PermissionScopeSelectorDto, label: string): void
 	readonly defaultTreeOpen?: boolean
 	readonly withinPortal?: boolean
 	onDraftChange(next: StagingDraft): void
 }) {
 	const locale = usePermissionLocale()
 	const [selectedActionKeys, setSelectedActionKeys] = useState<string[]>([])
-	const [effect, setEffect] = useState<PermissionEffect>('allow')
+	const [effect, setEffect] = useState<Perm.ActionEffect>('allow')
 	const [expiryPreset, setExpiryPreset] = useState('permanent')
 	const [customMinutes, setCustomMinutes] = useState<number | string>(60)
-	const [selector, setSelector] = useState<SerializedScopeSelector>([])
+	const [selector, setSelector] = useState<PermissionScopeSelectorDto>([])
 	const [pinContext, setPinContext] = useState(false)
 	const [error, setError] = useState<string>()
 

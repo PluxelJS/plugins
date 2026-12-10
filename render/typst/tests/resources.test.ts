@@ -71,7 +71,7 @@ describe('resource preparation', () => {
 	])('rejects non-JSON values without silent conversion: %s', async (value) => {
 		await expect(
 			prepareInputs({ '/inputs/data.json': { kind: 'json', value } }, await directory(), limits),
-		).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+		).rejects.toMatchObject({ code: 'invalid_input' })
 	})
 
 	it('rejects cycles and accessors without executing user getters', async () => {
@@ -104,7 +104,7 @@ describe('resource preparation', () => {
 	])('rejects noncanonical or reserved paths: %s', async (path) => {
 		await expect(
 			prepareInputs({ [path]: { kind: 'text', text: '' } }, await directory(), limits),
-		).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+		).rejects.toMatchObject({ code: 'invalid_input' })
 	})
 
 	it('rejects file/directory conflicts regardless of insertion order', async () => {
@@ -133,7 +133,7 @@ describe('resource preparation', () => {
 		for (const [files, overrides] of cases)
 			await expect(
 				prepareInputs(files, await directory(), { ...limits, ...overrides }),
-			).rejects.toMatchObject({ code: 'LIMIT_EXCEEDED' })
+			).rejects.toMatchObject({ code: 'limit_exceeded' })
 	})
 
 	it('snapshots the template and internal symlinks independently of the original', async () => {

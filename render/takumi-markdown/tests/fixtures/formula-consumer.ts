@@ -18,10 +18,10 @@ export async function renderFormulaDocument(
 	try {
 		return Result.ok(await renderer.render(markdown, options))
 	} catch (error) {
-		if (error instanceof MarkdownError && error.code === 'FORMULA_INVALID') {
+		if (error instanceof MarkdownError && error.code === 'formula_invalid') {
 			return Result.err(new FormulaRejected({ reason: 'invalid_formula' }))
 		}
-		if (error instanceof MarkdownError && error.code === 'FORMULA_TOO_LARGE') {
+		if (error instanceof MarkdownError && error.code === 'formula_too_large') {
 			return Result.err(new FormulaRejected({ reason: 'too_large' }))
 		}
 		throw error

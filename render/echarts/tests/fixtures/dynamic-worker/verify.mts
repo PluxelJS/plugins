@@ -54,8 +54,8 @@ assert.deepEqual(
 	[137, 80, 78, 71, 13, 10, 26, 10],
 )
 
-await expectError('/__pluxel-test/echarts/error/remote-image', 'UNSUPPORTED_IMAGE_SOURCE')
-await expectError('/__pluxel-test/echarts/error/formatter', 'WORKER_INPUT_UNSUPPORTED')
+await expectError('/__pluxel-test/echarts/error/remote-image', 'unsupported_image_source')
+await expectError('/__pluxel-test/echarts/error/formatter', 'worker_input_unsupported')
 console.log('Verified ECharts PNG and unsupported input rejection')
 
 async function expectError(path: string, code: string): Promise<void> {

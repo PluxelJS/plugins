@@ -13,7 +13,7 @@ import {
 	BASE_ROLE_ID,
 	type PermissionDecision,
 	type PermissionRole,
-	type SerializedScopeSelector,
+	type PermissionScopeSelectorDto,
 } from '../src/contracts.ts'
 import {
 	AccessView,
@@ -42,7 +42,7 @@ function grant(
 	action: ActionSlot,
 	pattern: string,
 	effect: 'allow' | 'deny',
-	selector: SerializedScopeSelector = [],
+	selector: PermissionScopeSelectorDto = [],
 	expiresAt: number | null = null,
 ): GrantFact {
 	return {
@@ -56,7 +56,7 @@ function grant(
 
 function membership(
 	roleId: number,
-	selector: SerializedScopeSelector = [],
+	selector: PermissionScopeSelectorDto = [],
 	expiresAt: number | null = null,
 ): MembershipFact {
 	return { roleId, selectorJson: encodeStoredSelector(selector), expiresAt }
@@ -82,7 +82,7 @@ function fixture() {
 	return { catalog, source, actions, descriptors, publication }
 }
 
-function scope(key: string, ...values: string[]): SerializedScopeSelector {
+function scope(key: string, ...values: string[]): PermissionScopeSelectorDto {
 	return [{ key, values: values.sort() }]
 }
 
@@ -96,7 +96,7 @@ type Facts = {
 }
 
 function matches(json: string, ctx: Readonly<Record<string, string>>) {
-	return (JSON.parse(json) as SerializedScopeSelector).every((term) =>
+	return (JSON.parse(json) as PermissionScopeSelectorDto).every((term) =>
 		term.values.some((value) => value === ctx[term.key]),
 	)
 }
@@ -112,7 +112,7 @@ function oracle(
 	roleMap: ReadonlyMap<number, PermissionRole> = roles,
 	roleAncestors?: ReadonlyMap<number, readonly number[]>,
 ): PermissionDecision {
-	if (root) return { allowed: true, reason: 'super-subject' }
+	if (root) return { allowed: true, reason: 'super_subject' }
 	function grants(rows: readonly GrantFact[], bindingUntil: number) {
 		const buckets = new Map<
 			string,
@@ -173,13 +173,13 @@ function oracle(
 		const deadlines = tier.filter((entry) => entry.effect === 'deny').map((entry) => entry.until)
 		if (deadlines.length > 0) {
 			const until = Math.max(...deadlines)
-			return { allowed: false, reason: 'explicit-deny', ...(until !== Infinity ? { until } : {}) }
+			return { allowed: false, reason: 'explicit_deny', ...(until !== Infinity ? { until } : {}) }
 		}
 		if (tier.some((entry) => entry.effect === 'allow')) return { allowed: true, reason: 'rule' }
 	}
 	return action.defaultEffect === 'allow'
 		? { allowed: true, reason: 'default' }
-		: { allowed: false, reason: 'default-deny' }
+		: { allowed: false, reason: 'default_deny' }
 }
 
 function bind(
@@ -437,7 +437,7 @@ it('locks six layers and expires the bound view at its first change', () => {
 	expect(view.roleSummary()).toBeDefined()
 	now = 130
 	expect(view.roleSummary()).toBeUndefined()
-	expect(() => view.allowedWords()).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
+	expect(() => view.allowedWords()).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 	expect(subject().can(handle)).toBe(false)
 	facts.roleGrants.set(5, [grant(action, '*', 'deny')])
 	facts.members.push(membership(5))
@@ -467,7 +467,7 @@ it('compares ranks strictly, including zero, and rejects stale comparison target
 	expect(root.roleSummary({ rank: Number.MAX_SAFE_INTEGER })?.outranks).toBe(true)
 	f.source.removeDefinition(report)
 	expect(zero.roleSummary(normal)).toBeUndefined()
-	expect(() => zero.allowedWords()).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
+	expect(() => zero.allowedWords()).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 })
 
 it('projects both subjects at the same instant and expires the comparison at the earlier deadline', () => {
@@ -499,7 +499,7 @@ describe('seeded exhaustive scan oracle', () => {
 				state = (Math.imul(state, 1664525) + 1013904223) >>> 0
 				return state % n
 			}
-			const selectors: SerializedScopeSelector[] = [
+			const selectors: PermissionScopeSelectorDto[] = [
 				[],
 				C1,
 				G1,
@@ -701,7 +701,7 @@ describe('static DAG role inheritance', () => {
 				})
 			}
 			const ancestors = computeRoleAncestors(dagRoles)
-			const selectors: SerializedScopeSelector[] = [[], C1, G1, BOTH, scope('guild', '2')]
+			const selectors: PermissionScopeSelectorDto[] = [[], C1, G1, BOTH, scope('guild', '2')]
 			const at = [null, 100, 150]
 			const facts: Facts = { members: [], direct: [], roleGrants: new Map() }
 			for (let owner = 0; owner <= 7; owner++) {

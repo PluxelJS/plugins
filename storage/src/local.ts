@@ -25,7 +25,7 @@ import {
 	type ListObject,
 	type UploadPart,
 } from 's3mini'
-import { type S3Client, S3NotRunningError, S3UnsupportedOperationError } from './capability.ts'
+import { type S3Client, S3StoppedError, S3UnsupportedOperationError } from './capability.ts'
 
 const FORMAT_VERSION = 1
 const FORMAT_ROOT = 'v1'
@@ -631,7 +631,7 @@ export class LocalS3Client implements S3Client {
 	}
 
 	async dispose(): Promise<void> {
-		if (!this.controller.signal.aborted) this.controller.abort(new S3NotRunningError())
+		if (!this.controller.signal.aborted) this.controller.abort(new S3StoppedError())
 		await Promise.allSettled(this.inFlight)
 	}
 

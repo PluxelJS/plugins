@@ -1,4 +1,4 @@
-import { CanvasError } from './contracts.ts'
+import { CanvasError, CanvasStoppedError } from './contracts.ts'
 
 type ScheduledDecode = {
 	state: 'queued' | 'running' | 'settled'
@@ -34,7 +34,7 @@ export class DecodeScheduler {
 	) {}
 
 	createOwner(): DecodeSchedulerOwner {
-		if (!this.active) throw new CanvasError('NOT_RUNNING', 'Canvas decode scheduler is stopped')
+		if (!this.active) throw new CanvasStoppedError('Canvas decode scheduler is stopped')
 		const owner: DecodeSchedulerOwner = { queue: new Set(), ready: false, active: true }
 		this.owners.add(owner)
 		return owner
@@ -46,7 +46,7 @@ export class DecodeScheduler {
 		task: (hold: (work: Promise<unknown>) => void) => Promise<T>,
 	): Promise<T> {
 		if (!this.active || !owner.active) {
-			return Promise.reject(new CanvasError('NOT_RUNNING', 'Canvas decode owner is stopped'))
+			return Promise.reject(new CanvasStoppedError('Canvas decode owner is stopped'))
 		}
 		if (signal.aborted) return Promise.reject(abortReason(signal))
 
@@ -101,11 +101,11 @@ export class DecodeScheduler {
 				return
 			}
 			if (this.queuedDecodes >= this.maxQueued) {
-				decode.reject(new CanvasError('DECODE_BUSY', 'Canvas decode queue is full'))
+				decode.reject(new CanvasError('decode_busy', 'Canvas decode queue is full'))
 				return
 			}
 			if (owner.queue.size >= this.maxQueuedPerOwner) {
-				decode.reject(new CanvasError('DECODE_BUSY', 'Caller Canvas decode queue is full'))
+				decode.reject(new CanvasError('decode_busy', 'Caller Canvas decode queue is full'))
 				return
 			}
 			signal.addEventListener('abort', decode.onAbort, { once: true })

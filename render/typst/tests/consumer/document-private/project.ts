@@ -55,24 +55,24 @@ const validTitle = (value: unknown): value is string =>
 	typeof value === 'string' && Boolean(value.trim()) && value.length <= 200 && value.isWellFormed()
 
 export class DocumentInputError extends Error {
+	override readonly name = 'DocumentInputError'
 	constructor(
 		readonly code: string,
 		message: string,
 		readonly issues?: readonly TypstDocumentIssue[],
 	) {
 		super(message)
-		this.name = 'DocumentInputError'
 	}
 }
 
 function reject(message: string): never {
-	throw new DocumentInputError('INVALID_EDIT', message)
+	throw new DocumentInputError('invalid_edit', message)
 }
 
 function sourceAccepted<T>(result: TypstSourceResult<T>): T {
 	if (result.ok) return result.value
-	if (result.issues.some(({ code }) => code === 'CONFLICT'))
-		throw new DocumentInputError('CONFLICT', '文档已更新，请重新载入后再修改。')
+	if (result.issues.some(({ code }) => code === 'conflict'))
+		throw new DocumentInputError('conflict', '文档已更新，请重新载入后再修改。')
 	reject('修改未被接纳，原文档保留。')
 }
 
@@ -80,7 +80,7 @@ function converted<T>(result: TypstDocumentResult<T>): T {
 	if (result.ok) return result.value
 	const issue = result.issues[0]
 	throw new DocumentInputError(
-		issue?.code ?? 'INVALID_EDIT',
+		issue?.code ?? 'invalid_edit',
 		issue?.message ?? '无法接纳章节正文。',
 		result.issues,
 	)
@@ -418,12 +418,12 @@ export class DocumentProject {
 
 	checkRevision(baseRevision: unknown) {
 		if (!Number.isSafeInteger(baseRevision) || baseRevision !== this.revision)
-			throw new DocumentInputError('CONFLICT', '文档已更新，请重新载入后再修改。')
+			throw new DocumentInputError('conflict', '文档已更新，请重新载入后再修改。')
 	}
 
 	private chapter(id: unknown): string {
 		if (!validId(id) || !this.entries().some((entry) => entry.id === id))
-			throw new DocumentInputError('NOT_FOUND', '章节不存在。')
+			throw new DocumentInputError('not_found', '章节不存在。')
 		return id
 	}
 

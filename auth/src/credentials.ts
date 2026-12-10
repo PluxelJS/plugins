@@ -1,5 +1,5 @@
 import * as v from 'valibot'
-import { VaultError, type VaultKvHandle, type VaultStorageApi } from '@pluxel/core/vault'
+import { VaultError, type VaultKvHandle, type VaultStorage } from '@pluxel/core/vault'
 import { normalizeUsername, parsePasswordRecord, type PasswordRecord } from './password.ts'
 import { parseTotpRecord, type TotpRecord } from './totp.ts'
 
@@ -101,7 +101,7 @@ export const AuthVaultSchema = v.object({
 export class CredentialStore {
 	private readonly kv: VaultKvHandle
 
-	constructor(vault: Pick<VaultStorageApi, 'kv'>) {
+	constructor(vault: Pick<VaultStorage, 'kv'>) {
 		this.kv = vault.kv()
 	}
 
@@ -126,7 +126,7 @@ export class CredentialStore {
 			const { value } = await this.kv.read(ACCOUNT_KEY, AuthVaultSchema.entries[ACCOUNT_KEY])
 			return value ? { account: value, invalid: false } : { invalid: false }
 		} catch (error) {
-			if (error instanceof VaultError && error.code === 'VALIDATION_FAILED')
+			if (error instanceof VaultError && error.code === 'validation_failed')
 				return { invalid: true }
 			throw error
 		}
@@ -144,7 +144,7 @@ export class CredentialStore {
 			)
 			return value ? { secret: value.secret, invalid: false } : { invalid: false }
 		} catch (error) {
-			if (error instanceof VaultError && error.code === 'VALIDATION_FAILED')
+			if (error instanceof VaultError && error.code === 'validation_failed')
 				return { invalid: true }
 			throw error
 		}

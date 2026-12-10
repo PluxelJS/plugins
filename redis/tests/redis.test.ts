@@ -302,7 +302,7 @@ describe('@pluxel/plugin-redis', () => {
 			])
 			expect(() =>
 				host.require(RedisConsumerA.nodeAddress()).redis.connection('missing'),
-			).toThrowError(expect.objectContaining({ code: 'REDIS_CONNECTION_NOT_FOUND' }))
+			).toThrowError(expect.objectContaining({ code: 'redis_connection_not_found' }))
 			expect(redisMock.createClient.mock.calls).toEqual([
 				[expect.objectContaining({ url: 'redis://east.example:6379', database: 1 })],
 				[expect.objectContaining({ url: 'redis://west.example:6379', database: 2 })],

@@ -49,7 +49,7 @@ export function consumerFailure(error: unknown): ConsumerFailure {
 		typeof error.code === 'string'
 	)
 		return { kind: 'io', name, code: error.code, message, diagnostics: [] }
-	return { kind: 'unexpected', name, code: code ?? 'UNEXPECTED', message, diagnostics: [] }
+	return { kind: 'unexpected', name, code: code ?? 'unexpected', message, diagnostics: [] }
 }
 
 interface Client {
@@ -104,7 +104,7 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 			try {
 				const results = await Promise.allSettled([...clients.keys()].map(closeClient))
 				results.push(...(await Promise.allSettled([documents?.close()])))
-				results.push(...(await Promise.allSettled([host?.dispose()])))
+				results.push(...(await Promise.allSettled([host?.close()])))
 				const failures = results.filter((result) => result.status === 'rejected')
 				if (failures.length > 0)
 					throw new AggregateError(
@@ -216,7 +216,7 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 					void (async () => {
 						response.setHeader('Cache-Control', 'no-store')
 						try {
-							if (closing || !documents) throw new DocumentInputError('CLOSED', '文档服务已关闭。')
+							if (closing || !documents) throw new DocumentInputError('closed', '文档服务已关闭。')
 							if (request.method === 'GET' && routePath === documentAssetPath) {
 								response.setHeader('Content-Type', 'image/svg+xml')
 								response.end(documentAsset)
@@ -226,7 +226,7 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 								const query = new URL(request.url!, 'http://localhost').searchParams
 								const id = query.get('client')
 								if (!id || !clientIdPattern.test(id))
-									throw new DocumentInputError('INVALID_DOCUMENT', '文档标识无效。')
+									throw new DocumentInputError('invalid_document', '文档标识无效。')
 								const image = await documents.image(
 									id,
 									Number(query.get('revision')),
@@ -251,10 +251,10 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 								!origins.some((origin) => new URL(origin).host === request.headers.host) ||
 								request.headers['content-type']?.split(';')[0] !== 'application/json'
 							)
-								throw new DocumentInputError('FORBIDDEN', '仅接受当前页面的文档操作。')
+								throw new DocumentInputError('forbidden', '仅接受当前页面的文档操作。')
 							const id = request.headers['x-document-client']
 							if (typeof id !== 'string' || !clientIdPattern.test(id) || clients.has(id))
-								throw new DocumentInputError('INVALID_DOCUMENT', '文档标识无效。')
+								throw new DocumentInputError('invalid_document', '文档标识无效。')
 							const body = await readJson(request)
 							const value = await documents.execute(id, body)
 							response.setHeader(
@@ -276,9 +276,9 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 									error: error as Error,
 								})
 							response.statusCode = known
-								? error.code === 'CONFLICT'
+								? error.code === 'conflict'
 									? 409
-									: error.code === 'FORBIDDEN'
+									: error.code === 'forbidden'
 										? 403
 										: 400
 								: 500
@@ -292,7 +292,7 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 												...(error.issues ? { issues: error.issues } : {}),
 											}
 										: {
-												code: 'DOCUMENT_FAILED',
+												code: 'document_failed',
 												message: '文档操作失败，当前输入仍保留在页面中。',
 											},
 								),
@@ -385,7 +385,7 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 								response.statusCode = 409
 								throw Object.assign(
 									new Error('Source revision is stale or refers to a different snapshot'),
-									{ code: 'CONFLICT' },
+									{ code: 'conflict' },
 								)
 							}
 							// Source acceptance advances even when native compilation fails.

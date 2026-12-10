@@ -40,10 +40,10 @@ it('uses the same permission decisions in native modules and a relocated standal
 			},
 		}),
 		'build.mjs': `import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
-import { pluxel } from '@pluxel/rolldown'
+import { pluxelApplication } from '@pluxel/rolldown'
 for (const delivery of ['modules', 'standalone']) {
 	await build({ entry: 'app.ts', outDir: delivery, config: false,
-		plugins: [pluxel({ delivery, variant: 'headless' })] })
+		plugins: [pluxelApplication({ delivery, variant: 'headless' })] })
 }`,
 		'native.mjs': `import { runHostApplication } from '@pluxel/host'
 import { serviceSharedPackages } from '@pluxel/services/sources'

@@ -5,8 +5,8 @@ export abstract class RatesError extends Error {
 }
 
 export class RatesStoppedError extends RatesError {
-	override name = 'RatesStoppedError'
-	readonly code = 'RATES_STOPPED' as const
+	override readonly name = 'RatesStoppedError'
+	readonly code = 'rates_stopped' as const
 
 	constructor() {
 		super('The rate limiter belongs to a stopped or replaced plugin generation.')
@@ -14,8 +14,8 @@ export class RatesStoppedError extends RatesError {
 }
 
 export class RatesUnavailableError extends RatesError {
-	override name = 'RatesUnavailableError'
-	readonly code = 'RATES_UNAVAILABLE' as const
+	override readonly name = 'RatesUnavailableError'
+	readonly code = 'rates_unavailable' as const
 	readonly retryAfterMs?: number
 
 	constructor(options: { cause?: unknown; retryAfterMs?: number } = {}) {
@@ -25,8 +25,8 @@ export class RatesUnavailableError extends RatesError {
 }
 
 export class RatesPolicyConflictError extends RatesError {
-	override name = 'RatesPolicyConflictError'
-	readonly code = 'RATES_POLICY_CONFLICT' as const
+	override readonly name = 'RatesPolicyConflictError'
+	readonly code = 'rates_policy_conflict' as const
 
 	constructor(
 		readonly active: Readonly<ResolvedRatePolicy>,
@@ -37,8 +37,8 @@ export class RatesPolicyConflictError extends RatesError {
 }
 
 export class RatesInvalidArgumentError extends RatesError {
-	override name = 'RatesInvalidArgumentError'
-	readonly code = 'RATES_INVALID_ARGUMENT' as const
+	override readonly name = 'RatesInvalidArgumentError'
+	readonly code = 'rates_invalid_argument' as const
 
 	constructor(
 		readonly argument: RatesArgument,

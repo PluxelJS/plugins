@@ -1,14 +1,14 @@
+import type { Perm } from '@pluxel/services/permissions'
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import { castDraft, create, type Draft } from 'mutative'
 import {
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
-	type PermissionEffect,
 	type PermissionGrant,
 	type PermissionMembership,
 	type PermissionRoleOverview,
-	type PolicyRoleRef,
-	type SerializedScopeSelector,
+	type PermissionRoleRef,
+	type PermissionScopeSelectorDto,
 } from '../../contracts.ts'
 import {
 	grantIdentityKey,
@@ -79,7 +79,7 @@ function stripRoleParentReferences(
 		const remaining = parents.filter((parent) => roleRefKey(parent) !== targetKey)
 		if (baselineRoles && deletedSet) {
 			const baseline = baselineRoles.find((entry) => entry.roleId === roleId)
-			const baselineParents: PolicyRoleRef[] = (baseline?.parentIds ?? [])
+			const baselineParents: PermissionRoleRef[] = (baseline?.parentIds ?? [])
 				.filter((pid) => !deletedSet.has(pid))
 				.map((pid) => ({ kind: 'role', roleId: pid }))
 			if (roleRefListsEqual(remaining, baselineParents)) {
@@ -109,7 +109,7 @@ function applyNewRoleUpdate(
 		readonly name?: string
 		readonly rank?: number | null
 		readonly description?: string | null
-		readonly parents?: readonly PolicyRoleRef[]
+		readonly parents?: readonly PermissionRoleRef[]
 	},
 ): void {
 	const current = state.createdRoles[ref]
@@ -185,7 +185,7 @@ export function stageCreateRole(
 		readonly name: string
 		readonly rank?: number | null
 		readonly description?: string | null
-		readonly parents?: readonly PolicyRoleRef[]
+		readonly parents?: readonly PermissionRoleRef[]
 	},
 ): { readonly draft: StagingDraft; readonly ref: string } {
 	const ref = `new-role-${draft.nextSeq}`
@@ -209,7 +209,7 @@ export function stageUpdateNewRole(
 		readonly name?: string
 		readonly rank?: number | null
 		readonly description?: string | null
-		readonly parents?: readonly PolicyRoleRef[]
+		readonly parents?: readonly PermissionRoleRef[]
 	},
 ): StagingDraft {
 	if (!(ref in draft.createdRoles)) return draft
@@ -286,8 +286,8 @@ export function undoDeleteRole(draft: StagingDraft, roleId: number): StagingDraf
 
 export function stageSetRoleParents(
 	draft: StagingDraft,
-	role: PolicyRoleRef,
-	parents: readonly PolicyRoleRef[],
+	role: PermissionRoleRef,
+	parents: readonly PermissionRoleRef[],
 	baselineRoles: readonly PermissionRoleOverview[],
 ): StagingDraft {
 	const selfKey = roleRefKey(role)
@@ -311,7 +311,7 @@ export function stageSetRoleParents(
 	if (role.roleId === BASE_ROLE_ID || deletedSet.has(role.roleId)) return draft
 
 	const baseline = baselineRoles.find((entry) => entry.roleId === role.roleId)
-	const baselineParents: PolicyRoleRef[] = (baseline?.parentIds ?? [])
+	const baselineParents: PermissionRoleRef[] = (baseline?.parentIds ?? [])
 		.filter((pid) => !deletedSet.has(pid))
 		.map((roleId) => ({ kind: 'role', roleId }))
 
@@ -342,7 +342,7 @@ export function undoRoleParentsChange(draft: StagingDraft, roleId: number): Stag
 export function reorderRankedRoles(
 	draft: StagingDraft,
 	baselineRoles: readonly PermissionRoleOverview[],
-	orderedRoles: readonly (number | PolicyRoleRef)[],
+	orderedRoles: readonly (number | PermissionRoleRef)[],
 ): StagingDraft {
 	const count = orderedRoles.length
 	if (count === 0) return draft
@@ -371,8 +371,8 @@ export function stageAddGrant(
 		readonly owner: PermissionChangeOwner
 		readonly definition: PluginDefinitionAddress
 		readonly pattern: string
-		readonly selector?: SerializedScopeSelector
-		readonly effect: PermissionEffect
+		readonly selector?: PermissionScopeSelectorDto
+		readonly effect: Perm.ActionEffect
 		readonly expiresAt?: number | null
 		readonly allowInactive?: boolean
 	},
@@ -439,8 +439,8 @@ export function stageUpdateAddedGrant(
 	localId: string,
 	patch: {
 		readonly pattern?: string
-		readonly selector?: SerializedScopeSelector
-		readonly effect?: PermissionEffect
+		readonly selector?: PermissionScopeSelectorDto
+		readonly effect?: Perm.ActionEffect
 		readonly expiresAt?: number | null
 		readonly allowInactive?: boolean
 	},
@@ -473,8 +473,8 @@ export function stageUpdateGrant(
 	baselineGrant: PermissionGrant,
 	patch: {
 		readonly pattern?: string
-		readonly selector?: SerializedScopeSelector
-		readonly effect?: PermissionEffect
+		readonly selector?: PermissionScopeSelectorDto
+		readonly effect?: Perm.ActionEffect
 		readonly expiresAt?: number | null
 		readonly allowInactive?: boolean
 	},
@@ -557,8 +557,8 @@ export function stageAddMembership(
 	draft: StagingDraft,
 	input: {
 		readonly subjectKey: string
-		readonly role: PolicyRoleRef
-		readonly selector?: SerializedScopeSelector
+		readonly role: PermissionRoleRef
+		readonly selector?: PermissionScopeSelectorDto
 		readonly expiresAt?: number | null
 	},
 ): StagingDraft {
@@ -594,7 +594,7 @@ export function stageAddMembership(
 export function stageUpdateAddedMembership(
 	draft: StagingDraft,
 	localId: string,
-	patch: { readonly selector?: SerializedScopeSelector; readonly expiresAt?: number | null },
+	patch: { readonly selector?: PermissionScopeSelectorDto; readonly expiresAt?: number | null },
 ): StagingDraft {
 	const index = draft.addedMemberships.findIndex((membership) => membership.localId === localId)
 	if (index < 0) return draft
@@ -616,7 +616,7 @@ export function stageRemoveAddedMembership(draft: StagingDraft, localId: string)
 export function stageUpdateMembership(
 	draft: StagingDraft,
 	baselineMembership: PermissionMembership,
-	patch: { readonly selector?: SerializedScopeSelector; readonly expiresAt?: number | null },
+	patch: { readonly selector?: PermissionScopeSelectorDto; readonly expiresAt?: number | null },
 ): StagingDraft {
 	const { membershipId } = baselineMembership
 	const prev = draft.updatedMemberships[membershipId]

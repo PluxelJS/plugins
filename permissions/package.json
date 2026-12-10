@@ -24,6 +24,10 @@
 			"@pluxel/hmr": "./src/index.ts",
 			"default": "./dist/index.mjs"
 		},
+		"./workbench": {
+			"@pluxel/hmr": "./src/workbench.ts",
+			"default": "./dist/workbench.mjs"
+		},
 		"./package.json": "./package.json",
 		"./control": {
 			"types": "./dist/control/index.d.mts",
@@ -34,6 +38,7 @@
 	"publishConfig": {
 		"exports": {
 			".": "./dist/index.mjs",
+			"./workbench": "./dist/workbench.mjs",
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",

@@ -14,11 +14,8 @@ import {
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import { useEffect, useState } from 'react'
 import { parseAction } from '../catalog.ts'
-import type {
-	PermissionAddress,
-	PermissionCandidate,
-	PermissionCandidateQuery,
-} from '../contracts.ts'
+import type { PermissionActionAddress } from '../contracts.ts'
+import type { PermissionCandidateDto, PermissionCandidateQuery } from '../workbench-contract.ts'
 import { accessQuery, candidatesQuery, managerScope } from './manager.scope.ts'
 import { errorMessage } from './support.tsx'
 
@@ -26,7 +23,10 @@ export type CandidateFilter =
 	| Omit<Extract<PermissionCandidateQuery, { kind: 'subject' }>, 'query' | 'limit' | 'locale'>
 	| Omit<Extract<PermissionCandidateQuery, { kind: 'scope' }>, 'query' | 'limit' | 'locale'>
 
-export function actionAddress(definition: string, action: string): PermissionAddress | undefined {
+export function actionAddress(
+	definition: string,
+	action: string,
+): PermissionActionAddress | undefined {
 	try {
 		return { definition: parsePluginDefinitionReference(definition), action: parseAction(action) }
 	} catch {
@@ -34,11 +34,11 @@ export function actionAddress(definition: string, action: string): PermissionAdd
 	}
 }
 
-function candidateValue(candidate: PermissionCandidate): string {
+function candidateValue(candidate: PermissionCandidateDto): string {
 	return candidate.kind === 'subject' ? candidate.subjectKey : candidate.value
 }
 
-export type PickedCandidate<T extends PermissionCandidate = PermissionCandidate> = Readonly<{
+export type PickedCandidate<T extends PermissionCandidateDto = PermissionCandidateDto> = Readonly<{
 	candidate: T
 	search: PermissionCandidateQuery
 }>
@@ -226,7 +226,7 @@ function LiveCandidateCombobox({
 	const hint = results.data?.hint
 	const isLoading = results.isFetching && opened
 
-	function selectCandidate(candidate: PermissionCandidate) {
+	function selectCandidate(candidate: PermissionCandidateDto) {
 		onChange(candidateValue(candidate))
 		onPick({ candidate, search })
 		combobox.closeDropdown()

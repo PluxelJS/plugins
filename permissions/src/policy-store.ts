@@ -1,16 +1,10 @@
-import { formatScopeId } from '@pluxel/services/permissions'
-import type { PluginDatabaseHandle } from '@pluxel/services/sqlite'
+import { formatPermissionScopeId, type Perm } from '@pluxel/services/permissions'
+import type { Sqlite } from '@pluxel/services/sqlite'
 import { and, asc, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { ActionSlot } from './catalog.ts'
 import { MAX_OWNER_ROWS } from './compiler.ts'
-import {
-	BASE_ROLE_ID,
-	type PermissionEffect,
-	type PermissionOwner,
-	type PermissionPolicySubject,
-	type PermissionScopeResource,
-} from './contracts.ts'
+import { BASE_ROLE_ID, type PermissionOwner, type PermissionPolicySubject } from './contracts.ts'
 import {
 	permissionGrants,
 	permissionMemberships,
@@ -21,7 +15,7 @@ import {
 } from './database.ts'
 import { compareText, InvalidPolicy } from './input.ts'
 
-type Handle = PluginDatabaseHandle<typeof PermissionsDatabase>
+type Handle = Sqlite.Handle<typeof PermissionsDatabase>
 type Database = Parameters<Parameters<Handle['run']>[0]>[0]
 type Statement = BatchItem<'sqlite'>
 type WriterState = { readonly revision: number; readonly writerEpoch: number }
@@ -61,14 +55,14 @@ export type StoredChange =
 			readonly definitionKey?: string
 			readonly pattern?: string
 			readonly scope?: StoredScope
-			readonly effect?: PermissionEffect
+			readonly effect?: Perm.ActionEffect
 			readonly expiresAt?: number | null
 			readonly allowInactive?: boolean
 	  }
 	| { readonly kind: 'revoke-grant'; readonly index?: number; readonly grantId: number }
 	| { readonly kind: 'revoke-grant-by-key'; readonly index?: number; readonly row: GrantKey }
 	| {
-			readonly kind: 'assign-role'
+			readonly kind: 'set-membership'
 			readonly index?: number
 			readonly row: Omit<StoredMembership, 'membershipId'>
 	  }
@@ -105,7 +99,7 @@ export interface OwnerFacts {
 type ReadPage<T> = { readonly revision: number; readonly rows: T[] }
 interface ReadOptions {
 	readonly now: number
-	readonly context?: readonly PermissionScopeResource[]
+	readonly context?: readonly Perm.ScopeResource[]
 	readonly action?: Pick<ActionSlot, 'definitionKey' | 'patterns'>
 	readonly actions?: readonly Pick<ActionSlot, 'definitionKey' | 'patterns'>[]
 	readonly raw?: boolean
@@ -115,14 +109,14 @@ interface GrantQuery {
 	readonly definitionKey?: string | undefined
 	readonly effect?: StoredGrant['effect'] | undefined
 	readonly patternPrefix?: string | undefined
-	readonly resource?: PermissionScopeResource | undefined
+	readonly resource?: Perm.ScopeResource | undefined
 	readonly after: number
 	readonly limit: number
 }
 interface MembershipQuery {
 	readonly subjectKey?: string | undefined
 	readonly roleId?: number | undefined
-	readonly resource?: PermissionScopeResource | undefined
+	readonly resource?: Perm.ScopeResource | undefined
 	readonly after: number
 	readonly limit: number
 }
@@ -154,12 +148,18 @@ export function roleOwner(roleId: number): StoredOwner {
 }
 
 export class StorageRevisionConflict extends Error {
+	override readonly name = 'StorageRevisionConflict'
+	readonly code = 'revision_conflict'
+
 	constructor(readonly currentRevision: number) {
 		super('Permissions policy revision changed')
 	}
 }
 
 export class StorageCommitUnknown extends Error {
+	override readonly name = 'StorageCommitUnknown'
+	readonly code = 'commit_unknown'
+
 	constructor(cause: unknown) {
 		super('Permissions policy commit could not be confirmed', { cause })
 	}
@@ -237,7 +237,7 @@ export class PolicyStore {
 	}
 
 	listByScope(
-		resource: PermissionScopeResource,
+		resource: Perm.ScopeResource,
 		after: { kind: 'grant' | 'membership'; id: number },
 		limit: number,
 	) {
@@ -517,7 +517,7 @@ export class PolicyStore {
 			}
 			for (const roleId of desired) {
 				changes.push({
-					kind: 'assign-role',
+					kind: 'set-membership',
 					row: { subjectKey, roleId, ...scope, expiresAt: null },
 				})
 			}
@@ -547,7 +547,7 @@ export class PolicyStore {
 		)
 	}
 
-	clearScopePolicy(resource: PermissionScopeResource, revision: number): Promise<StoredEdit> {
+	clearScopePolicy(resource: Perm.ScopeResource, revision: number): Promise<StoredEdit> {
 		return this.removeWhere(inScope(G, resource)!, inScope(M, resource)!, revision)
 	}
 
@@ -593,9 +593,9 @@ function isOwner(owner: StoredOwner) {
 	return and(eq(G.ownerKind, owner.ownerKind), eq(G.ownerId, owner.ownerId))
 }
 
-function inScope(table: typeof G | typeof M, resource: PermissionScopeResource) {
+function inScope(table: typeof G | typeof M, resource: Perm.ScopeResource) {
 	return and(
-		eq(table.primaryScopeKey, formatScopeId(resource.definition, resource.key)),
+		eq(table.primaryScopeKey, formatPermissionScopeId(resource.definition, resource.key)),
 		eq(table.primaryScopeVal, resource.value),
 	)
 }
@@ -639,15 +639,12 @@ function membershipPage(db: Database, input: MembershipQuery) {
 }
 
 /** Exact entries seek through the primary scope index. Other selectors verify all terms. */
-function contextFilters(
-	table: typeof G | typeof M,
-	context: readonly PermissionScopeResource[],
-): SQL[] {
+function contextFilters(table: typeof G | typeof M, context: readonly Perm.ScopeResource[]): SQL[] {
 	if (context.length === 0)
 		return [and(isNull(table.primaryScopeKey), eq(table.selectorJson, '[]'))!]
 	const facts = JSON.stringify(
 		context.map((item) => ({
-			scopeId: formatScopeId(item.definition, item.key),
+			scopeId: formatPermissionScopeId(item.definition, item.key),
 			value: item.value,
 		})),
 	)
@@ -777,7 +774,7 @@ async function readChanges(db: Database, expected: WriterState, changes: readonl
 				grantKeys.push([ownerKind, ownerId, definitionKey, pattern, selectorHash])
 				break
 			}
-			case 'assign-role':
+			case 'set-membership':
 			case 'revoke-membership-by-key': {
 				const { subjectKey, roleId, selectorHash } = change.row
 				memberKeys.push([subjectKey, roleId, selectorHash])
@@ -1077,7 +1074,7 @@ async function applyUnified(
 				}
 				break
 			}
-			case 'assign-role': {
+			case 'set-membership': {
 				const { row } = change
 				const key = membershipKey(row)
 				claim(`membership:${key}`, index)

@@ -23,7 +23,7 @@ describe('FontTaskScheduler', () => {
 		})
 		await expect(
 			scheduler.run(firstOwner, new AbortController().signal, async () => 'overflow'),
-		).rejects.toMatchObject({ code: 'FONT_BUSY' })
+		).rejects.toMatchObject({ code: 'font_busy' })
 		const other = scheduler.run(secondOwner, new AbortController().signal, async () => {
 			order.push('other')
 			return 'other'
@@ -56,7 +56,7 @@ describe('FontTaskScheduler', () => {
 		)
 		await expect(
 			scheduler.run(secondOwner, new AbortController().signal, async (): Promise<void> => {}),
-		).rejects.toMatchObject({ code: 'FONT_BUSY' })
+		).rejects.toMatchObject({ code: 'font_busy' })
 
 		const close = scheduler.close(new Error('scheduler stopped'))
 		let closed = false

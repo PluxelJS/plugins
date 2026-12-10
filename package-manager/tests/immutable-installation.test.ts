@@ -292,7 +292,7 @@ export const resource = () => import('node:fs/promises').then(fs => fs.readFile(
 		try {
 			await expect(
 				new ManagedPackageStore(managedEngine, options).initialize(),
-			).rejects.toMatchObject({ code: 'PACKAGE_STORE_WRITER_CONFLICT' })
+			).rejects.toMatchObject({ code: 'package_store_writer_conflict' })
 			expect(await store.install(['fixture-b@2.0.0'])).toMatchObject({ ok: true })
 			const common = {
 				marketId: 'community',
@@ -447,7 +447,7 @@ export const resource = () => import('node:fs/promises').then(fs => fs.readFile(
 				expect(result).toMatchObject({ command: value, ok: true })
 				return result
 			}
-			const nativeWriter = `import {ManagedPackageStore} from ${JSON.stringify(new URL('../src/store.ts', import.meta.url).href)}; const store=new ManagedPackageStore({},${JSON.stringify(options)}); try {await store.initialize();process.exitCode=1} catch(error) { if(error.code!=='PACKAGE_STORE_WRITER_CONFLICT')throw error }`
+			const nativeWriter = `import {ManagedPackageStore} from ${JSON.stringify(new URL('../src/store.ts', import.meta.url).href)}; const store=new ManagedPackageStore({},${JSON.stringify(options)}); try {await store.initialize();process.exitCode=1} catch(error) { if(error.code!=='package_store_writer_conflict')throw error }`
 			await promisify(execFile)(
 				process.execPath,
 				['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', nativeWriter],

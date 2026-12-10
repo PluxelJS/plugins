@@ -51,7 +51,7 @@ it('retains real Typst files across leases and rejects a stale concurrent save',
 				content: { kind: 'typst', source: '#let number = 1' },
 			}),
 		).rejects.toMatchObject({
-			code: 'UNSUPPORTED_SYNTAX',
+			code: 'unsupported_syntax',
 			issues: [expect.objectContaining({ from: expect.any(Number), to: expect.any(Number) })],
 		})
 		expect(
@@ -87,7 +87,7 @@ it('retains real Typst files across leases and rejects a stale concurrent save',
 
 		await expect(
 			service.execute(competitor, { action: 'save', baseRevision: competitorEdit.revision }),
-		).rejects.toMatchObject({ code: 'CONFLICT' })
+		).rejects.toMatchObject({ code: 'conflict' })
 		expect(await readFile(path, 'utf8')).toBe(diskSource)
 		expect(JSON.parse(await readFile(emitted, 'utf8'))).toBe(version)
 
@@ -116,7 +116,7 @@ it('retains real Typst files across leases and rejects a stale concurrent save',
 		await writeFile(legacyMarker, legacyData)
 		await expect(
 			service.execute(randomUUID(), { action: 'open', documentId: legacyId }),
-		).rejects.toMatchObject({ code: 'MIGRATION_REQUIRED' })
+		).rejects.toMatchObject({ code: 'migration_required' })
 		expect(await readFile(legacyMarker, 'utf8')).toBe(legacyData)
 	} finally {
 		try {

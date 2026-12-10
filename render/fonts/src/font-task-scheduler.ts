@@ -1,4 +1,4 @@
-import { FontsError } from './errors.ts'
+import { FontsError, FontsStoppedError } from './errors.ts'
 
 type ScheduledFontTask = {
 	state: 'queued' | 'running' | 'settled'
@@ -31,7 +31,7 @@ export class FontTaskScheduler {
 	) {}
 
 	createOwner(): FontTaskSchedulerOwner {
-		if (!this.active) throw new FontsError('NOT_RUNNING', 'Font task scheduler is stopped')
+		if (!this.active) throw new FontsStoppedError('Font task scheduler is stopped')
 		const owner: FontTaskSchedulerOwner = { queue: new Set(), ready: false, active: true }
 		this.owners.add(owner)
 		return owner
@@ -39,7 +39,7 @@ export class FontTaskScheduler {
 
 	run<T>(owner: FontTaskSchedulerOwner, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
 		if (!this.active || !owner.active) {
-			return Promise.reject(new FontsError('NOT_RUNNING', 'Font task owner is stopped'))
+			return Promise.reject(new FontsStoppedError('Font task owner is stopped'))
 		}
 		if (signal.aborted) return Promise.reject(abortReason(signal))
 
@@ -87,11 +87,11 @@ export class FontTaskScheduler {
 				return
 			}
 			if (this.queuedTasks >= this.maxQueued) {
-				scheduled.reject(new FontsError('FONT_BUSY', 'Font task queue is full'))
+				scheduled.reject(new FontsError('font_busy', 'Font task queue is full'))
 				return
 			}
 			if (owner.queue.size >= this.maxQueuedPerOwner) {
-				scheduled.reject(new FontsError('FONT_BUSY', 'Caller font task queue is full'))
+				scheduled.reject(new FontsError('font_busy', 'Caller font task queue is full'))
 				return
 			}
 			signal.addEventListener('abort', scheduled.onAbort, { once: true })

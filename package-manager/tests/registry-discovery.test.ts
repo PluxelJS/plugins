@@ -42,6 +42,11 @@ it('applies the same Node target preflight to registry metadata and installed pa
 			peerDependencies: { '@pluxel/core': '*' },
 			exports: './entry.mjs',
 		}
+		const targetIssue = expect.stringContaining('pluxel.targets')
+		const rejected = {
+			status: 'rejected',
+			reason: expect.objectContaining({ message: targetIssue }),
+		}
 		await writeFile(join(root, 'entry.mjs'), 'throw new Error("must not execute")')
 		for (const targets of [
 			undefined,
@@ -54,16 +59,12 @@ it('applies the same Node target preflight to registry metadata and installed pa
 		]) {
 			const candidate = { ...manifest, pluxel: { targets } }
 			await writeFile(join(root, 'package.json'), JSON.stringify(candidate))
-			if (targets === undefined || targets?.includes('embedded')) {
-				expect(inspectPluginManifest(candidate)).toMatchObject({ ok: true })
-				await expect(checkInstalledPlugin(root, manifest.name)).resolves.toBeUndefined()
-			} else {
-				expect(inspectPluginManifest(candidate)).toMatchObject({
-					ok: false,
-					reason: expect.stringContaining('pluxel.targets'),
-				})
-				await expect(checkInstalledPlugin(root, manifest.name)).rejects.toThrow('pluxel.targets')
-			}
+			const supported = targets === undefined || targets?.includes('embedded')
+			expect(inspectPluginManifest(candidate)).toMatchObject(
+				supported ? { ok: true } : { ok: false, reason: targetIssue },
+			)
+			const [installed] = await Promise.allSettled([checkInstalledPlugin(root, manifest.name)])
+			expect(installed).toEqual(supported ? { status: 'fulfilled', value: undefined } : rejected)
 		}
 	} finally {
 		await rm(root, { recursive: true, force: true })

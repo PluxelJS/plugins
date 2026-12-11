@@ -132,13 +132,18 @@ function normalizeScopeInputs(
 ): readonly Perm.ScopeResource[] | undefined {
 	if (input === undefined) return undefined
 	if (!Array.isArray(input)) throw new TypeError('Permission scopes must be an array')
-	const resources: Perm.ScopeResource[] = []
+	let resources: Perm.ScopeResource[] | undefined
 	for (let index = 0; index < input.length; index++) {
 		const item: PermissionScopeInput = input[index]!
 		// Context construction validates resources against the committed catalog.
-		resources.push(item && typeof item === 'object' && 'key' in item ? item : scopes.resource(item))
+		if (item && typeof item === 'object' && 'key' in item) {
+			resources?.push(item)
+		} else {
+			resources ??= (input as readonly Perm.ScopeResource[]).slice(0, index)
+			resources.push(scopes.resource(item))
+		}
 	}
-	return resources
+	return resources ?? (input as readonly Perm.ScopeResource[])
 }
 
 export function resolveScopeFilter(

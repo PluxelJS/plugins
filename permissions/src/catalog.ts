@@ -30,13 +30,15 @@ export function patternsOf(action: string): readonly string[] {
 	return patterns
 }
 
-export interface ActionSlot extends PermissionEngine.Action {
+export interface ActionSlot {
 	readonly descriptor: PermissionEngine.Action
 	readonly definitionKey: string
+	readonly action: string
+	readonly ordinal: number
+	readonly defaultAllow: boolean
 	readonly word: number
 	readonly bit: number
 	readonly patterns: readonly string[]
-	readonly defaultAllow: boolean
 }
 
 function compareActions(left: ActionSlot, right: ActionSlot): number {
@@ -89,7 +91,7 @@ export class PermissionCatalog {
 		let maxOrdinal = -1
 		let actionAdded = false
 		for (const descriptor of current.actions()) {
-			const { definition, action, ordinal, defaultEffect, label, description, scopes } = descriptor
+			const { definition, action, ordinal, defaultEffect } = descriptor
 			if (ordinal > maxOrdinal) maxOrdinal = ordinal
 			let slot = this.#slots[ordinal]
 			if (slot?.descriptor !== descriptor) {
@@ -97,14 +99,9 @@ export class PermissionCatalog {
 				const previous = this.#definitions.get(definitionKey)?.get(action)
 				slot = {
 					descriptor,
-					definition,
 					definitionKey,
 					action,
 					ordinal,
-					...(label !== undefined ? { label } : {}),
-					description,
-					defaultEffect,
-					...(scopes !== undefined ? { scopes } : {}),
 					defaultAllow: defaultEffect === 'allow',
 					word: ordinal >>> 5,
 					bit: 1 << (ordinal & 31),

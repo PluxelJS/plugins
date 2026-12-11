@@ -60,6 +60,7 @@ import {
 	fields,
 	integer,
 	InvalidPolicy,
+	isNativeContext,
 	optionalSignal,
 	permissionOwner,
 	rank as rankValue,
@@ -211,7 +212,9 @@ export class PermissionsPlugin extends BasePlugin {
 	can(address: PermissionActionAddress, context: PermissionContextInput): Promise<boolean> {
 		try {
 			const { decisions, runtime } = generation(this.ctx.pluginInfo)
-			const event = decisionContext(runtime.catalog.scopes, context)
+			const event = isNativeContext(context)
+				? context
+				: decisionContext(runtime.catalog.scopes, context)
 			const pending = decisions.can(address, event)
 			if (runtime.isReady) return pending
 			return pending.then((allowed) => {
@@ -227,7 +230,9 @@ export class PermissionsPlugin extends BasePlugin {
 	access(context: PermissionContextInput): Promise<Perm.Access<PermissionActionAddress>> {
 		try {
 			const { decisions, runtime } = generation(this.ctx.pluginInfo)
-			const event = decisionContext(runtime.catalog.scopes, context)
+			const event = isNativeContext(context)
+				? context
+				: decisionContext(runtime.catalog.scopes, context)
 			return decisions.access(event)
 		} catch (error) {
 			return Promise.reject(error)

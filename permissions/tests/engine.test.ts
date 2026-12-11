@@ -177,7 +177,7 @@ function oracle(
 		}
 		if (tier.some((entry) => entry.effect === 'allow')) return { allowed: true, reason: 'rule' }
 	}
-	return action.defaultEffect === 'allow'
+	return action.defaultAllow
 		? { allowed: true, reason: 'default' }
 		: { allowed: false, reason: 'default_deny' }
 }

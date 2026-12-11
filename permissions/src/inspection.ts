@@ -40,9 +40,10 @@ const TRACE_LIMIT = 32
 const OWNER_POLICY_LIMIT = 500
 
 export function publicAction(
-	{ definition, definitionKey, action, defaultEffect, label, description, scopes }: ActionSlot,
+	{ descriptor, definitionKey }: ActionSlot,
 	locale: string | undefined,
 ): PermissionCatalogAction {
+	const { definition, action, defaultEffect, label, description, scopes } = descriptor
 	const target = `action ${definitionKey} ${action}`
 	return {
 		definition: structuredClone(definition),
@@ -383,7 +384,7 @@ function explainTarget(
 	for (const level of [...levels.keys()].sort((a, b) => b - a))
 		visitTier(levels.get(level)!, 'role', level)
 	visitTier(visitOwner(roleGrants.get(BASE_ROLE_ID) ?? [], 'base', null), 'base', null)
-	const defaultEffect = action?.defaultEffect ?? 'deny'
+	const defaultEffect = action?.descriptor.defaultEffect ?? 'deny'
 	add({ kind: 'default', effect: defaultEffect })
 	const source = !action
 		? ({ kind: 'undeclared' } as const)

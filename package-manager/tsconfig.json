@@ -4,8 +4,8 @@
 	"compilerOptions": {
 		"experimentalDecorators": true,
 		"jsx": "react-jsx",
-		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"lib": ["ES2024", "ESNext.Array", "DOM", "DOM.Iterable"],
 		"types": ["node", "vite/client"],
-		"customConditions": ["@pluxel/hmr", "@pluxel/source"]
+		"customConditions": ["@pluxel/hmr"]
 	}
 }

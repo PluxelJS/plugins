@@ -11,7 +11,13 @@ export default defineConfig({
 				cache: false,
 			},
 			compile: 'pluxel build',
-			'check-tests': 'vp test run --config vitest.config.ts',
+			'check-tests': {
+				command: 'vp test run --config vitest.config.ts',
+				dependsOn: [
+					'compile',
+					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+				],
+			},
 			'prepare-i18n': {
 				command: 'pluxel i18n',
 				dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],

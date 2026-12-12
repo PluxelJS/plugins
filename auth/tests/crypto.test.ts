@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { scryptSync } from 'node:crypto'
 import { hashPassword, parsePasswordRecord, verifyPassword } from '../src/password.ts'
 import {
@@ -44,6 +44,33 @@ describe('password credentials', () => {
 		expect(parsePasswordRecord({ ...record, n: 1_073_741_824 })).toBeUndefined()
 		await expect(verifyPassword(password, record)).resolves.toBe(true)
 		await expect(verifyPassword('wrong', record)).resolves.toBe(false)
+	})
+
+	it('hashes and verifies PBKDF2 without Node builtins and rejects legacy scrypt cleanly', async () => {
+		const password = 'portable runtime passphrase'
+		const salt = Buffer.alloc(16, 7)
+		const legacyRecord = {
+			algorithm: 'scrypt' as const,
+			n: 32_768,
+			r: 8,
+			p: 1,
+			keyLength: 32,
+			salt: salt.toString('base64url'),
+			hash: scryptSync(password, salt, 32, { N: 32_768, maxmem: 64 * 1024 * 1024 }).toString(
+				'base64url',
+			),
+		}
+		const spy = vi.spyOn(process, 'getBuiltinModule').mockImplementation(() => undefined)
+		try {
+			const record = await hashPassword(password)
+			await expect(verifyPassword(password, record)).resolves.toBe(true)
+			await expect(verifyPassword('wrong passphrase', record)).resolves.toBe(false)
+			await expect(verifyPassword(password, legacyRecord)).rejects.toThrow(
+				'Legacy password credentials require native scrypt.',
+			)
+		} finally {
+			spy.mockRestore()
+		}
 	})
 })
 

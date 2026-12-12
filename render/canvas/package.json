@@ -17,22 +17,32 @@
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/index.ts",
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
 		"./pretext": {
 			"@pluxel/hmr": "./src/pretext.ts",
+			"types": "./dist/pretext.d.mts",
+			"import": "./dist/pretext.mjs",
 			"default": "./dist/pretext.mjs"
 		},
 		"./table": {
 			"@pluxel/hmr": "./src/table.ts",
+			"types": "./dist/table.d.mts",
+			"import": "./dist/table.mjs",
 			"default": "./dist/table.mjs"
 		},
 		"./worker": {
 			"@pluxel/hmr": "./src/worker.ts",
+			"types": "./dist/worker.d.mts",
+			"import": "./dist/worker.mjs",
 			"default": "./dist/worker.mjs"
 		},
 		"./worker/pretext": {
 			"@pluxel/hmr": "./src/worker-pretext.ts",
+			"types": "./dist/worker/pretext.d.mts",
+			"import": "./dist/worker/pretext.mjs",
 			"default": "./dist/worker/pretext.mjs"
 		},
 		"./package.json": "./package.json",
@@ -44,11 +54,31 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": "./dist/index.mjs",
-			"./pretext": "./dist/pretext.mjs",
-			"./table": "./dist/table.mjs",
-			"./worker": "./dist/worker.mjs",
-			"./worker/pretext": "./dist/worker/pretext.mjs",
+			".": {
+				"types": "./dist/index.d.mts",
+				"import": "./dist/index.mjs",
+				"default": "./dist/index.mjs"
+			},
+			"./pretext": {
+				"types": "./dist/pretext.d.mts",
+				"import": "./dist/pretext.mjs",
+				"default": "./dist/pretext.mjs"
+			},
+			"./table": {
+				"types": "./dist/table.d.mts",
+				"import": "./dist/table.mjs",
+				"default": "./dist/table.mjs"
+			},
+			"./worker": {
+				"types": "./dist/worker.d.mts",
+				"import": "./dist/worker.mjs",
+				"default": "./dist/worker.mjs"
+			},
+			"./worker/pretext": {
+				"types": "./dist/worker/pretext.d.mts",
+				"import": "./dist/worker/pretext.mjs",
+				"default": "./dist/worker/pretext.mjs"
+			},
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",

@@ -17,10 +17,14 @@
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/index.ts",
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
 		"./worker": {
 			"@pluxel/hmr": "./src/worker.ts",
+			"types": "./dist/worker.d.mts",
+			"import": "./dist/worker.mjs",
 			"default": "./dist/worker.mjs"
 		},
 		"./package.json": "./package.json",
@@ -32,8 +36,16 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": "./dist/index.mjs",
-			"./worker": "./dist/worker.mjs",
+			".": {
+				"types": "./dist/index.d.mts",
+				"import": "./dist/index.mjs",
+				"default": "./dist/index.mjs"
+			},
+			"./worker": {
+				"types": "./dist/worker.d.mts",
+				"import": "./dist/worker.mjs",
+				"default": "./dist/worker.mjs"
+			},
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",

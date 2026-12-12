@@ -1,4 +1,3 @@
-import { LRUCache } from 'lru-cache'
 import { compileOwner, MAX_OWNER_BYTES, MAX_OWNER_ROWS, type OwnerIndex } from './compiler.ts'
 import type { PermissionCatalog } from './catalog.ts'
 import { PermissionEngineError } from '@pluxel/services/permissions'
@@ -133,6 +132,70 @@ interface Oversized {
 
 type CachedOwner = Oversized | OwnerIndex
 
+class BoundedSubjectLru {
+	readonly #entries = new Map<string, CachedOwner>()
+	readonly max: number
+	readonly #maxBytes: number
+	#bytes = 0
+
+	constructor(max: number, maxBytes: number) {
+		this.max = max
+		this.#maxBytes = maxBytes
+	}
+
+	get size(): number {
+		return this.#entries.size
+	}
+
+	get calculatedSize(): number {
+		return this.#bytes
+	}
+
+	get(key: string): CachedOwner | undefined {
+		const entry = this.#entries.get(key)
+		if (!entry) return undefined
+		this.#entries.delete(key)
+		this.#entries.set(key, entry)
+		return entry
+	}
+
+	set(key: string, entry: CachedOwner): void {
+		this.delete(key)
+		if (entry.size > this.#maxBytes || this.max <= 0) return
+		this.#entries.set(key, entry)
+		this.#bytes += entry.size
+		while (this.#entries.size > this.max || this.#bytes > this.#maxBytes) {
+			if (!this.pop()) break
+		}
+	}
+
+	delete(key: string): boolean {
+		const entry = this.#entries.get(key)
+		if (!entry) return false
+		this.#entries.delete(key)
+		this.#bytes -= entry.size
+		return true
+	}
+
+	clear(): void {
+		this.#entries.clear()
+		this.#bytes = 0
+	}
+
+	pop(): CachedOwner | undefined {
+		const first = this.#entries.entries().next()
+		if (first.done) return undefined
+		const [key, entry] = first.value
+		this.#entries.delete(key)
+		this.#bytes -= entry.size
+		return entry
+	}
+
+	[Symbol.iterator](): IterableIterator<[string, CachedOwner]> {
+		return this.#entries[Symbol.iterator]()
+	}
+}
+
 export interface ReadVersion {
 	readonly policyRevision: number
 	readonly catalogRevision: number
@@ -140,7 +203,7 @@ export interface ReadVersion {
 }
 
 export class OwnerCache {
-	readonly #subjects: LRUCache<string, CachedOwner>
+	readonly #subjects: BoundedSubjectLru
 	readonly #roles = new Map<number, CachedOwner>()
 	readonly #inFlight = new Map<OwnerKey, { version: ReadVersion; promise: Promise<CachedOwner> }>()
 	readonly #maxBytes: number
@@ -156,11 +219,7 @@ export class OwnerCache {
 		private readonly warn: () => void,
 	) {
 		this.#maxBytes = budget?.maxBytes ?? DEFAULT_MAX_BYTES
-		this.#subjects = new LRUCache({
-			max: budget?.maxOwners ?? 4096,
-			maxSize: this.#maxBytes,
-			sizeCalculation: (entry) => entry.size,
-		})
+		this.#subjects = new BoundedSubjectLru(budget?.maxOwners ?? 4096, this.#maxBytes)
 	}
 
 	get(key: OwnerKey): CachedOwner | undefined {

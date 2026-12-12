@@ -17,6 +17,8 @@
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/index.ts",
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
 		"./package.json": "./package.json",
@@ -28,7 +30,11 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": "./dist/index.mjs",
+			".": {
+				"types": "./dist/index.d.mts",
+				"import": "./dist/index.mjs",
+				"default": "./dist/index.mjs"
+			},
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",

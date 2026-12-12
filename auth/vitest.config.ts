@@ -5,7 +5,7 @@ export default definePluxelVitestConfig({
 		passWithNoTests: false,
 	},
 	pluxel: {
-		include: ['src/**/*.ts', 'tests/**/*.ts'],
+		include: ['src/**/*.ts', 'src/**/*.tsx', 'tests/**/*.ts', 'tests/**/*.tsx'],
 		exclude: ['node_modules/**', 'dist/**', '**/*.d.ts'],
 	},
 })

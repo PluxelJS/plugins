@@ -18,50 +18,74 @@
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/index.ts",
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
 		"./browser": {
 			"@pluxel/hmr": "./src/browser/preview.ts",
+			"types": "./dist/browser.d.mts",
+			"import": "./dist/browser.mjs",
 			"default": "./dist/browser.mjs"
 		},
 		"./document": {
 			"@pluxel/hmr": "./src/document/index.ts",
+			"types": "./dist/document.d.mts",
+			"import": "./dist/document.mjs",
 			"default": "./dist/document.mjs"
 		},
 		"./document/react": {
 			"@pluxel/hmr": "./src/document/react.tsx",
+			"types": "./dist/document/react.d.mts",
+			"import": "./dist/document/react.mjs",
 			"default": "./dist/document/react.mjs"
 		},
 		"./source": {
 			"@pluxel/hmr": "./src/source/node.ts",
+			"types": "./dist/source.d.mts",
+			"import": "./dist/source.mjs",
 			"default": "./dist/source.mjs"
 		},
 		"./source/browser": {
 			"@pluxel/hmr": "./src/source/browser.ts",
+			"types": "./dist/source/browser.d.mts",
+			"import": "./dist/source/browser.mjs",
 			"default": "./dist/source/browser.mjs"
 		},
 		"./source/library": {
 			"@pluxel/hmr": "./src/source/library.ts",
+			"types": "./dist/source/library.d.mts",
+			"import": "./dist/source/library.mjs",
 			"default": "./dist/source/library.mjs"
 		},
 		"./tiptap": {
 			"@pluxel/hmr": "./src/tiptap/index.ts",
+			"types": "./dist/tiptap.d.mts",
+			"import": "./dist/tiptap.mjs",
 			"default": "./dist/tiptap.mjs"
 		},
 		"./tiptap/document": {
 			"@pluxel/hmr": "./src/tiptap/document-editor.ts",
+			"types": "./dist/tiptap/document.d.mts",
+			"import": "./dist/tiptap/document.mjs",
 			"default": "./dist/tiptap/document.mjs"
 		},
 		"./tiptap/document/react": {
 			"@pluxel/hmr": "./src/tiptap/document-editor-react.tsx",
+			"types": "./dist/tiptap/document/react.d.mts",
+			"import": "./dist/tiptap/document/react.mjs",
 			"default": "./dist/tiptap/document/react.mjs"
 		},
 		"./tiptap/react": {
 			"@pluxel/hmr": "./src/tiptap/react.tsx",
+			"types": "./dist/tiptap/react.d.mts",
+			"import": "./dist/tiptap/react.mjs",
 			"default": "./dist/tiptap/react.mjs"
 		},
 		"./wasm": {
 			"@pluxel/hmr": "./src/wasm.ts",
+			"types": "./dist/wasm.d.mts",
+			"import": "./dist/wasm.mjs",
 			"default": "./dist/wasm.mjs"
 		},
 		"./package.json": "./package.json",
@@ -81,18 +105,66 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": "./dist/index.mjs",
-			"./browser": "./dist/browser.mjs",
-			"./document": "./dist/document.mjs",
-			"./document/react": "./dist/document/react.mjs",
-			"./source": "./dist/source.mjs",
-			"./source/browser": "./dist/source/browser.mjs",
-			"./source/library": "./dist/source/library.mjs",
-			"./tiptap": "./dist/tiptap.mjs",
-			"./tiptap/document": "./dist/tiptap/document.mjs",
-			"./tiptap/document/react": "./dist/tiptap/document/react.mjs",
-			"./tiptap/react": "./dist/tiptap/react.mjs",
-			"./wasm": "./dist/wasm.mjs",
+			".": {
+				"types": "./dist/index.d.mts",
+				"import": "./dist/index.mjs",
+				"default": "./dist/index.mjs"
+			},
+			"./browser": {
+				"types": "./dist/browser.d.mts",
+				"import": "./dist/browser.mjs",
+				"default": "./dist/browser.mjs"
+			},
+			"./document": {
+				"types": "./dist/document.d.mts",
+				"import": "./dist/document.mjs",
+				"default": "./dist/document.mjs"
+			},
+			"./document/react": {
+				"types": "./dist/document/react.d.mts",
+				"import": "./dist/document/react.mjs",
+				"default": "./dist/document/react.mjs"
+			},
+			"./source": {
+				"types": "./dist/source.d.mts",
+				"import": "./dist/source.mjs",
+				"default": "./dist/source.mjs"
+			},
+			"./source/browser": {
+				"types": "./dist/source/browser.d.mts",
+				"import": "./dist/source/browser.mjs",
+				"default": "./dist/source/browser.mjs"
+			},
+			"./source/library": {
+				"types": "./dist/source/library.d.mts",
+				"import": "./dist/source/library.mjs",
+				"default": "./dist/source/library.mjs"
+			},
+			"./tiptap": {
+				"types": "./dist/tiptap.d.mts",
+				"import": "./dist/tiptap.mjs",
+				"default": "./dist/tiptap.mjs"
+			},
+			"./tiptap/document": {
+				"types": "./dist/tiptap/document.d.mts",
+				"import": "./dist/tiptap/document.mjs",
+				"default": "./dist/tiptap/document.mjs"
+			},
+			"./tiptap/document/react": {
+				"types": "./dist/tiptap/document/react.d.mts",
+				"import": "./dist/tiptap/document/react.mjs",
+				"default": "./dist/tiptap/document/react.mjs"
+			},
+			"./tiptap/react": {
+				"types": "./dist/tiptap/react.d.mts",
+				"import": "./dist/tiptap/react.mjs",
+				"default": "./dist/tiptap/react.mjs"
+			},
+			"./wasm": {
+				"types": "./dist/wasm.d.mts",
+				"import": "./dist/wasm.mjs",
+				"default": "./dist/wasm.mjs"
+			},
 			"./package.json": "./package.json",
 			"./source/parser.wasm": "./dist/source/typst_ast_bg.wasm",
 			"./tiptap/style.css": "./dist/tiptap/style.css",

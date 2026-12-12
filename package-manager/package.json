@@ -17,14 +17,20 @@
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/index.ts",
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
 		"./marketplace": {
 			"@pluxel/hmr": "./src/marketplace.tsx",
+			"types": "./dist/marketplace.d.mts",
+			"import": "./dist/marketplace.mjs",
 			"default": "./dist/marketplace.mjs"
 		},
 		"./workbench": {
 			"@pluxel/hmr": "./src/workbench.ts",
+			"types": "./dist/workbench.d.mts",
+			"import": "./dist/workbench.mjs",
 			"default": "./dist/workbench.mjs"
 		},
 		"./package.json": "./package.json",
@@ -36,9 +42,21 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": "./dist/index.mjs",
-			"./marketplace": "./dist/marketplace.mjs",
-			"./workbench": "./dist/workbench.mjs",
+			".": {
+				"types": "./dist/index.d.mts",
+				"import": "./dist/index.mjs",
+				"default": "./dist/index.mjs"
+			},
+			"./marketplace": {
+				"types": "./dist/marketplace.d.mts",
+				"import": "./dist/marketplace.mjs",
+				"default": "./dist/marketplace.mjs"
+			},
+			"./workbench": {
+				"types": "./dist/workbench.d.mts",
+				"import": "./dist/workbench.mjs",
+				"default": "./dist/workbench.mjs"
+			},
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",

@@ -1,9 +1,7 @@
-import packConfig from './tsdown.config'
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../../scripts/vite-tasks'
 
 export default defineConfig({
-	pack: packConfig,
 	run: {
 		tasks: repositoryTasks({
 			// Type-only consumers and public package builds need JavaScript and declarations.

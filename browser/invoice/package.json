@@ -66,6 +66,9 @@
 		"@pluxel/core": "workspace:^",
 		"@pluxel/plugin-playwright": "workspace:^"
 	},
+	"engines": {
+		"node": ">=24"
+	},
 	"pluxel": {
 		"artifactRoot": "dist",
 		"nodeArtifacts": true,

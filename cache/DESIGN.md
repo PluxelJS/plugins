@@ -21,20 +21,11 @@ policy 必须是拒绝 accessor、symbol、unknown field 的 exact plain object�
 key codec 保留 primitive 类型、`-0` 与 tuple 位置，record 字段按 code-unit order 排序；上限和合法输入见用户指南。
 canonical key 直接追加 managed prefix，不做 URI 二次转义。key 不得包含 credential/token。
 
-## 唯一 eviction：SIEVE
+## SIEVE 与过期
 
-不公开 LRU/FIFO/随机淘汰选择。SIEVE 是唯一算法：
+同步 L1 与 Memory Backend 共用 `@pluxel/kit/cache`。插件负责命名空间、生命周期、后端访问和快照。内存后端的原始值与可选序列化副本存放在同一条目里，失效和淘汰同步释放。SIEVE 算法及过期语义由 [Kit](https://github.com/PluxelJS/pluxel/blob/main/packages/kit/docs/guide.md#有界本地缓存) 维护。
 
-- entry 保存在 map + 双向 FIFO queue；
-- hit 只设置 visited bit，不移动节点；
-- eviction hand 扫描 queue，遇到 visited entry 清位并跳过，淘汰首个未访问 entry；
-- 查找 O(1)，scan 清位工作具备摊销上界；
-- 读路径写放大低，并能避免一次顺序扫描冲掉热点。
-
-减少策略选择也意味着 scope policy conflict 只需检查容量，不存在同一个 namespace 使用不同 eviction 的问题。
-
-TTL 与 SIEVE 正交。TTL 使用绝对 `expiresAt` 并在读取时惰性删除，不创建 per-entry timer；`ttlMs: 0` 表示不
-过期。
+调用方的 `maxEntries` 约束命名空间内的条目数，`ttlMs: 0` 表示不自动过期。保存快照遍历有效条目，不改变 SIEVE 访问位。
 
 ## Single-flight 与 mutation ordering
 
@@ -44,9 +35,9 @@ TTL 与 SIEVE 正交。TTL 使用绝对 `expiresAt` 并在读取时惰性删除�
 2. 多个 get-or-load 合并 backend 与 loader；
 3. cache-and-refresh 复用相同 single-flight；
 4. `set/delete/clear` 通过 mutation barrier 等待读取，迟到结果不会复活已失效值；
-5. subscriber AbortSignal 只取消当前等待，不取消其他 subscriber 的共享工作；等待复用 `@pluxel/async/wait`，原样保留 `signal.reason`。
+5. subscriber AbortSignal 只取消当前等待，不取消其他 subscriber 的共享工作；等待复用 `@pluxel/kit/wait`，原样保留 `signal.reason`。
 
-在途任务唯一存放于 `@pluxel/async/singleflight`：首个调用提供工作，后续同 key 调用复用结果。Cache 使用 `get()` / `size` 实施容量与统计策略，mutation barrier 等待对应任务，clear 使用 `drain()` 等待已接纳读取。Cache 自己拥有 mutation barrier 与错误分类，不再维护第二份 flight map 或任务清理回调。bucket 撤销时关闭接纳；既有操作仍靠 owner 检查拒绝迟到发布，不因 loader 无法取消而阻塞同步撤销。
+在途任务唯一存放于 `@pluxel/kit/singleflight`：首个调用提供工作，后续同 key 调用复用结果。Cache 使用 `get()` / `size` 实施容量与统计策略，mutation barrier 等待对应任务，clear 使用 `drain()` 等待已接纳读取。Cache 自己拥有 mutation barrier 与错误分类，不再维护第二份 flight map 或任务清理回调。bucket 撤销时关闭接纳；既有操作仍靠 owner 检查拒绝迟到发布，不因 loader 无法取消而阻塞同步撤销。
 
 达到 `maxInFlight` 时抛出 `CacheBusyError`，不创建无界等待队列。rejected result 和 `undefined` 不缓存。
 async set 先成功写 backend，再发布 local。

@@ -3,6 +3,8 @@
 	"include": ["src", "tests", "bench", "tsdown.config.ts", "vitest.config.ts"],
 	"compilerOptions": {
 		"experimentalDecorators": true,
+		"jsx": "react-jsx",
+		"jsxImportSource": "@pluxel/plugin-takumi",
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"customConditions": ["@pluxel/hmr"]
 	}

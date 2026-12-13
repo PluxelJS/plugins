@@ -1,26 +1,9 @@
-import { assertWorkbenchPortableValue, type WorkbenchPrincipal } from '@pluxel/workbench'
+import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { PermissionEditReceipt, PermissionEditResult } from './contracts.ts'
 import type { PermissionsPlugin } from './index.ts'
 import { fields } from './input.ts'
 import type { PermissionsWorkbenchApi, PermissionWriteDto } from './workbench.ts'
-
-type PrincipalKey = Pick<WorkbenchPrincipal, 'provider' | 'subject'>
-type AccessConfig = Readonly<{
-	readers?: readonly PrincipalKey[]
-	writers?: readonly PrincipalKey[]
-}>
-
-export function workbenchAccess(
-	principal: WorkbenchPrincipal,
-	config: AccessConfig | undefined,
-): 'none' | 'read' | 'write' {
-	if (config === undefined) return 'write'
-	const matches = (candidate: PrincipalKey) =>
-		candidate.provider === principal.provider && candidate.subject === principal.subject
-	if (config.writers?.some(matches)) return 'write'
-	return config.readers?.some(matches) ? 'read' : 'none'
-}
 
 type Input<M extends keyof PermissionsWorkbenchApi> = Parameters<PermissionsWorkbenchApi[M]>[0]
 
@@ -39,7 +22,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 
 	constructor(
 		permissions: PermissionsPlugin,
-		access: 'none' | 'read' | 'write',
+		access: ReturnType<PermissionsPlugin['workbenchAccess']>,
 		signal: AbortSignal,
 		candidates: CandidateAccess,
 	) {

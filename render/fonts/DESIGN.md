@@ -40,7 +40,7 @@ provider generation 启动时捕获 baseline，并在 `families[].source` 中区
 scanner/watcher；进程中后来安装的系统字体在 provider/process restart 后出现。
 
 默认 family 解析顺序为：显式 host `defaultFamily`、持久化 provider preference、操作系统已安装字体优先表、
-`sans-serif` generic。`defaultFont` 同时给出 raw family 与 CSS-safe family。选择 mutation 在 provider queue 中串行，修改 provider node 唯一 Store 的 `defaultFamily` Value 并等待 `ctx.state.flush()` 后发布；选择暂时不可用时保留 preference、运行期降级，family 重现后自动恢复。
+`sans-serif` generic。`defaultFont` 同时给出 primary `family` 与自动补齐的 CSS fallback stack（`cssFamily`）：在 primary 之后按顺序附加可用的配置项 `fallbackFamilies`、当前已注册/系统可用的 CJK 与 Emoji 回退字体，以及 generic family，从而在默认拉丁字体下也能直接回退渲染中日韩字符与 Emoji。选择 mutation 在 provider queue 中串行，修改 provider node 唯一 Store 的 `defaultFamily` Value 并等待 `ctx.state.flush()` 后发布；选择暂时不可用时保留 preference、运行期降级，family 重现后自动恢复。
 
 默认偏好由 Core 内建状态存储恢复与保存，无需服务安装。偏好保存失败保留已应用选择，writer 故障后不再接纳新偏好提交，也不写补偿快照。
 

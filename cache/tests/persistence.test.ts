@@ -113,6 +113,27 @@ describe('MemoryCacheBackendPlugin persistence', () => {
 		)
 	})
 
+	it('keeps snapshot bytes paired with replacements and discards evicted entries', async () => {
+		const storage = await durableStorage()
+		await withPersistentCache(
+			storage,
+			async (cache) => {
+				await cache.set('edited', { revision: 1 })
+				await cache.set('evicted', 'old')
+				const current = { revision: 2 }
+				await cache.set('edited', current)
+				current.revision++
+				await cache.set('new', 'retained')
+			},
+			{ maxEntries: 2 },
+		)
+		await withPersistentCache(storage, async (cache) => {
+			expect(await cache.get('evicted')).toBeUndefined()
+			expect(await cache.get('edited')).toEqual({ revision: 2 })
+			expect(await cache.get('new')).toBe('retained')
+		})
+	})
+
 	it('requires a serializable value when snapshot persistence is writable', async () => {
 		await withPersistentCache(await durableStorage(), async (cache) => {
 			await expect(cache.set('function', (): void => undefined)).rejects.toThrow(/serializable/)

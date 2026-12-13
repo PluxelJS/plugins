@@ -12,8 +12,9 @@ import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { deserialize, serialize } from 'node:v8'
-import { waitFor } from '@pluxel/async/wait'
-import { singleflight, type Singleflight } from '@pluxel/async/singleflight'
+import { createCache, type LocalCache as LocalStore } from '@pluxel/kit/cache'
+import { waitFor } from '@pluxel/kit/wait'
+import { singleflight, type Singleflight } from '@pluxel/kit/singleflight'
 import * as v from 'valibot'
 
 import { writeFileAtomic, type FsPromises } from '@pluxel/core/fs'
@@ -248,15 +249,6 @@ export function Memoized<Args extends unknown[] = unknown[]>(
 	})
 }
 
-type Entry = {
-	key: string
-	value: unknown
-	expiresAt: number
-	visited: boolean
-	newer?: Entry
-	older?: Entry
-}
-
 type MutableStats = {
 	localHits: number
 	backendHits: number
@@ -268,21 +260,16 @@ type MutableStats = {
 	refreshErrors: number
 	backendReadErrors: number
 	backendWriteErrors: number
-	evictions: number
 }
 
 type Bucket = {
 	active: boolean
-	entries: Map<string, Entry>
+	entries: LocalStore<string, unknown>
 	inFlight: Singleflight<string, unknown>
 	mutations: Map<string, Promise<void>>
 	clearBarrier?: Promise<void>
 	stats: MutableStats
-	maxEntries: number
 	maxInFlight: number
-	newest?: Entry
-	oldest?: Entry
-	hand?: Entry
 }
 
 type InternalNamespace = ResolvedCachePolicy & {
@@ -356,9 +343,15 @@ type MemoryCacheSnapshotV1 = {
 	}>
 }
 
+// Keep snapshot bytes and the live value in the same SIEVE node. Eviction and expiration
+// release them together, including on a read without a subsequent snapshot flush.
+type MemoryValue = {
+	readonly data: unknown
+	readonly encoded: Uint8Array | undefined
+}
+
 type MemoryCacheBackendRuntime = {
-	state?: { bucket: Bucket; resolved: Resolved }
-	serializedValues: Map<string, Uint8Array>
+	state?: LocalStore<string, MemoryValue>
 	storage?: FsPromises
 	persistenceMode: MemoryCachePersistenceMode
 	persistenceWritable: boolean
@@ -613,7 +606,6 @@ function emptyStats(): MutableStats {
 		refreshErrors: 0,
 		backendReadErrors: 0,
 		backendWriteErrors: 0,
-		evictions: 0,
 	}
 }
 
@@ -790,11 +782,10 @@ export class CachePlugin extends Cache {
 				: `cache:v3:plugin:${ownerAddressDigest(owner.context.pluginInfo.nodeAddress)}:${name ? `${encodeURIComponent(name)}:` : ''}`
 			const bucket: Bucket = {
 				active: true,
-				entries: new Map(),
+				entries: createCache({ maxEntries: namespace.maxEntries }),
 				inFlight: singleflight<string, unknown>(),
 				mutations: new Map(),
 				stats: emptyStats(),
-				maxEntries: namespace.maxEntries,
 				maxInFlight: namespace.maxInFlight,
 			}
 			registration = {
@@ -877,7 +868,6 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 	private readonly config = this.configs.use(MemoryCacheBackendConfig)
 	/** Caller-bound dependency views inherit this reference, so all mutations stay provider-owned. */
 	private readonly holder: MemoryCacheBackendRuntime = {
-		serializedValues: new Map(),
 		persistenceMode: 'off',
 		persistenceWritable: false,
 		dirtyRevision: 0,
@@ -929,18 +919,15 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 	}
 
 	async get<V>(key: string): Promise<CacheValue<V> | undefined> {
-		const bucket = this.getState().bucket
-		const entry = readEntryNode(bucket, key)
+		const state = this.getState()
+		const entry = state.getEntry(key)
 		if (!entry) return undefined
 		const ttlMs = entry.expiresAt === 0 ? 0 : entry.expiresAt - Date.now()
 		if (entry.expiresAt !== 0 && ttlMs <= 0) {
-			deleteEntry(bucket, key)
+			state.delete(key)
 			return undefined
 		}
-		return {
-			value: entry.value as V,
-			ttlMs,
-		}
+		return { value: entry.value.data as V, ttlMs }
 	}
 
 	async set<V>(key: string, value: V, { ttlMs }: { ttlMs: number }): Promise<void> {
@@ -948,30 +935,19 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 		const state = this.getState()
 		const normalizedTtl = normalizeDuration(ttlMs, 'ttlMs')
 		const encoded = this.holder.persistenceWritable ? serializeCacheValue(value) : undefined
-		const evicted = writeEntry(state.resolved, key, value, normalizedTtl)
-		if (encoded) {
-			if (evicted) this.holder.serializedValues.delete(evicted)
-			this.holder.serializedValues.set(key, encoded)
-			this.requestSnapshot()
-		}
+		state.set(key, { data: value, encoded }, { ttlMs: normalizedTtl })
+		if (encoded) this.requestSnapshot()
 	}
 
 	async delete(key: string): Promise<void> {
-		const deleted = deleteEntry(this.getState().bucket, key)
-		const serialized = this.holder.serializedValues.delete(key)
-		if (deleted || serialized) this.requestSnapshot()
+		if (this.getState().delete(key)) this.requestSnapshot()
 	}
 
 	async clear(prefix: string): Promise<void> {
-		const bucket = this.getState().bucket
+		const state = this.getState()
 		let changed = false
-		for (const key of bucket.entries.keys()) {
-			if (key.startsWith(prefix) && deleteEntry(bucket, key)) changed = true
-		}
-		for (const key of this.holder.serializedValues.keys()) {
-			if (!key.startsWith(prefix)) continue
-			this.holder.serializedValues.delete(key)
-			changed = true
+		for (const key of state.keys()) {
+			if (key.startsWith(prefix) && state.delete(key)) changed = true
 		}
 		if (changed) this.requestSnapshot()
 	}
@@ -996,32 +972,25 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 			const snapshot = decodeMemoryCacheSnapshot(bytes)
 			const state = this.getState()
 			const now = Date.now()
-			let needsRewrite = false
-			const liveEntries: MemoryCacheSnapshotV1['entries'] = []
-			for (const entry of snapshot.entries) {
-				if (entry.expiresAt !== 0 && entry.expiresAt <= now) {
-					needsRewrite = true
-					continue
-				}
-				liveEntries.push(entry)
+			// Find the newest live suffix that fits before decoding values. A smaller
+			// deployment can restore a large snapshot without a second full index.
+			const entries = snapshot.entries
+			const capacity = this.config.maxEntries
+			let first = entries.length
+			let live = 0
+			while (first > 0 && live < capacity) {
+				const { expiresAt } = entries[--first]!
+				if (expiresAt === 0 || expiresAt > now) live++
 			}
-			if (liveEntries.length > state.bucket.maxEntries) {
-				liveEntries.splice(0, liveEntries.length - state.bucket.maxEntries)
-				needsRewrite = true
+			for (let index = first; index < entries.length; index++) {
+				const { key, value, expiresAt } = entries[index]!
+				if (expiresAt !== 0 && expiresAt <= now) continue
+				const data = deserialize(value)
+				if (data === undefined) throw new TypeError('Snapshot values cannot be undefined.')
+				const encoded = this.holder.persistenceWritable ? Uint8Array.from(value) : undefined
+				state.set(key, { data, encoded }, { expiresAt })
 			}
-			for (const entry of liveEntries) {
-				const value = deserialize(entry.value)
-				if (value === undefined) throw new TypeError('Snapshot values cannot be undefined.')
-				writeEntryAt(state.resolved, entry.key, value, entry.expiresAt)
-				this.holder.serializedValues.set(entry.key, Uint8Array.from(entry.value))
-			}
-			if (state.bucket.entries.size !== this.holder.serializedValues.size) {
-				needsRewrite = true
-				for (const key of this.holder.serializedValues.keys()) {
-					if (!state.bucket.entries.has(key)) this.holder.serializedValues.delete(key)
-				}
-			}
-			if (needsRewrite) this.requestSnapshot()
+			if (state.size !== entries.length) this.requestSnapshot()
 		} catch (error) {
 			if (hasErrno(error, 'ENOENT')) return
 			if (this.holder.persistenceMode === 'durable') {
@@ -1032,8 +1001,7 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 			this.ctx.logger.warn('Memory cache snapshot could not be restored; starting empty', {
 				error,
 			})
-			this.holder.serializedValues.clear()
-			clearEntries(this.getState().bucket)
+			this.getState().clear()
 			this.requestSnapshot()
 		}
 	}
@@ -1094,60 +1062,20 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 
 	private createSnapshot(): MemoryCacheSnapshotV1 {
 		const entries: MemoryCacheSnapshotV1['entries'] = []
-		const bucket = this.holder.state?.bucket
-		if (!bucket) throw new CacheStoppedError()
-		const now = Date.now()
-		let entry = bucket.oldest
-		while (entry) {
-			const next = entry.newer
-			if (entry.expiresAt !== 0 && entry.expiresAt <= now) {
-				removeEntry(bucket, entry)
-				this.holder.serializedValues.delete(entry.key)
-			} else {
-				const value = this.holder.serializedValues.get(entry.key)
-				if (!value) throw new Error('Memory cache snapshot state is inconsistent.')
-				entries.push({
-					key: entry.key,
-					expiresAt: entry.expiresAt,
-					value: Uint8Array.from(value),
-				})
-			}
-			entry = next
-		}
-		for (const key of this.holder.serializedValues.keys()) {
-			if (!bucket.entries.has(key)) this.holder.serializedValues.delete(key)
+		const state = this.holder.state
+		if (!state) throw new CacheStoppedError()
+		for (const { key, value, expiresAt } of state.entries()) {
+			if (!value.encoded) throw new Error('Memory cache snapshot state is inconsistent.')
+			entries.push({ key, expiresAt, value: value.encoded })
 		}
 		return { format: 'pluxel-memory-cache', version: 1, entries }
 	}
 
-	private getState(): { bucket: Bucket; resolved: Resolved } {
+	private getState(): LocalStore<string, MemoryValue> {
 		if (!this.holder.running) throw new CacheStoppedError()
-		if (this.holder.state) return this.holder.state
-		const maxEntries = this.config.maxEntries
-		if (!maxEntries) throw new Error('Memory cache backend config is not ready.')
-		const bucket: Bucket = {
-			active: true,
-			entries: new Map(),
-			inFlight: singleflight<string, unknown>(),
-			mutations: new Map(),
-			stats: emptyStats(),
-			maxEntries,
-			maxInFlight: 1,
-		}
-		const resolved: Resolved = {
-			namespace: {
-				name: 'memory-backend',
-				ttlMs: 0,
-				maxEntries,
-				maxInFlight: 1,
-				readPolicy: 'cache-first',
-				backendFailure: 'required',
-			},
-			backendPrefix: '',
-			ownerAddress: null,
-			bucket,
-		}
-		return (this.holder.state = { bucket, resolved })
+		return (this.holder.state ??= createCache<string, MemoryValue>({
+			maxEntries: this.config.maxEntries,
+		}))
 	}
 
 	private prepareStart(): void {
@@ -1162,11 +1090,8 @@ export class MemoryCacheBackendPlugin extends CacheBackend {
 
 	private deactivate(): void {
 		this.cancelScheduledSnapshot()
-		if (this.holder.state) {
-			deactivateBucket(this.holder.state.bucket)
-			this.holder.state = undefined
-		}
-		this.holder.serializedValues.clear()
+		this.holder.state?.clear()
+		this.holder.state = undefined
 		this.holder.storage = undefined
 		this.holder.persistenceWritable = false
 		this.holder.running = false
@@ -1244,7 +1169,7 @@ class CacheViewBase {
 class LocalView extends CacheViewBase implements LocalCache {
 	get<V>(key: CacheKey): V | undefined {
 		const encoded = this.encode(key)
-		const value = readEntry(this.resolved.bucket, encoded)
+		const value = this.resolved.bucket.entries.get(encoded)
 		if (value !== undefined) this.resolved.bucket.stats.localHits++
 		return value as V | undefined
 	}
@@ -1259,17 +1184,17 @@ class LocalView extends CacheViewBase implements LocalCache {
 	}
 
 	delete(key: CacheKey): boolean {
-		return deleteEntry(this.resolved.bucket, this.encode(key))
+		return this.resolved.bucket.entries.delete(this.encode(key))
 	}
 
 	clear(): void {
 		this.assertUsable()
-		clearEntries(this.resolved.bucket)
+		this.resolved.bucket.entries.clear()
 	}
 
 	getOrCompute<V>(key: CacheKey, compute: () => V, options?: CacheSetOptions): V {
 		const encoded = this.encode(key)
-		const hit = readEntry(this.resolved.bucket, encoded)
+		const hit = this.resolved.bucket.entries.get(encoded)
 		if (hit !== undefined) {
 			this.resolved.bucket.stats.localHits++
 			return hit as V
@@ -1310,7 +1235,7 @@ class AsyncView extends CacheViewBase {
 		this.assertUsable()
 		const policy = options.readPolicy ?? this.resolved.namespace.readPolicy
 		if (policy !== 'remote-first') {
-			const l1 = readEntry(this.resolved.bucket, encoded)
+			const l1 = this.resolved.bucket.entries.get(encoded)
 			if (l1 !== undefined) {
 				this.resolved.bucket.stats.localHits++
 				if (policy === 'cache-and-refresh') {
@@ -1327,7 +1252,7 @@ class AsyncView extends CacheViewBase {
 		const pending = this.singleFlight(encoded, async () => {
 			this.assertUsable()
 			if (policy !== 'remote-first') {
-				const lateLocal = readEntry(this.resolved.bucket, encoded)
+				const lateLocal = this.resolved.bucket.entries.get(encoded)
 				if (lateLocal !== undefined) {
 					this.resolved.bucket.stats.localHits++
 					return lateLocal as V
@@ -1371,7 +1296,7 @@ class AsyncView extends CacheViewBase {
 				throw error
 			}
 			this.assertUsable()
-			return deleteEntry(this.resolved.bucket, encoded)
+			return this.resolved.bucket.entries.delete(encoded)
 		})
 		this.assertUsable()
 		return deleted
@@ -1395,7 +1320,7 @@ class AsyncView extends CacheViewBase {
 				throw error
 			}
 			this.assertUsable()
-			clearEntries(bucket)
+			bucket.entries.clear()
 			return undefined
 		})
 		const barrier = pending.then(
@@ -1421,7 +1346,7 @@ class AsyncView extends CacheViewBase {
 		this.assertUsable()
 		const policy = options.readPolicy ?? this.resolved.namespace.readPolicy
 		if (policy !== 'remote-first') {
-			const l1 = readEntry(this.resolved.bucket, encoded)
+			const l1 = this.resolved.bucket.entries.get(encoded)
 			if (l1 !== undefined) {
 				this.resolved.bucket.stats.localHits++
 				if (policy === 'cache-and-refresh') {
@@ -1452,7 +1377,7 @@ class AsyncView extends CacheViewBase {
 		const pending = this.singleFlight(encoded, async () => {
 			this.assertUsable()
 			if (policy !== 'remote-first') {
-				const lateLocal = readEntry(this.resolved.bucket, encoded)
+				const lateLocal = this.resolved.bucket.entries.get(encoded)
 				if (lateLocal !== undefined) {
 					this.resolved.bucket.stats.localHits++
 					return lateLocal as V
@@ -1665,55 +1590,9 @@ function unwrapBackendReadFailure(error: unknown): unknown {
 	return error instanceof BackendReadFailure ? error.cause : error
 }
 
-function readEntry(bucket: Bucket, encoded: string): unknown {
-	return readEntryNode(bucket, encoded)?.value
-}
-
-function readEntryNode(bucket: Bucket, encoded: string): Entry | undefined {
-	const entry = bucket.entries.get(encoded)
-	if (!entry) return undefined
-	if (entry.expiresAt !== 0 && entry.expiresAt <= Date.now()) {
-		removeEntry(bucket, entry)
-		return undefined
-	}
-	entry.visited = true
-	return entry
-}
-
-function writeEntry<V>(
-	resolved: Resolved,
-	encoded: string,
-	value: V,
-	ttlMs: number,
-): string | undefined {
-	return writeEntryAt(resolved, encoded, value, ttlMs === 0 ? 0 : Date.now() + ttlMs)
-}
-
-function writeEntryAt<V>(
-	resolved: Resolved,
-	encoded: string,
-	value: V,
-	expiresAt: number,
-): string | undefined {
-	const { bucket } = resolved
-	assertActive(bucket)
-	const existing = bucket.entries.get(encoded)
-	if (existing) removeEntry(bucket, existing)
-	const entry: Entry = {
-		key: encoded,
-		value,
-		expiresAt,
-		visited: false,
-	}
-	bucket.entries.set(encoded, entry)
-	insertNewest(bucket, entry)
-	if (!bucket.hand) bucket.hand = bucket.oldest
-	let evicted: string | undefined
-	while (bucket.entries.size > bucket.maxEntries) {
-		evicted = evictOne(bucket)
-		bucket.stats.evictions++
-	}
-	return evicted
+function writeEntry(resolved: Resolved, encoded: string, value: unknown, ttlMs: number): void {
+	assertActive(resolved.bucket)
+	resolved.bucket.entries.set(encoded, value, { ttlMs })
 }
 
 function serializeCacheValue(value: unknown): Uint8Array {
@@ -1756,68 +1635,14 @@ function decodeMemoryCacheSnapshot(bytes: Uint8Array): MemoryCacheSnapshotV1 {
 	return value as MemoryCacheSnapshotV1
 }
 
-function evictOne(bucket: Bucket): string | undefined {
-	let candidate = bucket.hand ?? bucket.oldest
-	if (!candidate) return undefined
-	while (candidate.visited) {
-		candidate.visited = false
-		candidate = candidate.newer ?? bucket.oldest
-		if (!candidate) return undefined
-	}
-	const next = candidate.newer
-	const evicted = candidate.key
-	removeEntry(bucket, candidate)
-	bucket.hand = next ?? bucket.oldest
-	return evicted
-}
-
 function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
 	const candidate = timer as unknown as { unref?: () => void }
 	candidate.unref?.()
 }
 
-function insertNewest(bucket: Bucket, entry: Entry): void {
-	entry.newer = undefined
-	entry.older = bucket.newest
-	if (bucket.newest) bucket.newest.newer = entry
-	else bucket.oldest = entry
-	bucket.newest = entry
-}
-
-function detach(bucket: Bucket, entry: Entry): void {
-	if (entry.newer) entry.newer.older = entry.older
-	else bucket.newest = entry.older
-	if (entry.older) entry.older.newer = entry.newer
-	else bucket.oldest = entry.newer
-	entry.newer = undefined
-	entry.older = undefined
-}
-
-function removeEntry(bucket: Bucket, entry: Entry): void {
-	const nextHand = entry.newer
-	detach(bucket, entry)
-	bucket.entries.delete(entry.key)
-	if (bucket.hand === entry) bucket.hand = nextHand ?? bucket.oldest
-	if (bucket.entries.size === 0) bucket.hand = undefined
-}
-
-function deleteEntry(bucket: Bucket, encoded: string): boolean {
-	const entry = bucket.entries.get(encoded)
-	if (!entry) return false
-	removeEntry(bucket, entry)
-	return true
-}
-
-function clearEntries(bucket: Bucket): void {
-	bucket.entries.clear()
-	bucket.newest = undefined
-	bucket.oldest = undefined
-	bucket.hand = undefined
-}
-
 function deactivateBucket(bucket: Bucket): void {
 	bucket.active = false
-	clearEntries(bucket)
+	bucket.entries.clear()
 	void bucket.inFlight.close()
 	bucket.mutations.clear()
 	bucket.clearBarrier = undefined
@@ -1901,6 +1726,7 @@ function assertActive(bucket: Bucket): void {
 function snapshotStats(bucket: Bucket): CacheStats {
 	return Object.freeze({
 		...bucket.stats,
+		evictions: bucket.entries.evictions,
 		entries: bucket.entries.size,
 		inFlight: bucket.inFlight.size,
 	})

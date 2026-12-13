@@ -199,6 +199,7 @@ type ManagedState = {
 type DefaultFontState = {
 	readonly systemFamilies: Set<string>
 	configuredFamily?: string
+	fallbackFamilies: readonly string[]
 	preferredFamily?: string
 	storage?: FsPromises
 	state?: StateService
@@ -224,6 +225,7 @@ export class FontsPlugin extends BasePlugin {
 	private readonly nativeBudget: NativeRegistrationBudget = { bytes: 0 }
 	private readonly defaults: DefaultFontState = {
 		systemFamilies: new Set(),
+		fallbackFamilies: [],
 		faulted: false,
 	}
 	private managed?: ManagedState
@@ -245,12 +247,16 @@ export class FontsPlugin extends BasePlugin {
 			this.config.defaultFamily === undefined
 				? undefined
 				: normalizeFamily(this.config.defaultFamily)
+		const configuredFallbackFamilies = this.config.fallbackFamilies
+			.map((family) => normalizeFamily(family))
+			.filter((family): family is string => family !== undefined)
 		const state = this.ctx.state
 		const store = await state.open<{ defaultFamily?: string }>({})
 		const preferredFamily = loadDefaultFamily(store)
 		this.defaults.systemFamilies.clear()
 		for (const family of systemFamilies) this.defaults.systemFamilies.add(family)
 		this.defaults.configuredFamily = configuredDefaultFamily
+		this.defaults.fallbackFamilies = Object.freeze(configuredFallbackFamilies)
 		this.defaults.preferredFamily = preferredFamily
 		this.defaults.storage = storage
 		this.defaults.state = state
@@ -287,6 +293,7 @@ export class FontsPlugin extends BasePlugin {
 					managed?.tail ?? Promise.resolve(),
 				])
 				this.defaults.configuredFamily = undefined
+				this.defaults.fallbackFamilies = []
 				this.defaults.preferredFamily = undefined
 				this.defaults.storage = undefined
 				this.defaults.state = undefined
@@ -752,7 +759,7 @@ export class FontsPlugin extends BasePlugin {
 					: { family: 'sans-serif', source: 'generic' as const }
 		const snapshot = Object.freeze({
 			...resolved,
-			cssFamily: toCssFamily(resolved.family),
+			cssFamily: toCssFamilyStack(resolved.family, this.defaults.fallbackFamilies),
 			...(preferredFamily ? { preferredFamily } : {}),
 			...(configuredFamily ? { configuredFamily } : {}),
 		})
@@ -1293,9 +1300,111 @@ function findAutomaticSystemFamily(systemFamilies: ReadonlySet<string>): string 
 	return available.toSorted((left, right) => left.localeCompare(right))[0]
 }
 
+const AUTOMATIC_CJK_FALLBACKS = [
+	'PingFang SC',
+	'PingFang HK',
+	'PingFang TC',
+	'Hiragino Sans GB',
+	'Microsoft YaHei UI',
+	'Microsoft YaHei',
+	'Microsoft JhengHei UI',
+	'Noto Sans CJK SC',
+	'Noto Sans SC',
+	'Noto Sans CJK HK',
+	'Noto Sans CJK TC',
+	'Noto Sans CJK JP',
+	'Noto Sans CJK KR',
+	'Source Han Sans SC',
+	'Source Han Sans CN',
+	'Source Han Sans',
+	'Source Han Sans TC',
+	'Source Han Sans HK',
+	'Sarasa UI SC',
+	'Sarasa Gothic SC',
+	'WenQuanYi Micro Hei',
+	'WenQuanYi Zen Hei',
+	'SimHei',
+] as const
+
+const AUTOMATIC_EMOJI_FALLBACKS = [
+	'Apple Color Emoji',
+	'Segoe UI Emoji',
+	'Noto Color Emoji',
+] as const
+
+const AUTOMATIC_CJK_KEYS = new Set(
+	AUTOMATIC_CJK_FALLBACKS.map((family) => family.toLocaleLowerCase('en-US')),
+)
+const AUTOMATIC_EMOJI_KEYS = new Set(
+	AUTOMATIC_EMOJI_FALLBACKS.map((family) => family.toLocaleLowerCase('en-US')),
+)
+
 function toCssFamily(family: string): string {
 	if (GENERIC_FAMILIES.has(family)) return family
 	return `"${family.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+}
+
+function toCssFamilyStack(primary: string, configuredFallbacks: readonly string[]): string {
+	// Keep bare generic families untouched unless explicit fallbacks are configured.
+	if (GENERIC_FAMILIES.has(primary.toLowerCase()) && configuredFallbacks.length === 0) {
+		return primary
+	}
+	const availableByKey = new Map(
+		GlobalFonts.families.map(({ family }) => [family.toLocaleLowerCase('en-US'), family]),
+	)
+	const stack: string[] = []
+	const seen = new Set<string>()
+	let hasCjk = false
+	let hasEmoji = false
+	let hasGeneric = false
+
+	const push = (family: string): void => {
+		const key = family.toLocaleLowerCase('en-US')
+		if (seen.has(key)) return
+		seen.add(key)
+		stack.push(family)
+		if (GENERIC_FAMILIES.has(key)) hasGeneric = true
+		if (AUTOMATIC_CJK_KEYS.has(key)) hasCjk = true
+		if (AUTOMATIC_EMOJI_KEYS.has(key)) hasEmoji = true
+	}
+
+	push(primary)
+
+	for (const requested of configuredFallbacks) {
+		const generic = requested.toLowerCase()
+		if (GENERIC_FAMILIES.has(generic)) {
+			push(generic)
+			continue
+		}
+		const available = availableByKey.get(requested.toLocaleLowerCase('en-US'))
+		if (available) push(available)
+	}
+
+	if (!GENERIC_FAMILIES.has(primary.toLowerCase())) {
+		if (!hasCjk) {
+			for (const candidate of AUTOMATIC_CJK_FALLBACKS) {
+				const available = availableByKey.get(candidate.toLocaleLowerCase('en-US'))
+				if (available) {
+					push(available)
+					break
+				}
+			}
+		}
+
+		if (!hasEmoji) {
+			for (const candidate of AUTOMATIC_EMOJI_FALLBACKS) {
+				const available = availableByKey.get(candidate.toLocaleLowerCase('en-US'))
+				if (available) {
+					push(available)
+					break
+				}
+			}
+		}
+
+		if (!hasGeneric) push('sans-serif')
+	}
+
+	return stack.map(toCssFamily).join(', ')
 }
 
 function familySignatures(): Map<string, string> {

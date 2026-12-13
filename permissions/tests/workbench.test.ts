@@ -16,7 +16,6 @@ import type { WorkbenchPrincipal } from '@pluxel/workbench'
 import { expect, it } from 'vitest'
 import { PermissionsPlugin, definePermissionScopeCandidates } from '../src/index.ts'
 import { PermissionsWorkbench, type PermissionWriteDto } from '../src/workbench.ts'
-import { workbenchAccess } from '../src/workbench-target.ts'
 
 const reader = { provider: 'auth', subject: 'reader' } as const
 const writer = { provider: 'auth', subject: 'writer' } as const
@@ -194,12 +193,18 @@ function saved<T extends { readonly policyRevision: number }>(dto: PermissionWri
 	return dto.value
 }
 
-it('selects read and write access by exact authenticated principal', () => {
-	expect(workbenchAccess(writer, undefined)).toBe('write')
-	expect(workbenchAccess(writer, whitelist)).toBe('write')
-	expect(workbenchAccess(reader, whitelist)).toBe('read')
-	expect(workbenchAccess({ ...reader, provider: 'another' }, whitelist)).toBe('none')
-	expect(workbenchAccess(writer, {})).toBe('none')
+it('shares exact principal checks with other plugins without loading a Workbench service', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+		initialConfig: { workbench: { readers: [reader, writer], writers: [writer] } },
+	})
+	expect(permissions.workbenchAccess(writer)).toBe('write')
+	expect(permissions.workbenchAccess({ ...reader, displayName: writer.subject })).toBe('read')
+	expect(permissions.workbenchAccess({ ...reader, provider: 'another' })).toBe('none')
+	expect(permissions.workbenchAccess({ ...writer, subject: 'another' })).toBe('none')
 })
 
 it('searches authenticated candidates and applies their canonical subject and resource through the same editor', async () => {
@@ -521,6 +526,7 @@ it('keeps local administration usable when Workbench denies every principal', as
 	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
 		initialConfig: { workbench: {} },
 	})
+	expect(permissions.workbenchAccess(writer)).toBe('none')
 	await expect(permissions.listRoles()).resolves.toMatchObject({ policyRevision: 0 })
 	await expect(openPermissions(host)).rejects.toThrow('openEntry rejected the request')
 })

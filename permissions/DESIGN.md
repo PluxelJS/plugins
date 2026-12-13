@@ -60,6 +60,8 @@ Owner 以全局永久、单键永久、带锚点的复合或临时记录、全�
 
 ## Workbench 管理面
 
+管理页面和其他插件提供的策略操作共用 `PermissionsPlugin.workbenchAccess(principal)`。传入 Workbench 认证的 `principal`，按 `provider` 和 `subject` 精确匹配，写入名单优先。省略 `workbench` 时已认证主体可写，显式空配置拒绝全部主体。查询自身不加载 RPC Target。其他插件在管理操作入口按 `none`、`read`、`write` 做服务端授权。
+
 Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限，事件与 selector DTO 由同一管理入口解码。动作解释和批量解释调用本地地址入口，授权写入通过 `target: { definition, pattern }` 指定目标，精确范围通过 `{ scopeId, value }` 指定。
 
 页面文案由包内的 inlang 词条生成。动作、维度与候选查询透传会话语言，候选源按主体或 `scopeId` 精确路由（`definePermissionScopeCandidates` 返回原生维度值并由目录 codec 编码校验）且支持 `Disposable` 注销。切换语言时，已选候选用原查询重新读取展示文本并按规范身份匹配，表单和草稿继续使用原主体键或资源值。

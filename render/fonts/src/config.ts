@@ -27,6 +27,17 @@ export const FontsConfig = v.object({
 				'Explicit deployment default, ahead of the saved preference. Omit to use the saved preference or platform default.',
 		}),
 	),
+	fallbackFamilies: v.pipe(
+		v.optional(
+			v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(128))), v.maxLength(32)),
+			[],
+		),
+		f.formMeta({
+			title: 'Fallback font families',
+			description:
+				'Additional font families appended after the primary default family in CSS font stacks (for CJK, symbols, or emoji coverage).',
+		}),
+	),
 	maxRegistrationsPerConsumer: v.pipe(
 		v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1_024)), 32),
 		f.formMeta({
@@ -84,7 +95,7 @@ export const FontsConfig = v.object({
 		}),
 	),
 	maxFontBytes: v.pipe(
-		v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(256 * MIB)), 16 * MIB),
+		v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(256 * MIB)), 32 * MIB),
 		f.formMeta({
 			title: 'Maximum font bytes',
 			description: 'Maximum size of one registered or uploaded font file.',

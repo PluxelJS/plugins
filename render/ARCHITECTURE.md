@@ -60,6 +60,10 @@ Typst 文档会话是有状态例外：通过正式 NodeModules artifact 创建�
 - Takumi 原样接收 JSX、HTML 或 node tree 与上游 options，不 clone React 函数，也不转换成自有输入格式。
   `*InWorker()` 只接受可序列化输入；业务 task 在 Worker 内构建 JSX 并使用 `/worker` adapter。React、组件执行与 JSX
   resolver 留在同一个 task bundle，缓存不保留 React dispatcher、Context、模板函数或调用方闭包。
+  同一字体集多次渲染时可先用 [prepareWorkerFonts](takumi/DESIGN.md#resource-cache-ownership) 分片复制并哈希。
+  句柄仅在当前 JS 环境内传递，官方任务通过共享内存投递字体，普通输入仍然在接纳时快照。
+  可选的 `prepareRenderer()` 通过同一个官方任务提前初始化某个 Worker 的 Renderer 与常规字体。
+  调用方选择时机，接纳、取消与缓存淘汰规则与渲染任务相同。
 - Takumi Markdown 只复制 extension 生成的 render-local asset bytes；document walk 与资产 copy 受自己的输入预算约束。
   TypstPlugin 输出 cloneable SVG bytes，通过 Markdown asset sink 进入同一次 Takumi image input。
 - Canvas/Fonts 的 borrowed bytes 在 async 方法 settle 前不得修改。明确 `owned` 的 Canvas decode 永久接管 storage。

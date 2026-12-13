@@ -142,6 +142,9 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	const isolated = await second.start(consumer)
 	expect('workbench' in host).toBe(false)
 	const permissions = host.require(primary)
+	const principal = { provider: 'local', subject: 'operator' }
+	expect(permissions.workbenchAccess(principal)).toBe('write')
+	expect(permissions.workbenchAccess({ ...principal, subject: '' })).toBe('none')
 	const reports = host.require(consumer)
 	const sibling = host.require(peer)
 	const other = host.require(AnotherReports.nodeAddress())

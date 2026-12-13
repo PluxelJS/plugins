@@ -27,6 +27,24 @@
 			"import": "./dist/worker.mjs",
 			"default": "./dist/worker.mjs"
 		},
+		"./jsx-runtime": {
+			"@pluxel/hmr": "./src/jsx-runtime.ts",
+			"types": "./dist/jsx-runtime.d.mts",
+			"import": "./dist/jsx-runtime.mjs",
+			"default": "./dist/jsx-runtime.mjs"
+		},
+		"./jsx-dev-runtime": {
+			"@pluxel/hmr": "./src/jsx-dev-runtime.ts",
+			"types": "./dist/jsx-dev-runtime.d.mts",
+			"import": "./dist/jsx-dev-runtime.mjs",
+			"default": "./dist/jsx-dev-runtime.mjs"
+		},
+		"./heroui": {
+			"@pluxel/hmr": "./src/heroui/index.ts",
+			"types": "./dist/heroui.d.mts",
+			"import": "./dist/heroui.mjs",
+			"default": "./dist/heroui.mjs"
+		},
 		"./package.json": "./package.json",
 		"./control": {
 			"types": "./dist/control/index.d.mts",
@@ -46,6 +64,21 @@
 				"import": "./dist/worker.mjs",
 				"default": "./dist/worker.mjs"
 			},
+			"./jsx-runtime": {
+				"types": "./dist/jsx-runtime.d.mts",
+				"import": "./dist/jsx-runtime.mjs",
+				"default": "./dist/jsx-runtime.mjs"
+			},
+			"./jsx-dev-runtime": {
+				"types": "./dist/jsx-dev-runtime.d.mts",
+				"import": "./dist/jsx-dev-runtime.mjs",
+				"default": "./dist/jsx-dev-runtime.mjs"
+			},
+			"./heroui": {
+				"types": "./dist/heroui.d.mts",
+				"import": "./dist/heroui.mjs",
+				"default": "./dist/heroui.mjs"
+			},
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",
@@ -57,11 +90,13 @@
 	},
 	"scripts": {
 		"bench:event-loop": "node bench/event-loop.mjs",
+		"styles:heroui": "node scripts/compile-heroui-css.mjs",
 		"build": "vp run compile",
 		"test": "vp run check-tests",
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"@heroui/styles": "catalog:frontend",
 		"@takumi-rs/core": "catalog:prod",
 		"@takumi-rs/helpers": "catalog:prod",
 		"takumi-js": "catalog:prod"
@@ -72,8 +107,10 @@
 		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/services": "workspace:*",
 		"@pluxel/test": "workspace:*",
+		"@tailwindcss/node": "catalog:frontend",
 		"@types/react": "catalog:types",
 		"react": "catalog:frontend",
+		"tailwindcss": "catalog:frontend",
 		"typescript": "catalog:dev",
 		"vite-plus": "catalog:build",
 		"vitest": "catalog:test"

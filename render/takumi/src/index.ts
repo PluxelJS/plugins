@@ -2,15 +2,19 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import type { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { render, renderAnimation, renderSvg } from 'takumi-js'
+import { encodeFonts, encodePreparedFonts, type WorkerFontSet } from './fonts.ts'
 import type {
 	RenderWorkerRequest,
+	RenderWorkerResult,
 	WorkerAnimationOptions,
 	WorkerRenderInput,
 	WorkerRenderOptions,
 	WorkerSvgRenderOptions,
 } from './types.ts'
 
-const renderTask = defineWorkerTask<RenderWorkerRequest, Uint8Array | string>(
+export { prepareWorkerFonts, type WorkerFontSet } from './fonts.ts'
+
+const renderTask = defineWorkerTask<RenderWorkerRequest, RenderWorkerResult>(
 	import.meta.url,
 	'./render-worker.ts',
 )
@@ -32,14 +36,24 @@ export class TakumiPlugin extends BasePlugin {
 		return renderAnimation(...args)
 	}
 
+	/** Initialize one shared Worker and its font-set cache without drawing a frame. */
+	async prepareRenderer(
+		options: { readonly fonts?: WorkerFontSet; readonly signal?: AbortSignal } = {},
+	): Promise<void> {
+		await this.runWorker(
+			{ operation: 'prepare', fonts: encodePreparedFonts(options.fonts) },
+			options.signal,
+		)
+	}
+
 	/** Snapshot cloneable HTML/node data and render entirely in the shared host Worker pool. */
 	async renderInWorker(
 		input: WorkerRenderInput,
 		options: WorkerRenderOptions = {},
 	): Promise<Uint8Array> {
-		const { signal, ...data } = options
+		const { signal, fonts, ...data } = options
 		return (await this.runWorker(
-			{ operation: 'render', input, options: data },
+			{ operation: 'render', input, options: { ...data, fonts: encodeFonts(fonts) } },
 			signal,
 		)) as Uint8Array
 	}
@@ -48,19 +62,22 @@ export class TakumiPlugin extends BasePlugin {
 		input: WorkerRenderInput,
 		options: WorkerSvgRenderOptions = {},
 	): Promise<string> {
-		const { signal, ...data } = options
-		return (await this.runWorker({ operation: 'svg', input, options: data }, signal)) as string
+		const { signal, fonts, ...data } = options
+		return (await this.runWorker(
+			{ operation: 'svg', input, options: { ...data, fonts: encodeFonts(fonts) } },
+			signal,
+		)) as string
 	}
 
 	async renderAnimationInWorker(options: WorkerAnimationOptions): Promise<Uint8Array> {
-		const { signal, ...data } = options
-		return (await this.runWorker({ operation: 'animation', options: data }, signal)) as Uint8Array
+		const { signal, fonts, ...data } = options
+		return (await this.runWorker(
+			{ operation: 'animation', options: { ...data, fonts: encodeFonts(fonts) } },
+			signal,
+		)) as Uint8Array
 	}
 
-	private runWorker(
-		input: RenderWorkerRequest,
-		signal?: AbortSignal,
-	): Promise<Uint8Array | string> {
+	private runWorker(input: RenderWorkerRequest, signal?: AbortSignal): Promise<RenderWorkerResult> {
 		for (const key of ['renderer', 'module', 'jsx', 'stylesheets']) {
 			if (input.options && key in input.options)
 				return Promise.reject(

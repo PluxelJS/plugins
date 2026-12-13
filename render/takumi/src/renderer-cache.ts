@@ -1,19 +1,38 @@
 import { createHash } from 'node:crypto'
-import type { Font, FontDetails, FontLoader, Renderer } from '@takumi-rs/core'
+import { isMainThread } from 'node:worker_threads'
+import { setGlyphCacheMaxBytes, type FontLoader, type Renderer } from '@takumi-rs/core'
+import { MAX_FONT_BYTES, rendererFonts, type WorkerFonts } from './fonts.ts'
+
+const GLYPH_CACHE_INIT = Symbol.for('@pluxel/plugin-takumi/glyph-cache-init/v1')
+/** Default 8 MiB only fits ~1,000 CJK outlines; raise once before first worker render. */
+const WORKER_GLYPH_CACHE_BYTES = 32 * 1024 * 1024
+
+export function initializeRendererWorker(): void {
+	if (isMainThread)
+		throw new Error('@pluxel/plugin-takumi/worker must execute inside a Worker task')
+	const scope = globalThis as typeof globalThis & { [GLYPH_CACHE_INIT]?: boolean }
+	if (scope[GLYPH_CACHE_INIT]) return
+	scope[GLYPH_CACHE_INIT] = true
+	try {
+		setGlyphCacheMaxBytes(WORKER_GLYPH_CACHE_BYTES)
+	} catch {
+		// Ignore if another consumer already initialized the process-wide glyph cache.
+	}
+}
 
 // One ABI per worker realm; independently bundled templates share only native resources.
 const CACHE = Symbol.for('@pluxel/plugin-takumi/renderer-cache/v1')
 const MAX_RENDERERS = 4
-const MAX_FONT_BYTES = 64 * 1024 * 1024
 const RESOURCE_CACHE_BYTES = 16 * 1024 * 1024
 
 type Constructor = typeof Renderer
-type Entry = { renderer: Renderer; fonts: FontLoader[]; fontBytes: number }
+type KeyedLoader = Extract<FontLoader, { key: string }>
+type Entry = { renderer: Renderer; fonts: KeyedLoader[]; fontBytes: number }
 type Pool = { entries: Map<string, Entry>; fontBytes: number }
 type Registry = WeakMap<Constructor, Pool>
 
 /** Internal: cache identity includes ordered font contents and every font metadata field. */
-export function getWorkerRenderer(Backend: Constructor, fonts: readonly Font[] = []): Entry {
+export function getWorkerRenderer(Backend: Constructor, fonts: WorkerFonts = []): Entry {
 	const scope = globalThis as typeof globalThis & { [CACHE]?: Registry }
 	const registry = (scope[CACHE] ??= new WeakMap())
 	let pool = registry.get(Backend)
@@ -21,33 +40,9 @@ export function getWorkerRenderer(Backend: Constructor, fonts: readonly Font[] =
 		pool = { entries: new Map(), fontBytes: 0 }
 		registry.set(Backend, pool)
 	}
+	const { entries, byteLength: fontBytes, owned } = rendererFonts(fonts)
 	const hash = createHash('sha256')
-	const loaders: FontLoader[] = []
-	let fontBytes = 0
-	const retained: {
-		key: string
-		descriptor: Omit<FontDetails, 'data'>
-		bytes: Uint8Array
-	}[] = []
-	for (const font of fonts) {
-		const descriptor =
-			font instanceof ArrayBuffer || ArrayBuffer.isView(font) ? { data: font } : font
-		const { data, name, weight, style, subsetOf, subsetRank, generic } = descriptor
-		if (!(data instanceof ArrayBuffer) && !(data instanceof Uint8Array))
-			throw new TypeError('Worker fonts require concrete ArrayBuffer or Uint8Array data')
-		const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data
-		const key = createHash('sha256')
-			.update(JSON.stringify([name, weight, style, subsetOf, subsetRank, generic]))
-			.update(bytes)
-			.digest('hex')
-		hash.update(key)
-		fontBytes += bytes.byteLength
-		retained.push({
-			key,
-			descriptor: { name, weight, style, subsetOf, subsetRank, generic },
-			bytes,
-		})
-	}
+	for (const face of entries) hash.update(face.key)
 	const key = hash.digest('hex')
 	const cached = pool.entries.get(key)
 	if (cached) {
@@ -55,10 +50,11 @@ export function getWorkerRenderer(Backend: Constructor, fonts: readonly Font[] =
 		pool.entries.set(key, cached)
 		return cached
 	}
-	for (const { key: fontKey, descriptor, bytes } of retained) {
-		// A warm entry owns its bytes; a caller may reuse its original after render settles.
-		const owned = fontBytes <= MAX_FONT_BYTES ? new Uint8Array(bytes) : bytes
-		loaders.push({ ...descriptor, key: fontKey, data: () => owned })
+	const loaders: KeyedLoader[] = []
+	for (const { key: fontKey, descriptor, bytes } of entries) {
+		// Prepared bytes already have private backing. Ordinary arrays are borrowed.
+		const data = owned || fontBytes > MAX_FONT_BYTES ? bytes : new Uint8Array(bytes)
+		loaders.push({ ...descriptor, key: fontKey, data: () => data })
 	}
 	const entry: Entry = {
 		renderer: new Backend({ cacheMaxBytes: RESOURCE_CACHE_BYTES }),

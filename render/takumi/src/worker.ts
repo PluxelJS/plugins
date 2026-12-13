@@ -1,4 +1,3 @@
-import { isMainThread } from 'node:worker_threads'
 import { Renderer } from '@takumi-rs/core'
 import { prepareImages, type Node, type CssInput } from '@takumi-rs/helpers'
 import { extractEmojis } from '@takumi-rs/helpers/emoji'
@@ -6,16 +5,16 @@ import { fromHtml } from '@takumi-rs/helpers/html'
 import { fromJsx } from '@takumi-rs/helpers/jsx'
 import type {
 	AnimationScene,
-	Font,
 	RenderAnimationOptions,
 	RenderInput,
 	RenderOptions,
 	RenderSvgOptions,
 } from 'takumi-js'
-import { getWorkerRenderer } from './renderer-cache.ts'
+import type { WorkerFonts } from './fonts.ts'
+import { initializeRendererWorker, getWorkerRenderer } from './renderer-cache.ts'
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
-type Extras = { fonts?: readonly Font[]; renderer?: never; module?: never; stylesheets?: never }
+type Extras = { fonts?: WorkerFonts; renderer?: never; module?: never; stylesheets?: never }
 /** JSX, callbacks and React hooks are local to this worker task's bundle. */
 export type LocalRenderOptions = OmitEach<
 	RenderOptions,
@@ -36,8 +35,7 @@ export type LocalAnimationOptions = OmitEach<
 type ContentOptions = Pick<LocalRenderOptions, 'emoji' | 'jsx' | 'signal' | 'images' | 'css'>
 
 function assertWorker(options?: Extras): void {
-	if (isMainThread)
-		throw new Error('@pluxel/plugin-takumi/worker must execute inside a Worker task')
+	initializeRendererWorker()
 	if (
 		options?.renderer !== undefined ||
 		options?.module !== undefined ||

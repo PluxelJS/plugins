@@ -546,6 +546,32 @@ describe('FontsPlugin', () => {
 			await expect(manager.api.snapshotDto()).resolves.toMatchObject({ managedFonts: [] })
 		}
 	})
+
+	it.skipIf(!fontPath || !discoveredFamily)(
+		'appends configured fallbackFamilies and registered CJK fallbacks to defaultFont.cssFamily',
+		async () => {
+			await using host = await createTestHost()
+			await host.start(FontsPlugin.nodeAddress(), {
+				initialConfig: {
+					defaultFamily: discoveredFamily!,
+					fallbackFamilies: ['monospace', 'Definitely Missing Fallback'],
+				},
+			})
+			await host.start(FontsLazyConsumer.nodeAddress())
+			const { fonts } = host.require(FontsLazyConsumer.nodeAddress())
+			expect(fonts.defaultFont.family).toBe(discoveredFamily)
+			expect(fonts.defaultFont.cssFamily).toContain(`"${discoveredFamily}", monospace`)
+			expect(fonts.defaultFont.cssFamily).not.toContain('Definitely Missing Fallback')
+
+			// Registering a known CJK family dynamically updates cssFamily fallback stack on next read
+			const reg = await fonts.registerFromPath({ path: fontPath!, family: 'Source Han Sans SC' })
+			try {
+				expect(fonts.defaultFont.cssFamily).toContain('"Source Han Sans SC"')
+			} finally {
+				reg.dispose()
+			}
+		},
+	)
 })
 
 function findTestFont(): string | undefined {

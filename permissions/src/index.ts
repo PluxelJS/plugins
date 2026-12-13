@@ -3,7 +3,7 @@ import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { Result } from '@pluxel/core/better-result'
 import { PermissionEngine, PermissionEngineError, type Perm } from '@pluxel/services/permissions'
 import { Sqlite } from '@pluxel/services/sqlite'
-import type { Workbench } from '@pluxel/workbench'
+import type { Workbench, WorkbenchPrincipal } from '@pluxel/workbench'
 import { CandidateDirectory } from './candidates.ts'
 import { PermissionsConfig } from './config.ts'
 import {
@@ -61,6 +61,7 @@ import {
 	integer,
 	InvalidPolicy,
 	isNativeContext,
+	isTextKey,
 	optionalSignal,
 	permissionOwner,
 	rank as rankValue,
@@ -174,23 +175,27 @@ export class PermissionsPlugin extends BasePlugin {
 			decisions,
 			cursorNamespace: crypto.randomUUID(),
 		})
-		const workbenchConfig = this.config.workbench
 		this.ctx.service(WorkbenchRef)?.publish(PermissionsWorkbench, {
 			manager: async ({ principal, signal }) => {
-				const { PermissionsWorkbenchTarget, workbenchAccess } =
-					await import('./workbench-target.ts')
-				return new PermissionsWorkbenchTarget(
-					this,
-					workbenchAccess(principal, workbenchConfig),
-					signal,
-					{
-						available: () => this.candidates.available,
-						search: (query) =>
-							this.candidates.search(query, { principal, signal }, runtime.catalog.scopes),
-					},
-				)
+				const { PermissionsWorkbenchTarget } = await import('./workbench-target.ts')
+				return new PermissionsWorkbenchTarget(this, this.workbenchAccess(principal), signal, {
+					available: () => this.candidates.available,
+					search: (query) =>
+						this.candidates.search(query, { principal, signal }, runtime.catalog.scopes),
+				})
 			},
 		})
+	}
+
+	/** Resolve policy-management access for the authenticated principal supplied by Workbench. */
+	workbenchAccess({ provider, subject }: WorkbenchPrincipal): 'none' | 'read' | 'write' {
+		if (!isTextKey(provider) || !isTextKey(subject)) return 'none'
+		const config = this.config.workbench
+		if (config === undefined) return 'write'
+		const matches = (candidate: Pick<WorkbenchPrincipal, 'provider' | 'subject'>) =>
+			candidate.provider === provider && candidate.subject === subject
+		if (config.writers?.some(matches)) return 'write'
+		return config.readers?.some(matches) ? 'read' : 'none'
 	}
 
 	/** Make subject and/or typed scope candidate sources available to authorized Workbench readers until disposed or the caller stops. */

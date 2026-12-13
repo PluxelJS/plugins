@@ -70,6 +70,8 @@
 		"valibot": "catalog:validation"
 	},
 	"devDependencies": {
+		"@inlang/plugin-m-function-matcher": "catalog:dev",
+		"@inlang/plugin-message-format": "catalog:dev",
 		"@mantine/core": "catalog:frontend",
 		"@pluxel/agent-sdk": "workspace:*",
 		"@pluxel/cli": "workspace:*",

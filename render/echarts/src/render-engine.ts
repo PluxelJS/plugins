@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as echarts from 'echarts'
 import type { EChartsOption, EChartsType, SetOptionOpts } from 'echarts'
-import { EChartsError } from './errors.ts'
+import { assertEChartsVersion, EChartsError } from './errors.ts'
 import type { EChartsTheme } from './index.ts'
 
 const PLATFORM_STATE_KEY = Symbol.for('@pluxel/echarts.render-engine.v3')
@@ -92,21 +92,12 @@ type PlatformState = {
 
 let cachedPlatformState: PlatformState | undefined
 
-export function assertEChartsVersion(): void {
-	if (!echarts.version.startsWith('6.')) {
-		throw new EChartsError(
-			'render_failed',
-			`@pluxel/plugin-echarts requires Apache ECharts 6.x; found ${echarts.version}`,
-		)
-	}
-}
-
 export async function renderECharts(
 	input: RenderEngineInput,
 	canvas: RenderCanvasAdapter,
 	signal: AbortSignal,
 ): Promise<RenderEngineResult> {
-	assertEChartsVersion()
+	assertEChartsVersion(echarts.version)
 	if (signal.aborted) throw abortReason(signal)
 	const platformState = getPlatformState()
 	const renderController = new AbortController()

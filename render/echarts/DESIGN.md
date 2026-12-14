@@ -6,6 +6,8 @@ runtime special case: the plugin declares a typed worker artifact and submits cl
 
 ## Execution boundary
 
+- Plugin startup checks the installed ECharts major version from its package metadata. Only the
+  worker loads ECharts and ZRender, and it checks the actual engine version before rendering.
 - Rendering is worker-only. The whole synchronous path—ECharts layout, text measurement,
   ZRender flush and native encoding—runs off the main event loop. Moving only `encode()` would leave
   most blocking work behind.

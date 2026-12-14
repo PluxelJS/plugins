@@ -7,6 +7,7 @@ import {
 import * as v from 'valibot'
 import { describe, expect, it } from 'vitest'
 import { EChartsConfig } from '../src/config.ts'
+import { assertEChartsVersion } from '../src/errors.ts'
 import {
 	renderECharts,
 	type RenderCanvasAdapter,
@@ -34,6 +35,13 @@ const canvasSnapshot = {
 const workerSignal = new AbortController().signal
 
 describe('ECharts render execution settlement', () => {
+	it('rejects incompatible package or engine versions before rendering', () => {
+		expect(() => assertEChartsVersion('6.1.0')).not.toThrow()
+		expect(() => assertEChartsVersion('5.6.0')).toThrow(
+			expect.objectContaining({ code: 'render_failed', message: expect.stringContaining('5.6.0') }),
+		)
+	})
+
 	it('defaults aggregate decoded images to one maximum Canvas surface', () => {
 		expect(v.parse(EChartsConfig, {}).maxTotalImagePixels).toBe(16_777_216)
 	})

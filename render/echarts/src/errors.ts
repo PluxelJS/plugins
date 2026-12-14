@@ -35,3 +35,12 @@ export class EChartsStoppedError extends EChartsError {
 		super('stopped', message, options)
 	}
 }
+
+export function assertEChartsVersion(version: string): void {
+	if (!version.startsWith('6.')) {
+		throw new EChartsError(
+			'render_failed',
+			`@pluxel/plugin-echarts requires Apache ECharts 6.x; found ${version}`,
+		)
+	}
+}

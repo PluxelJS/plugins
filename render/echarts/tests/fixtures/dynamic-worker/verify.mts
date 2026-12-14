@@ -20,6 +20,11 @@ const server = await createServer({
 		vitePreset({ entry }),
 		{
 			name: 'echarts-dynamic-startup-observer',
+			load(id) {
+				if (/\/node_modules\/(?:echarts|zrender)\/.*\.[cm]?js$/.test(id)) {
+					throw new Error(`Chart runtime loaded in the Host instead of its worker: ${id}`)
+				}
+			},
 			api: {
 				pluxelHost: {
 					attach({ host }) {

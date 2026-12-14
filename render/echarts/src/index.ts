@@ -6,13 +6,15 @@ import { BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core
 import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 
 import type { EChartsOption, SetOptionOpts } from 'echarts'
+import echartsPackage from 'echarts/package.json' with { type: 'json' }
 import { EChartsConfig, type EChartsPluginConfig } from './config.ts'
-import { EChartsError, EChartsStoppedError, type EChartsErrorCode } from './errors.ts'
 import {
 	assertEChartsVersion,
-	type RenderEngineInput,
-	type RenderEngineResult,
-} from './render-engine.ts'
+	EChartsError,
+	EChartsStoppedError,
+	type EChartsErrorCode,
+} from './errors.ts'
+import type { RenderEngineInput, RenderEngineResult } from './render-engine.ts'
 import { assertRenderDataBudget } from './render-input.ts'
 import type { EChartsWorkerInput, EChartsWorkerOutput } from './worker.ts'
 import { EChartsWorkbench } from './workbench.ts'
@@ -150,7 +152,7 @@ export class EChartsPlugin extends BasePlugin {
 	}
 
 	override async init(): Promise<void> {
-		assertEChartsVersion()
+		assertEChartsVersion(echartsPackage.version)
 		if (this.config.defaultDevicePixelRatio > this.config.maxDevicePixelRatio) {
 			throw new EChartsError(
 				'invalid_input',

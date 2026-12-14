@@ -21,7 +21,7 @@ import { handleCookieCommit } from './cookie-commit.ts'
 import { CredentialStore, type LocalAccountRecord } from './credentials.ts'
 import { CredentialProvisioning } from './credential-provisioning.ts'
 import { LoginFailureLimiter } from './login-failures.ts'
-import { OidcClient } from './oidc.ts'
+import type { OidcClient } from './oidc.ts'
 import { verifyPassword } from './password.ts'
 import { SessionStore } from './sessions.ts'
 import { verifyTotp } from './totp.ts'
@@ -94,19 +94,19 @@ export class AuthPlugin extends BasePlugin {
 		const store = new CredentialStore(this.ctx.vault)
 		this.store = store
 		const mode = this.config.mode
-		const [accountState, oidcState] = await Promise.all([
-			mode.type === 'oidc'
-				? Promise.resolve({ account: undefined, invalid: false } as const)
-				: store.loadAccount(),
-			mode.type === 'oidc' && mode.clientKind === 'confidential'
-				? store.loadOidcSecret()
-				: Promise.resolve({ secret: undefined, invalid: false } as const),
-		])
-		this.account = accountState.account
-		this.oidcSecret = oidcState.secret
-		this.accountInvalid = accountState.invalid
-		this.oidcSecretInvalid = oidcState.invalid
-		if (mode.type === 'oidc') this.oidc = new OidcClient(mode, () => this.oidcSecret)
+		if (mode.type === 'oidc') {
+			const { OidcClient } = await import('./oidc.ts')
+			if (mode.clientKind === 'confidential') {
+				const { secret, invalid } = await store.loadOidcSecret()
+				this.oidcSecret = secret
+				this.oidcSecretInvalid = invalid
+			}
+			this.oidc = new OidcClient(mode, () => this.oidcSecret)
+		} else {
+			const { account, invalid } = await store.loadAccount()
+			this.account = account
+			this.accountInvalid = invalid
+		}
 
 		this.active = true
 		this.ctx.effects.defer(

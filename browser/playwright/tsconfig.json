@@ -3,7 +3,6 @@
 	"include": [
 		"src",
 		"tests",
-		"tsdown.config.ts",
 		"vitest.config.ts",
 		"vitest.external.config.ts",
 		"vitest.native.config.ts"

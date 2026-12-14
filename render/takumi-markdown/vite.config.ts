@@ -1,8 +1,9 @@
 import { defineConfig } from 'vite-plus'
+import { pluginPackage } from '../../../packages/rolldown/src/config/index.ts'
 import { repositoryTasks } from '../../../scripts/vite-tasks'
 
 const tasks = repositoryTasks({
-	compile: 'pluxel build',
+	compile: 'vp pack',
 	'check-tests': 'vp test run --config vitest.config.ts',
 	'check-types': 'tsc --noEmit --pretty false',
 })
@@ -16,5 +17,11 @@ for (const name of ['compile', 'check-tests', 'check-types'] as const) {
 }
 
 export default defineConfig({
+	pack: {
+		tsconfig: './tsconfig.build.json',
+		dts: true,
+		entry: { index: 'src/index.ts' },
+		plugins: [pluginPackage()],
+	},
 	run: { tasks },
 })

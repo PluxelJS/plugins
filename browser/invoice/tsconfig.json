@@ -4,7 +4,6 @@
 		"src",
 		"tests",
 		"examples",
-		"tsdown.config.ts",
 		"vitest.browser.config.ts",
 		"vitest.config.ts",
 		"vitest.live.config.ts"

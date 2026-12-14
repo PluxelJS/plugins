@@ -5,7 +5,6 @@
 		"tests",
 		"bench/**/*.ts",
 		"drizzle.config.ts",
-		"tsdown.config.ts",
 		"vitest.bench.config.ts",
 		"vitest.config.ts"
 	],

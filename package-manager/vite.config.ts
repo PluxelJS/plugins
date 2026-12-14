@@ -1,10 +1,21 @@
 import { defineConfig } from 'vite-plus'
+import { pluginPackage } from '../../packages/rolldown/src/config/index.ts'
 import { repositoryTasks } from '../../scripts/vite-tasks'
 
 export default defineConfig({
+	pack: {
+		tsconfig: './tsconfig.build.json',
+		dts: true,
+		entry: {
+			index: 'src/index.ts',
+			workbench: 'src/workbench.ts',
+			marketplace: 'src/marketplace.tsx',
+		},
+		plugins: [pluginPackage()],
+	},
 	run: {
 		tasks: repositoryTasks({
-			compile: 'pluxel build',
+			compile: 'vp pack',
 			'check-tests': {
 				command: 'vp test run --config vitest.config.ts',
 				cache: false,

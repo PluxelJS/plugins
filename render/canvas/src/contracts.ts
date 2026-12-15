@@ -12,8 +12,8 @@ export type SvgCanvasOptions = Readonly<{
 
 export type DecodeImageOptions = Readonly<{
 	/**
-	 * Stops waiting for the native decode. The current upstream decoder cannot cancel work already
-	 * submitted to native code, so a late result is discarded.
+	 * Cancels queued work. After native submission, decodeImage() stops waiting immediately.
+	 * decodeImageInto() waits for the decoder to release the caller's placeholder before rejecting.
 	 */
 	signal?: AbortSignal
 	/**
@@ -153,7 +153,8 @@ export interface CanvasWorkerAdapter {
 	createImage(): Image
 	/**
 	 * Decodes bounded bytes exactly once into a trusted placeholder and returns that same image.
-	 * The caller must not reuse or mutate the placeholder until the Promise settles.
+	 * The caller must not reuse or mutate the placeholder until the Promise settles. Cancellation
+	 * after native submission rejects only once the decoder has released the placeholder.
 	 */
 	decodeImageInto(image: Image, data: Uint8Array, options?: DecodeImageOptions): Promise<Image>
 	/** Decodes borrowed bytes by default; `dataOwnership: 'owned'` explicitly trades ownership for zero-copy input. */

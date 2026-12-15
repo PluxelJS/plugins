@@ -73,9 +73,9 @@ zero-copy Buffer view after transport instead of being copied a second time.
 
 Each job owns its Canvas worker adapter. The engine awaits each batch of image decodes before flushing
 again. If a chart or image fails, a render-local controller cancels the remaining image tasks. Late
-decodes skip pixel accounting and ZRender callbacks. The engine waits for these tasks to settle before
-disposing the chart. Cancellation can settle a decode promise while its native work continues, so the
-handler also awaits `canvas.close()` to drain native work before returning.
+decodes skip pixel accounting and ZRender callbacks. Once the native decoder owns a placeholder,
+`decodeImageInto()` waits for its release even on cancellation. The engine waits for these tasks before
+disposing the chart, then the handler awaits `canvas.close()` to close the job's adapter.
 
 Named themes are caller-owned frozen JSON snapshots and are passed directly to `echarts.init()`;
 their clone checks bytes, value count, depth and accessors before allocation can grow without bound.

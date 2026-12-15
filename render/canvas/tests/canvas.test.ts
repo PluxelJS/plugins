@@ -2,8 +2,8 @@ import { type PluginConstructor, BasePlugin, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
 import { createTestHost, type TestHost, type PluginTestRawConfig } from '@pluxel/test'
 import * as v from 'valibot'
-import { describe, expect, it } from 'vitest'
-import { GlobalFonts } from '@napi-rs/canvas'
+import { describe, expect, it, vi } from 'vitest'
+import { GlobalFonts, Image } from '@napi-rs/canvas'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { CanvasConfig, CanvasError, CanvasPlugin } from '../src/index.ts'
 import { createCanvasWorkerAdapter } from '../src/worker.ts'
@@ -156,6 +156,56 @@ describe('CanvasPlugin', () => {
 			expect(() => workerCanvas.createCanvas(1, 1)).toThrowError(
 				expect.objectContaining({ code: 'stopped' }),
 			)
+		}
+	})
+
+	it('returns a cancelled placeholder only after native callbacks release it', async () => {
+		await using host = await createTestHost()
+		await startCanvasFixture(host, [FontsPlugin, CanvasPlugin, CanvasTestConsumer])
+		const canvas = host.require(CanvasTestConsumer.nodeAddress()).canvas
+		const adapter = createCanvasWorkerAdapter({
+			...canvas.workerSnapshot,
+			decodeLimits: { maxConcurrent: 2, maxQueued: 1 },
+		})
+		const bytes = await adapter.createCanvas(24, 12).encode('png')
+		const target = adapter.createImage()
+		const bothStarted = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const decode = Image.prototype.decode
+		let started = 0
+		using _blocked = vi.spyOn(Image.prototype, 'decode').mockImplementation(async function (
+			this: Image,
+		) {
+			if (++started === 2) bothStarted.resolve()
+			await release.promise
+			await decode.call(this)
+		})
+		const controller = new AbortController()
+		const reason = new Error('render cancelled')
+		const ordinary = adapter.decodeImage(bytes, { signal: controller.signal })
+		const into = adapter.decodeImageInto(target, bytes, { signal: controller.signal })
+		const onOrdinary = vi.fn()
+		const onInto = vi.fn()
+		void ordinary.then(onOrdinary, onOrdinary)
+		void into.then(onInto, onInto)
+		try {
+			await bothStarted.promise
+			const queued = adapter.decodeImageInto(adapter.createImage(), bytes, {
+				signal: controller.signal,
+			})
+			controller.abort(reason)
+			await expect(queued).rejects.toBe(reason)
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			expect(onOrdinary).toHaveBeenCalledWith(reason)
+			expect(onInto).not.toHaveBeenCalled()
+			release.resolve()
+			await expect(into).rejects.toBe(reason)
+			expect(target.onload).toBeUndefined()
+			expect(target.onerror).toBeUndefined()
+			await expect(adapter.decodeImageInto(target, bytes)).resolves.toBe(target)
+		} finally {
+			release.resolve()
+			await adapter.close()
 		}
 	})
 

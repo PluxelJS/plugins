@@ -61,9 +61,7 @@ export function InstalledPackages({
 	const matches = (name: string, version?: string | null) => {
 		const plugins = hasUsage ? usageByName.get(name)?.plugins : undefined
 		return (
-			(!runningOnly ||
-				!hasUsage ||
-				plugins?.some((plugin) => plugin.lifecycleState === 'running')) &&
+			(!runningOnly || !hasUsage || plugins?.some((plugin) => plugin.running)) &&
 			(name.toLowerCase().includes(needle) ||
 				version?.toLowerCase().includes(needle) ||
 				plugins?.some((plugin) => plugin.label.toLowerCase().includes(needle)))
@@ -332,12 +330,8 @@ function PluginNodes({
 			) : (
 				<Text size="xs">{plugin.label}</Text>
 			)}
-			<Text size="xs" c={plugin.lifecycleState === 'running' ? 'teal' : 'dimmed'}>
-				{plugin.lifecycleState === 'running' ? 'Running' : 'Stopped'}
-				{plugin.availability === 'unavailable' ? ' · Unavailable' : ''}
-				{plugin.lifecycleState === 'running' && plugin.activationReason === 'dependency'
-					? ' · Dependency'
-					: ''}
+			<Text size="xs" c={plugin.running ? 'teal' : 'dimmed'}>
+				{plugin.status}
 			</Text>
 		</Group>
 	))
@@ -346,7 +340,7 @@ function PluginNodes({
 		<details>
 			<Text component="summary" size="xs" style={{ cursor: 'pointer' }}>
 				{usage.plugins.length} plugin nodes ·{' '}
-				{usage.plugins.filter((plugin) => plugin.lifecycleState === 'running').length} running
+				{usage.plugins.filter((plugin) => plugin.running).length} running
 			</Text>
 			<Stack gap={3} mt={4}>
 				{items}
@@ -387,9 +381,7 @@ function RemovalReview({
 				<Box component="ul" pl="md" my={0}>
 					{review.packages.map((pkg) => {
 						const running =
-							usageByName
-								?.get(pkg.name)
-								?.plugins.filter((plugin) => plugin.lifecycleState === 'running').length ?? 0
+							usageByName?.get(pkg.name)?.plugins.filter((plugin) => plugin.running).length ?? 0
 						return (
 							<li key={pkg.name}>
 								<Group gap="xs">

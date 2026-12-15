@@ -35,6 +35,7 @@ it('uses declared package identities and observed lifecycles, including subpaths
 				label: { text: 'Renderer fork' },
 				route: 'pkg/renderer/extra/fork',
 				lifecycleState: 'stopped',
+				availability: 'unavailable',
 			},
 			from({ kind: 'source-entry', sourceSpace: 'app', path: 'renderer' }),
 		],
@@ -46,8 +47,8 @@ it('uses declared package identities and observed lifecycles, including subpaths
 		{
 			name: 'renderer',
 			plugins: [
-				{ route: hostPlugin.route, lifecycleState: 'running' },
-				{ route: 'pkg/renderer/extra/fork', lifecycleState: 'stopped' },
+				{ route: hostPlugin.route, running: true, status: 'Running · Dependency' },
+				{ route: 'pkg/renderer/extra/fork', running: false, status: 'Stopped · Unavailable' },
 			],
 		},
 	])
@@ -82,7 +83,13 @@ function button(name: string) {
 }
 
 it('reviews only selected managed versions, rejects stale review, and opens native status for app plugins', async () => {
-	const plugin = { ...hostPlugin, label: 'Renderer' }
+	const plugin = {
+		address: hostPlugin.address,
+		route: hostPlugin.route,
+		label: 'Renderer',
+		running: true,
+		status: 'Running · Dependency',
+	}
 	const props: ComponentProps<typeof InstalledPackages> = {
 		onInspect: vi.fn(),
 		snapshot: {
@@ -128,7 +135,7 @@ it('reviews only selected managed versions, rejects stale review, and opens nati
 		expect(props.onInspect).toHaveBeenCalledWith({ source, path: [name] }, trigger)
 	}
 	const host = element.querySelector('section[aria-label="Application packages"]')!
-	expect(host.textContent).toContain('Running')
+	expect(host.textContent).toContain('Running · Dependency')
 	expect(host.querySelector('input[type="checkbox"]')).toBeNull()
 	expect(host.querySelector('button[aria-label^="Uninstall "]')).toBeNull()
 	const uninstall = element.querySelector<HTMLButtonElement>('[aria-label="Uninstall beta"]')!

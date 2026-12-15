@@ -11,7 +11,9 @@
 5. 常驻基础组 `BASE_ROLE_ID = 1` 裁决。
 6. 动作的 `defaultEffect` 决定未表态的位。
 
-组继承采用静态全局 DAG（`permission_role_parents`），写入时执行全图无环检测，快照发布时预计算每个角色的传递祖先 `roleAncestors`。在 [`compiler.ts`](src/compiler.ts) 构建主体的 `MembershipIndex` 时，每条直接成员绑定 `{ roleId, selector, expiresAt }` 静态展平为 `[roleId, ...ancestors]`，共享同一 `selector` 与 `expiresAt`，并复用同角色取最晚有效期的去重逻辑。`RoleMembership` 结构、`evaluateHot`、`canFromRoles`、`bindPolicy` 和 `AccessView` 热路径核心循环零额外开销。`referencedRoleIds` 自动包含祖先角色，因此修改角色继承关系或删除角色时仅精准驱逐受影响的缓存主体。
+组继承采用静态全局 DAG（`permission_role_parents`）。启动与恢复时从权威记录计算传递祖先 `roleAncestors`，遇到继承环或缺失的父角色即拒绝加载。变更继承边或删除角色时，提交前用同一次遍历检查环并计算新索引。成环错误指向新增环路边的 `changes[i].parents`。
+
+[编译器](src/compiler.ts)构建主体的 `MembershipIndex` 时，将每条直接成员绑定展开到该角色和所有祖先，沿用原选择器与有效期。裁决直接查询展开后的索引。`referencedRoleIds` 同时记录直接角色和祖先，供缓存失效时使用。
 
 官方实例保存 `slot.provide(runtime)` 返回的 `PermissionEngine.Decisions`，用它实现管理方的 `can(address, context)` 与 `access(context)`。该入口绑定本代引擎，Host 把 `{ definition, action }` 解析到已提交目录。有效视图对离线地址判为 `false`，请求取消传播原始原因，策略、目录、运行代或有效期失效后的视图判定抛 `stale_view`。预演放行当前有效动作，管理方通过插件的 `explain` 取得真实策略原因。
 
@@ -52,7 +54,9 @@ Owner 以全局永久、单键永久、带锚点的复合或临时记录、全�
 
 持久化和管理面共用 `PermissionScopeSelectorDto` 对象数组。键及候选文本分别按字典序排列并去重。空数组用空摘要，其他 Selector 对规范 JSON 的 UTF-8 字节做同步 SHA-256。整数和大整数经 codec 编码为文本。权威表保存动作与范围名称，运行期 ordinal 随节点构建。
 
-写入先在串行队列检查预期版本；调用方传入的 `signal` 在排队等待期间可立即取消并跳过数据库批次，批次一旦开始则等待提交完成以保留真实回执。D1 每条语句保留 100 参数内的余量，一个编辑用单次原子批次提交。每条写语句，包括末尾递增 revision，均匹配当前 revision 与 writer epoch。提交确认后同步发布版本及 Owner 失效，角色重命名、改备注和改等级仅替换角色快照。无变化批次沿用原版本。角色删除与继承变更按 `referencedRoleIds` 精准驱逐受影响主体与角色缓存。
+写入先在串行队列检查预期版本。调用方传入的 `signal` 在排队等待期间可立即取消并跳过数据库批次，批次一旦开始则等待提交完成以保留真实回执。D1 每条语句保留 100 参数内的余量，一个编辑用单次原子批次提交。每条写语句，包括末尾递增 revision，均匹配当前 revision 与 writer epoch。
+
+授权和成员编辑复用已发布的角色表和祖先索引。角色变更按需浅拷贝角色表，只替换有改动的不可变条目。重命名、改备注和改等级沿用祖先索引。提交确认后同步发布版本、角色表和祖先索引，驱逐变动的 Owner，并按 `referencedRoleIds` 一次清除受角色删除或继承变更影响的主体缓存。无变化批次沿用原版本。
 
 写入期间，已足以裁决的缓存来源可同步读取稳定版本。需要碰库的读取等待栅栏，醒来重新绑定。冷读按 Owner、policy revision、catalog revision 和 write sequence 合并，并在发布缓存前再次核对。每节点最多 32 个并发持久化读取，读队列、共享装载订阅者和栅栏合计 1,024 个等待位置，写队列 128。取消会释放当前调用的等待，其他订阅者可继续共享冷加载。
 

@@ -31,7 +31,13 @@ import {
 	type StoredRole,
 	type StoredScope,
 } from './policy-store.ts'
-import { publicRole, type PolicySnapshot } from './runtime.ts'
+import {
+	computeRoleAncestors,
+	publicRole,
+	type ParentEdit,
+	type PolicySnapshot,
+	type RoleState,
+} from './runtime.ts'
 import { encodeStoredSelector } from './scope.ts'
 import { sha256 } from './sha256.ts'
 
@@ -44,18 +50,15 @@ export function policyField<T>(field: string, normalize: () => T): T {
 	}
 }
 
-export function checkedRank(value: number | null, field = 'rank'): number | null {
+function checkedRank(value: number | null, field: string): number | null {
 	if (value === null) return null
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
 		throw new InvalidPolicy(field, 'Rank must be null or a nonnegative safe integer')
 	return value === 0 ? 0 : value
 }
 
-export function checkedDescription(
-	value: string | null | undefined,
-	field = 'description',
-): string | null | undefined {
-	if (value === undefined || value === null) return value
+function checkedDescription(value: string | null, field: string): string | null {
+	if (value === null) return null
 	return policyField(field, () => textKey(value, 'description'))
 }
 
@@ -125,7 +128,8 @@ function membershipKey(
 	}
 }
 
-export type NormalizedChange =
+type NormalizedChange =
+	| Exclude<StoredChange, { kind: 'set-grant' | 'set-membership' }>
 	| {
 			readonly kind: 'set-grant'
 			readonly owner: PermissionChangeOwner
@@ -137,32 +141,12 @@ export type NormalizedChange =
 			readonly allowInactive: boolean
 	  }
 	| {
-			readonly kind: 'update-grant'
-			readonly grantId: number
-			readonly definitionKey?: string
-			readonly pattern?: string
-			readonly scope?: StoredScope
-			readonly effect?: Perm.ActionEffect
-			readonly expiresAt?: number | null
-			readonly allowInactive: boolean
-	  }
-	| { readonly kind: 'revoke-grant'; readonly grantId: number }
-	| { readonly kind: 'revoke-grant-by-key'; readonly row: ReturnType<typeof grantKey> }
-	| {
 			readonly kind: 'set-membership'
 			readonly subjectKey: string
 			readonly role: PermissionRoleRef
 			readonly scope: StoredScope
 			readonly expiresAt: number | null
 	  }
-	| {
-			readonly kind: 'update-membership'
-			readonly membershipId: number
-			readonly scope?: StoredScope
-			readonly expiresAt?: number | null
-	  }
-	| { readonly kind: 'revoke-membership'; readonly membershipId: number }
-	| { readonly kind: 'revoke-membership-by-key'; readonly row: ReturnType<typeof membershipKey> }
 	| {
 			readonly kind: 'create-role'
 			readonly ref?: string
@@ -307,7 +291,7 @@ export function normalizeChange(
 					: {}),
 				name: policyField(`${field}.name`, () => textKey(change.name, 'name')),
 				rank: checkedRank(change.rank ?? null, `${field}.rank`),
-				description: checkedDescription(change.description ?? null, `${field}.description`) ?? null,
+				description: checkedDescription(change.description ?? null, `${field}.description`),
 				...(change.parents !== undefined
 					? { parents: normalizeRoleRefList(change.parents, `${field}.parents`) }
 					: {}),
@@ -322,7 +306,7 @@ export function normalizeChange(
 					: {}),
 				...(change.rank !== undefined ? { rank: checkedRank(change.rank, `${field}.rank`) } : {}),
 				...(change.description !== undefined
-					? { description: checkedDescription(change.description, `${field}.description`) ?? null }
+					? { description: checkedDescription(change.description, `${field}.description`) }
 					: {}),
 			}
 		case 'delete-role': {
@@ -366,7 +350,7 @@ function assertFutureExpiry(expiresAt: number | null, now: number, field: string
 	}
 }
 
-export function assertPatternActive(
+function assertPatternActive(
 	catalog: PermissionCatalog,
 	definition: string,
 	pattern: string,
@@ -382,21 +366,11 @@ export function assertPatternActive(
 	}
 }
 
-function sameNumberList(left: readonly number[], right: readonly number[]): boolean {
-	if (left.length !== right.length) return false
-	for (let index = 0; index < left.length; index++) {
-		if (left[index] !== right[index]) return false
-	}
-	return true
-}
-
-export interface ResolvedBatch {
+interface ResolvedBatch {
 	readonly batch: StoredBatch
-	readonly nextRoles: ReadonlyMap<number, PermissionRole> | undefined
-	readonly nextRoleId: number
+	readonly roleState: RoleState
 	readonly createdRoles: Readonly<Record<string, number>> | undefined
-	readonly deletedRoles: ReadonlySet<number>
-	readonly changedParentRoles: ReadonlySet<number>
+	readonly changedRoles: ReadonlySet<number>
 }
 
 export function resolveChanges(
@@ -407,7 +381,12 @@ export function resolveChanges(
 ): ResolvedBatch {
 	catalog.refresh()
 
-	// 1. Allocate deterministic IDs for create-role operations.
+	// Share all untouched roles with the published snapshot. Grant-only writes never copy the map.
+	let draft: Map<number, PermissionRole> | undefined
+	const editRoles = () => (draft ??= new Map(snapshot.roles))
+
+	// Allocate every ID before resolving references, including forward references.
+	const roleInserts: StoredRole[] = []
 	let nextRoleId = snapshot.nextRoleId
 	const createdRefs = new Map<string, number>()
 	const createdByIndex = new Map<number, number>()
@@ -417,12 +396,20 @@ export function resolveChanges(
 		if (change.ref !== undefined && createdRefs.has(change.ref)) {
 			throw new InvalidPolicy(`${field}.ref`, `Duplicate new-role ref: ${change.ref}`)
 		}
-		if (!Number.isSafeInteger(nextRoleId) || nextRoleId > Number.MAX_SAFE_INTEGER) {
+		if (!Number.isSafeInteger(nextRoleId)) {
 			throw new InvalidPolicy(field, 'Role ID space exhausted')
 		}
 		const id = nextRoleId++
 		if (change.ref !== undefined) createdRefs.set(change.ref, id)
 		createdByIndex.set(index, id)
+		const row = {
+			roleId: id,
+			name: change.name,
+			rank: change.rank,
+			description: change.description,
+		}
+		roleInserts.push(row)
+		editRoles().set(id, publicRole(row))
 	}
 
 	const resolveRef = (ref: PermissionRoleRef, field: string): number => {
@@ -434,44 +421,9 @@ export function resolveChanges(
 		return allocated
 	}
 
-	// 2. Construct working role table.
-	type WorkingRole = {
-		roleId: number
-		name: string
-		rank: number | null
-		description: string | null
-		parentIds: number[]
-		isBase: boolean
-	}
-	const working = new Map<number, WorkingRole>()
-	for (const [id, role] of snapshot.roles) {
-		working.set(id, {
-			roleId: role.roleId,
-			name: role.name,
-			rank: role.rank,
-			description: role.description,
-			parentIds: [...role.parentIds],
-			isBase: role.isBase,
-		})
-	}
-	const roleInserts: StoredRole[] = []
-	for (const [index, change] of changes.entries()) {
-		if (change.kind !== 'create-role') continue
-		const id = createdByIndex.get(index)!
-		const row: StoredRole = {
-			roleId: id,
-			name: change.name,
-			rank: change.rank,
-			description: change.description,
-		}
-		roleInserts.push(row)
-		working.set(id, { ...row, parentIds: [], isBase: false })
-	}
-
-	// 3. Apply update-role and delete-role.
 	const updatedRoles = new Set<number>()
 	const deletedRolesSeen = new Set<number>()
-	const actuallyDeletedRoles = new Set<number>()
+	const roleDeletes: number[] = []
 	const roleUpdates: StoredRole[] = []
 
 	for (const [index, change] of changes.entries()) {
@@ -488,8 +440,7 @@ export function resolveChanges(
 				throw new InvalidPolicy(field, 'The same role is updated more than once')
 			}
 			updatedRoles.add(id)
-			const existing = snapshot.roles.get(id)
-			if (!existing) throw new InvalidPolicy(`${field}.roleId`, 'Permission role does not exist')
+			const existing = requireRole(snapshot, id, `${field}.roleId`)
 			const nextRank = change.rank === undefined ? existing.rank : change.rank
 			if (existing.isBase && nextRank !== null) {
 				throw new InvalidPolicy(`${field}.rank`, 'Base role rank must be null')
@@ -497,26 +448,17 @@ export function resolveChanges(
 			const nextName = change.name ?? existing.name
 			const nextDescription =
 				change.description === undefined ? existing.description : change.description
-			const entry = working.get(id)!
-			entry.name = nextName
-			entry.rank = nextRank
-			entry.description = nextDescription
 			if (
 				nextName !== existing.name ||
 				nextRank !== existing.rank ||
 				nextDescription !== existing.description
 			) {
-				roleUpdates.push({
-					roleId: id,
-					name: nextName,
-					rank: nextRank,
-					description: nextDescription,
-				})
+				const row = { roleId: id, name: nextName, rank: nextRank, description: nextDescription }
+				roleUpdates.push(row)
+				editRoles().set(id, publicRole(row, existing.parentIds))
 			}
 		} else if (change.kind === 'delete-role') {
 			const id = change.roleId
-			if (id === BASE_ROLE_ID)
-				throw new InvalidPolicy(`${field}.roleId`, 'Base role cannot be deleted')
 			if (updatedRoles.has(id)) {
 				throw new InvalidPolicy(
 					`${field}.roleId`,
@@ -528,36 +470,41 @@ export function resolveChanges(
 			}
 			deletedRolesSeen.add(id)
 			if (snapshot.roles.has(id)) {
-				actuallyDeletedRoles.add(id)
-				working.delete(id)
+				roleDeletes.push(id)
+				editRoles().delete(id)
 			}
 		}
 	}
 
-	// Mirror SQLite ON DELETE CASCADE on remaining roles' parentIds before applying explicit parent edits.
-	const preCascadeParents = new Map<number, number[]>()
-	for (const [id, entry] of working) {
-		if (actuallyDeletedRoles.size > 0 && entry.parentIds.length > 0) {
-			entry.parentIds = entry.parentIds.filter((pid) => !actuallyDeletedRoles.has(pid))
+	// Mirror SQLite ON DELETE CASCADE before comparing explicit edits to remaining edges.
+	const changedRoles = new Set(roleDeletes)
+	if (roleDeletes.length > 0) {
+		const surviving = editRoles()
+		for (const [id, role] of surviving) {
+			if (!role.parentIds.some((parent) => deletedRolesSeen.has(parent))) continue
+			const remaining = role.parentIds.filter((parent) => !deletedRolesSeen.has(parent))
+			surviving.set(id, publicRole(role, remaining))
+			changedRoles.add(id)
 		}
-		preCascadeParents.set(id, [...entry.parentIds])
 	}
 
-	// 4. Apply parents from create-role and set-role-parents.
-	const parentsSet = new Set<number>()
-	const parentEditIndex = new Map<number, number>()
-
-	const applyParents = (
-		targetId: number,
-		parents: readonly PermissionRoleRef[],
-		field: string,
-		roleField: string,
-		index: number,
-	) => {
+	const parentDeletes: number[] = []
+	const parentInserts: { childRoleId: number; parentRoleId: number }[] = []
+	const parentEdits = new Map<number, ParentEdit>()
+	for (const [index, change] of changes.entries()) {
+		if (change.kind !== 'create-role' && change.kind !== 'set-role-parents') continue
+		if (change.parents === undefined) continue
+		const field = `changes[${index}]`
+		const roleField = change.kind === 'create-role' ? field : `${field}.role`
+		const targetId =
+			change.kind === 'create-role'
+				? createdByIndex.get(index)!
+				: resolveRef(change.role, roleField)
 		if (targetId === BASE_ROLE_ID) {
 			throw new InvalidPolicy(roleField, 'Base role cannot inherit from other roles')
 		}
-		if (!working.has(targetId)) {
+		const target = (draft ?? snapshot.roles).get(targetId)
+		if (!target) {
 			throw new InvalidPolicy(
 				roleField,
 				deletedRolesSeen.has(targetId)
@@ -565,13 +512,12 @@ export function resolveChanges(
 					: 'Permission role does not exist',
 			)
 		}
-		if (parentsSet.has(targetId)) {
+		if (parentEdits.has(targetId)) {
 			throw new InvalidPolicy(field, 'Parents for the same role are specified more than once')
 		}
-		parentsSet.add(targetId)
-		parentEditIndex.set(targetId, index)
+		parentEdits.set(targetId, { index, previous: target.parentIds })
 		const resolved = new Set<number>()
-		for (const [pIndex, ref] of parents.entries()) {
+		for (const [pIndex, ref] of change.parents.entries()) {
 			const pField = `${field}.parents[${pIndex}]`
 			const parentId = resolveRef(ref, pField)
 			if (parentId === BASE_ROLE_ID) {
@@ -580,7 +526,7 @@ export function resolveChanges(
 			if (parentId === targetId) {
 				throw new InvalidPolicy(pField, 'A role cannot inherit from itself')
 			}
-			if (!working.has(parentId)) {
+			if (!(draft ?? snapshot.roles).has(parentId)) {
 				throw new InvalidPolicy(
 					pField,
 					deletedRolesSeen.has(parentId)
@@ -590,71 +536,27 @@ export function resolveChanges(
 			}
 			resolved.add(parentId)
 		}
-		working.get(targetId)!.parentIds = [...resolved].sort((a, b) => a - b)
-	}
-
-	for (const [index, change] of changes.entries()) {
-		const field = `changes[${index}]`
-		if (change.kind === 'create-role' && change.parents !== undefined) {
-			applyParents(createdByIndex.get(index)!, change.parents, field, field, index)
-		} else if (change.kind === 'set-role-parents') {
-			const targetId = resolveRef(change.role, `${field}.role`)
-			applyParents(targetId, change.parents, field, `${field}.role`, index)
+		if (
+			target.parentIds.length === resolved.size &&
+			target.parentIds.every((id) => resolved.has(id))
+		)
+			continue
+		const next = publicRole(target, [...resolved])
+		editRoles().set(targetId, next)
+		if (snapshot.roles.has(targetId)) changedRoles.add(targetId)
+		if (target.parentIds.length > 0) parentDeletes.push(targetId)
+		for (const parentRoleId of next.parentIds) {
+			parentInserts.push({ childRoleId: targetId, parentRoleId })
 		}
 	}
 
-	// 5. Full DAG cycle check on the resulting role graph.
-	const color = new Map<number, 0 | 1 | 2>()
-	const stack: number[] = []
-	const dfs = (nodeId: number) => {
-		color.set(nodeId, 1)
-		stack.push(nodeId)
-		const entry = working.get(nodeId)
-		if (entry) {
-			for (const parentId of entry.parentIds) {
-				const state = color.get(parentId) ?? 0
-				if (state === 1) {
-					const cycleStart = stack.indexOf(parentId)
-					const cycleNodes = stack.slice(cycleStart)
-					const culprit = cycleNodes.find((id) => parentEditIndex.has(id))
-					const editIdx = culprit !== undefined ? parentEditIndex.get(culprit)! : 0
-					throw new InvalidPolicy(`changes[${editIdx}].parents`, 'Role inheritance cycle detected')
-				}
-				if (state === 0) dfs(parentId)
-			}
-		}
-		stack.pop()
-		color.set(nodeId, 2)
-	}
-	for (const id of working.keys()) {
-		if ((color.get(id) ?? 0) === 0) dfs(id)
-	}
+	// Validate the graph and prepare its ancestor index before committing any changes.
+	const roles = draft ?? snapshot.roles
+	const roleAncestors =
+		roleDeletes.length > 0 || parentDeletes.length > 0 || parentInserts.length > 0
+			? computeRoleAncestors(roles, parentEdits)
+			: snapshot.roleAncestors
 
-	// 6. Compute minimal parent SQL operations and cache invalidation set.
-	const parentDeletes: number[] = []
-	const parentInserts: { readonly childRoleId: number; readonly parentRoleId: number }[] = []
-	const changedParentRoles = new Set<number>()
-
-	for (const id of parentsSet) {
-		const entry = working.get(id)!
-		const before = preCascadeParents.get(id) ?? []
-		const isNew = !snapshot.roles.has(id)
-		if (!sameNumberList(before, entry.parentIds)) {
-			if (!isNew && before.length > 0) parentDeletes.push(id)
-			for (const parentRoleId of entry.parentIds) {
-				parentInserts.push({ childRoleId: id, parentRoleId })
-			}
-		}
-	}
-
-	for (const [id, entry] of working) {
-		const prior = snapshot.roles.get(id)
-		if (prior && !sameNumberList(prior.parentIds, entry.parentIds)) {
-			changedParentRoles.add(id)
-		}
-	}
-
-	// 7. Resolve and validate grant and membership changes against working roles.
 	const storedChanges: StoredChange[] = []
 	for (const [index, change] of changes.entries()) {
 		const field = `changes[${index}]`
@@ -667,7 +569,7 @@ export function resolveChanges(
 								roleId: resolveRef(change.owner, `${field}.owner.ref`),
 							} as const)
 						: change.owner
-				if (owner.kind === 'role' && !working.has(owner.roleId)) {
+				if (owner.kind === 'role' && !roles.has(owner.roleId)) {
 					throw new InvalidPolicy(
 						`${field}.owner.roleId`,
 						deletedRolesSeen.has(owner.roleId)
@@ -693,34 +595,11 @@ export function resolveChanges(
 				})
 				break
 			}
-			case 'update-grant': {
-				if (change.expiresAt !== undefined) {
-					assertFutureExpiry(change.expiresAt, now, `${field}.expiresAt`)
-				}
-				storedChanges.push({
-					kind: 'update-grant',
-					index,
-					grantId: change.grantId,
-					allowInactive: change.allowInactive,
-					...(change.definitionKey !== undefined ? { definitionKey: change.definitionKey } : {}),
-					...(change.pattern !== undefined ? { pattern: change.pattern } : {}),
-					...(change.scope !== undefined ? { scope: change.scope } : {}),
-					...(change.effect !== undefined ? { effect: change.effect } : {}),
-					...(change.expiresAt !== undefined ? { expiresAt: change.expiresAt } : {}),
-				})
-				break
-			}
-			case 'revoke-grant':
-				storedChanges.push({ kind: 'revoke-grant', index, grantId: change.grantId })
-				break
-			case 'revoke-grant-by-key':
-				storedChanges.push({ kind: 'revoke-grant-by-key', index, row: change.row })
-				break
 			case 'set-membership': {
 				const roleField = change.role.kind === 'role' ? `${field}.role.roleId` : `${field}.role.ref`
 				const resolvedRoleId = resolveRef(change.role, roleField)
 				requireExplicitRole(resolvedRoleId, roleField)
-				if (!working.has(resolvedRoleId)) {
+				if (!roles.has(resolvedRoleId)) {
 					throw new InvalidPolicy(
 						roleField,
 						deletedRolesSeen.has(resolvedRoleId)
@@ -741,29 +620,19 @@ export function resolveChanges(
 				})
 				break
 			}
-			case 'update-membership': {
-				if (change.expiresAt !== undefined) {
+			case 'update-grant':
+			case 'update-membership':
+				if (change.expiresAt !== undefined)
 					assertFutureExpiry(change.expiresAt, now, `${field}.expiresAt`)
-				}
-				storedChanges.push({
-					kind: 'update-membership',
-					index,
-					membershipId: change.membershipId,
-					...(change.scope !== undefined ? { scope: change.scope } : {}),
-					...(change.expiresAt !== undefined ? { expiresAt: change.expiresAt } : {}),
-				})
+				storedChanges.push({ ...change, index })
 				break
-			}
+			case 'revoke-grant':
+			case 'revoke-grant-by-key':
 			case 'revoke-membership':
-				storedChanges.push({
-					kind: 'revoke-membership',
-					index,
-					membershipId: change.membershipId,
-				})
-				break
 			case 'revoke-membership-by-key':
-				requireExplicitRole(change.row.roleId, `${field}.roleId`)
-				storedChanges.push({ kind: 'revoke-membership-by-key', index, row: change.row })
+				if (change.kind === 'revoke-membership-by-key')
+					requireExplicitRole(change.row.roleId, `${field}.roleId`)
+				storedChanges.push({ ...change, index })
 				break
 			case 'create-role':
 			case 'update-role':
@@ -773,33 +642,6 @@ export function resolveChanges(
 		}
 	}
 
-	const rolesModified =
-		roleInserts.length > 0 ||
-		roleUpdates.length > 0 ||
-		actuallyDeletedRoles.size > 0 ||
-		parentDeletes.length > 0 ||
-		parentInserts.length > 0
-
-	let nextRoles: ReadonlyMap<number, PermissionRole> | undefined
-	if (rolesModified) {
-		const built = new Map<number, PermissionRole>()
-		for (const [id, entry] of working) {
-			built.set(
-				id,
-				publicRole(
-					{
-						roleId: entry.roleId,
-						name: entry.name,
-						rank: entry.rank,
-						description: entry.description,
-					},
-					entry.parentIds,
-				),
-			)
-		}
-		nextRoles = built
-	}
-
 	const createdRoles =
 		createdRefs.size > 0 ? Object.freeze(Object.fromEntries(createdRefs)) : undefined
 
@@ -807,18 +649,15 @@ export function resolveChanges(
 		batch: {
 			roleInserts,
 			roleUpdates,
-			roleDeletes: [...actuallyDeletedRoles],
+			roleDeletes,
 			parentDeletes,
 			parentInserts,
 			changes: storedChanges,
-			allocatedRoles: roleInserts.length,
 			validatePattern: (definition, pattern, field) =>
 				assertPatternActive(catalog, definition, pattern, field),
 		},
-		nextRoles,
-		nextRoleId,
+		roleState: { roles, roleAncestors, nextRoleId },
 		createdRoles,
-		deletedRoles: actuallyDeletedRoles,
-		changedParentRoles,
+		changedRoles,
 	}
 }

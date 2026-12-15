@@ -158,23 +158,15 @@ export class OwnerCache {
 		this.#bytes = 0
 	}
 
-	invalidate(affected: ReadonlySet<OwnerKey>): void {
+	invalidate(affected: ReadonlySet<OwnerKey>, changedRoles?: ReadonlySet<number>): void {
 		for (const key of affected) this.#delete(key)
-	}
-
-	rolesDeleted(roleIds: ReadonlySet<number>): void {
-		for (const id of roleIds) this.#delete(id)
-		this.rolesChanged(roleIds)
-	}
-
-	rolesChanged(roleIds: ReadonlySet<number>): void {
-		if (roleIds.size === 0) return
+		if (!changedRoles || changedRoles.size === 0) return
 		for (const [key, entry] of this.#subjects) {
 			if ('oversized' in entry) {
 				this.#delete(key)
 				continue
 			}
-			for (const roleId of roleIds) {
+			for (const roleId of changedRoles) {
 				if (entry.referencedRoleIds.has(roleId)) {
 					this.#delete(key)
 					break

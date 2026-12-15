@@ -65,6 +65,10 @@ describe('EChartsPlugin', () => {
 		expect(third.isErr()).toBe(true)
 		if (third.isOk()) throw new Error('Unexpected Result branch')
 		expect(third.error._tag).toBe('ChartBusy')
+		const signal = Object.assign(new EventTarget(), { aborted: false }) as AbortSignal
+		await expect(charts.render({ ...input, signal })).rejects.toMatchObject({
+			code: 'invalid_input',
+		})
 		const aborted = new Error('caller cancelled')
 		await expect(
 			renderChart(charts, { ...input, signal: AbortSignal.abort(aborted) }),

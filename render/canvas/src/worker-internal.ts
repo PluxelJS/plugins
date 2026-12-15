@@ -11,18 +11,19 @@ import {
 
 let lastNormalizedSnapshot: CanvasWorkerSnapshot | undefined
 
-export function resolveImageDataOwnership(
-	options: DecodeImageOptions | undefined,
-): 'borrowed' | 'owned' {
-	if (options === undefined) return 'borrowed'
+export function resolveDecodeOptions(options: DecodeImageOptions) {
 	if (!options || typeof options !== 'object') {
 		throw new CanvasError('invalid_image', 'decodeImage() options must be an object')
 	}
-	const ownership = options.dataOwnership ?? 'borrowed'
-	if (ownership !== 'borrowed' && ownership !== 'owned') {
+	const dataOwnership = options.dataOwnership ?? 'borrowed'
+	const { signal } = options
+	if (dataOwnership !== 'borrowed' && dataOwnership !== 'owned') {
 		throw new CanvasError('invalid_image', 'dataOwnership must be borrowed or owned')
 	}
-	return ownership
+	if (signal !== undefined && !(signal instanceof AbortSignal)) {
+		throw new CanvasError('invalid_image', 'signal must be an AbortSignal')
+	}
+	return { dataOwnership, signal }
 }
 
 export function normalizeCanvasWorkerSnapshot(value: CanvasWorkerSnapshot): CanvasWorkerSnapshot {

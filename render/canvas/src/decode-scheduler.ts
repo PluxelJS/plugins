@@ -1,3 +1,4 @@
+import { waitFor } from '@pluxel/kit/wait'
 import { CanvasError, CanvasStoppedError } from './contracts.ts'
 
 type ScheduledDecode = {
@@ -174,4 +175,16 @@ function abortReason(signal: AbortSignal): Error {
 	return signal.reason instanceof Error
 		? signal.reason
 		: new DOMException('Canvas image decode aborted', 'AbortError')
+}
+
+/** Cancellation ends the caller's wait. The scheduler still holds the native task until it settles. */
+export async function waitForDecode<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+	try {
+		return await waitFor(task, { signal })
+	} catch (error) {
+		if (signal.aborted && Object.is(error, signal.reason) && !(error instanceof Error)) {
+			throw new DOMException('Image decode aborted', 'AbortError')
+		}
+		throw error
+	}
 }

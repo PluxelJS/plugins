@@ -39,8 +39,8 @@ import {
 	type SvgCanvasOptions,
 } from './contracts.ts'
 import { CanvasTextLayoutController } from './text-layout.ts'
-import { DecodeScheduler, type DecodeSchedulerOwner } from './decode-scheduler.ts'
-import { assertCanvasDimensions, resolveImageDataOwnership } from './worker-internal.ts'
+import { DecodeScheduler, type DecodeSchedulerOwner, waitForDecode } from './decode-scheduler.ts'
+import { assertCanvasDimensions, resolveDecodeOptions } from './worker-internal.ts'
 import { CanvasWorkbench } from './workbench.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
@@ -202,31 +202,21 @@ export class CanvasPlugin extends BasePlugin {
 				`Encoded image is ${data.byteLength} bytes; the configured limit is ${this.config.maxImageBytes}`,
 			)
 		}
-		const dataOwnership = resolveImageDataOwnership(options)
-		if (options.signal !== undefined && !isAbortSignal(options.signal)) {
-			throw new CanvasError('invalid_image', 'signal must be an AbortSignal')
-		}
-		const abortLink = linkAbortSignals([lease.controller.signal, options.signal])
-		try {
-			return await lease.generation.scheduler.run(
-				lease.schedulerOwner,
-				abortLink.signal,
-				async (hold) => {
-					const source =
-						dataOwnership === 'owned' ? data : await snapshotBytes(data, [abortLink.signal])
-					const task = decodeNativeImage(source)
-					hold(task)
-					const image = await waitForDecode(task, [abortLink.signal])
-					if (!lease.active || this.generation !== lease.generation) {
-						throw new CanvasStoppedError('Canvas capability belongs to a stopped plugin generation')
-					}
-					this.assertDimensions(image.width, image.height)
-					return image
-				},
-			)
-		} finally {
-			abortLink.dispose()
-		}
+		const { dataOwnership, signal: callerSignal } = resolveDecodeOptions(options)
+		const signal = callerSignal
+			? AbortSignal.any([lease.controller.signal, callerSignal])
+			: lease.controller.signal
+		return lease.generation.scheduler.run(lease.schedulerOwner, signal, async (hold) => {
+			const source = dataOwnership === 'owned' ? data : await snapshotBytes(data, signal)
+			const task = decodeNativeImage(source)
+			hold(task)
+			const image = await waitForDecode(task, signal)
+			if (!lease.active || this.generation !== lease.generation) {
+				throw new CanvasStoppedError('Canvas capability belongs to a stopped plugin generation')
+			}
+			this.assertDimensions(image.width, image.height)
+			return image
+		})
 	}
 
 	/**
@@ -318,83 +308,16 @@ export class CanvasPlugin extends BasePlugin {
 	}
 }
 
-function isAbortSignal(value: unknown): value is AbortSignal {
-	return Boolean(
-		value &&
-		typeof value === 'object' &&
-		typeof (value as AbortSignal).aborted === 'boolean' &&
-		typeof (value as AbortSignal).addEventListener === 'function' &&
-		typeof (value as AbortSignal).removeEventListener === 'function',
-	)
-}
-
-function linkAbortSignals(signals: readonly (AbortSignal | undefined)[]): Readonly<{
-	signal: AbortSignal
-	dispose(): void
-}> {
-	const controller = new AbortController()
-	const listeners: Array<Readonly<{ signal: AbortSignal; listener: () => void }>> = []
-	for (const signal of signals) {
-		if (!signal) continue
-		if (signal.aborted) {
-			controller.abort(signal.reason)
-			break
-		}
-		const listener = () => controller.abort(signal.reason)
-		signal.addEventListener('abort', listener, { once: true })
-		listeners.push({ signal, listener })
-	}
-	return Object.freeze({
-		signal: controller.signal,
-		dispose() {
-			for (const { signal, listener } of listeners) signal.removeEventListener('abort', listener)
-		},
-	})
-}
-
-async function snapshotBytes(
-	data: Uint8Array,
-	signals: readonly (AbortSignal | undefined)[],
-): Promise<Uint8Array> {
-	const activeSignals = signals.filter((signal): signal is AbortSignal => Boolean(signal))
-	for (const signal of activeSignals) {
-		if (signal.aborted) throw abortReason(signal)
-	}
+async function snapshotBytes(data: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
+	if (signal.aborted) throw abortReason(signal)
 	const snapshot = new Uint8Array(data.byteLength)
 	const chunkBytes = 1024 * 1024
 	for (let offset = 0; offset < data.byteLength; offset += chunkBytes) {
 		if (offset > 0) await new Promise<void>((resolve) => setImmediate(resolve))
-		for (const signal of activeSignals) {
-			if (signal.aborted) throw abortReason(signal)
-		}
+		if (signal.aborted) throw abortReason(signal)
 		snapshot.set(data.subarray(offset, Math.min(offset + chunkBytes, data.byteLength)), offset)
 	}
 	return snapshot
-}
-
-async function waitForDecode<T>(
-	task: Promise<T>,
-	signals: readonly (AbortSignal | undefined)[],
-): Promise<T> {
-	const activeSignals = signals.filter((signal): signal is AbortSignal => Boolean(signal))
-	for (const signal of activeSignals) {
-		if (signal.aborted) throw abortReason(signal)
-	}
-	if (activeSignals.length === 0) return task
-	let rejectAbort!: (reason: Error) => void
-	const aborted = new Promise<never>((_resolve, reject) => {
-		rejectAbort = reject
-	})
-	const listeners = activeSignals.map((signal) => {
-		const listener = () => rejectAbort(abortReason(signal))
-		signal.addEventListener('abort', listener, { once: true })
-		return { signal, listener }
-	})
-	try {
-		return await Promise.race([task, aborted])
-	} finally {
-		for (const { signal, listener } of listeners) signal.removeEventListener('abort', listener)
-	}
 }
 
 function abortReason(signal: AbortSignal): Error {

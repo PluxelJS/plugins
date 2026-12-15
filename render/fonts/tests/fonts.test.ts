@@ -52,6 +52,10 @@ describe('FontsPlugin', () => {
 		expect(invalid.isErr()).toBe(true)
 		if (invalid.isOk()) throw new Error('Unexpected Result branch')
 		expect(invalid.error.reason).toBe('invalid_font')
+		const signal = Object.assign(new EventTarget(), { aborted: false }) as AbortSignal
+		await expect(fonts.register({ ...input, signal })).rejects.toMatchObject({
+			code: 'invalid_input',
+		})
 		const aborted = new Error('caller cancelled')
 		await expect(
 			registerBrandFont(fonts, { ...input, signal: AbortSignal.abort(aborted) }),

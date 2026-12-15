@@ -37,8 +37,8 @@ bounds old ESM caches.
 
 The root worker service owns one lazy pool, bounded global/per-owner queues, round-robin scheduling,
 owner abort/drain and shutdown. This lets other CPU-bound renderers share the same host thread budget
-instead of multiplying `availableParallelism()` per plugin. Takumi is intentionally not one of them,
-because its native render API already submits asynchronous work.
+instead of multiplying `availableParallelism()` per plugin. See the [rendering architecture](../ARCHITECTURE.md)
+for the execution boundaries of other renderers.
 
 ## Fonts and Canvas
 

@@ -241,10 +241,6 @@ export function computeExpiryFromMinutes(minutes: number, locale: Locale = baseL
 	return timestamp
 }
 
-export function definitionLabel(address: PluginDefinitionAddress): string {
-	return formatPluginDefinitionReference(address)
-}
-
 export function shortDefinitionLabel(address: PluginDefinitionAddress): string {
 	const full = formatPluginDefinitionReference(address)
 	const sep = full.indexOf('::')

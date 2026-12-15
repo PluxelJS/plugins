@@ -4,6 +4,7 @@ import {
 	type PermissionEngine,
 } from '@pluxel/services/permissions'
 import { Result } from '@pluxel/core/better-result'
+import { waitFor } from '@pluxel/kit/wait'
 import { PermissionCatalog, type ActionSlot } from './catalog.ts'
 import {
 	activeMemberships,
@@ -28,7 +29,7 @@ import {
 	type SelectedRole,
 } from './evaluator.ts'
 import { contextKeys, InvalidPolicy } from './input.ts'
-import { OwnerCache, ReadQueue, waitFor, type ReadVersion } from './owner-cache.ts'
+import { OwnerCache, ReadQueue, type ReadVersion } from './owner-cache.ts'
 import {
 	chunks,
 	roleOwner,
@@ -549,7 +550,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			}
 			const stamp = this.stamp()
 			try {
-				const value = await waitFor(read(stamp), signal)
+				const value = await waitFor(read(stamp), { signal })
 				this.verify(stamp)
 				return value
 			} catch (error) {

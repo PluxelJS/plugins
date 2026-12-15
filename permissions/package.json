@@ -66,6 +66,7 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"@pluxel/kit": "workspace:^",
 		"mutative": "catalog:frontend",
 		"valibot": "catalog:validation"
 	},
@@ -91,6 +92,7 @@
 		"miniflare": "catalog:dev",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
+		"tsx": "catalog:dev",
 		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",

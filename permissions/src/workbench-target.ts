@@ -76,14 +76,6 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		return this.#read(() => this.#permissions.listActions(input))
 	}
 
-	listScopesDto(input: Input<'listScopesDto'>) {
-		return this.#read(() => this.#permissions.listScopes(input))
-	}
-
-	listRolesDto(input: Input<'listRolesDto'>) {
-		return this.#read(() => this.#permissions.listRoles(input))
-	}
-
 	listGrantsDto(input: Input<'listGrantsDto'>) {
 		return this.#read(() => {
 			if (input !== undefined)
@@ -99,13 +91,6 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		})
 	}
 
-	listSubjectRolesDto(input: Input<'listSubjectRolesDto'>) {
-		return this.#read(() => {
-			fields(input, ' subjectKey cursor ', 'subject roles list')
-			return this.#permissions.listSubjectRoles({ ...input, signal: this.#signal })
-		})
-	}
-
 	listByScopeDto(input: Input<'listByScopeDto'>) {
 		return this.#read(() => {
 			fields(input, ' scopeId value cursor ', 'scope policy list')
@@ -118,26 +103,6 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 			fields(input, ' definition action subjectKey scopes ', 'permission test')
 			const { definition, action, ...request } = input
 			return this.#permissions.explain({ definition, action }, { ...request, signal: this.#signal })
-		})
-	}
-
-	batchExplainDto(input: Input<'batchExplainDto'>) {
-		return this.#read(() => {
-			fields(input, ' subjectKey scopes actions ', 'permission batch test')
-			if (Array.isArray(input.actions)) {
-				for (const entry of input.actions) {
-					fields(entry, ' definition action ', 'permission address')
-				}
-			}
-			const { actions, ...request } = input
-			return this.#permissions.batchExplain(actions, { ...request, signal: this.#signal })
-		})
-	}
-
-	subjectRoleSummaryDto(input: Input<'subjectRoleSummaryDto'>) {
-		return this.#read(() => {
-			fields(input, ' subjectKey scopes ', 'subject role summary')
-			return this.#permissions.getSubjectRoleSummary({ ...input, signal: this.#signal })
 		})
 	}
 
@@ -158,41 +123,6 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 				}
 			}
 			return this.#permissions.applyChanges({ ...input, signal: this.#signal })
-		})
-	}
-
-	createRoleDto(input: Input<'createRoleDto'>) {
-		return this.#write(() => {
-			fields(input, ' name rank description parentIds expectedRevision ', 'create role')
-			return this.#permissions.createRole({ ...input, signal: this.#signal })
-		})
-	}
-
-	updateRoleDto(input: Input<'updateRoleDto'>) {
-		return this.#write(() => {
-			fields(input, ' roleId name rank description expectedRevision ', 'update role')
-			return this.#permissions.updateRole({ ...input, signal: this.#signal })
-		})
-	}
-
-	deleteRoleDto(input: Input<'deleteRoleDto'>) {
-		return this.#write(() => {
-			fields(input, ' roleId expectedRevision ', 'delete role')
-			return this.#permissions.deleteRole({ ...input, signal: this.#signal })
-		})
-	}
-
-	setRoleParentsDto(input: Input<'setRoleParentsDto'>) {
-		return this.#write(() => {
-			fields(input, ' roleId parentIds expectedRevision ', 'set role parents')
-			return this.#permissions.setRoleParents({ ...input, signal: this.#signal })
-		})
-	}
-
-	replaceSubjectRolesDto(input: Input<'replaceSubjectRolesDto'>) {
-		return this.#write(() => {
-			fields(input, ' subjectKey selector roleIds expectedRevision ', 'replace subject roles')
-			return this.#permissions.replaceSubjectRoles({ ...input, signal: this.#signal })
 		})
 	}
 

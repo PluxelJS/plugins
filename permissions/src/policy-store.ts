@@ -470,21 +470,7 @@ export class PolicyStore {
 		})
 	}
 
-	applyChanges(
-		input: StoredBatch | readonly StoredChange[],
-		revision: number,
-	): Promise<StoredEdit> {
-		const batch: StoredBatch = Array.isArray(input)
-			? {
-					roleInserts: [],
-					roleUpdates: [],
-					roleDeletes: [],
-					parentDeletes: [],
-					parentInserts: [],
-					changes: input,
-					allocatedRoles: 0,
-				}
-			: (input as StoredBatch)
+	applyChanges(batch: StoredBatch, revision: number): Promise<StoredEdit> {
 		const expected = this.pin(revision)
 		return this.handle.run(async (db) => {
 			const { grants, memberships } = await readChanges(db, expected, batch.changes)

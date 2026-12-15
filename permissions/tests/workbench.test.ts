@@ -329,15 +329,9 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	const read = reading.api
 	expect(await api.accessDto()).toEqual({ writable: true })
 	expect(await read.accessDto()).toEqual({ writable: false })
-	await expect(
-		read.createRoleDto({ name: 'Unauthorised', expectedRevision: 0 }),
-	).resolves.toMatchObject({
-		ok: false,
-		error: { code: 'forbidden' },
-	})
 	const definition = WorkbenchReports.address()
-	const availableScopes = await read.listScopesDto({})
-	expect(availableScopes.items).toEqual([
+	const overview = await read.workspaceOverviewDto()
+	expect(overview.scopes).toEqual([
 		{
 			scopeId: formatPermissionScopeId(definition, 'discord.channel'),
 			definition,
@@ -357,12 +351,8 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 			codec: 'stringId',
 		},
 	])
-	expect(await read.listRolesDto({})).toMatchObject({
-		policyRevision: 0,
-		items: [{ roleId: 1, rank: null, isBase: true, name: '@everyone' }],
-	})
-	const role = saved(await api.createRoleDto({ name: 'Editor', rank: 12, expectedRevision: 0 }))
-	const owner = { kind: 'role', roleId: role.roleId } as const
+	expect(overview.status.policyRevision).toBe(0)
+	expect(overview.roles).toMatchObject([{ roleId: 1, rank: null, isBase: true, name: '@everyone' }])
 	const selector = [
 		{ definition, key: 'discord.guild', values: [String(bigId)] },
 		{ definition, key: 'discord.channel', values: ['5'] },
@@ -391,19 +381,21 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		decision: { allowed: false, reason: 'default_deny' },
 	})
 
+	const editor = { kind: 'new-role', ref: 'editor' } as const
 	const assigned = saved(
 		await api.applyChangesDto({
-			expectedRevision: role.policyRevision,
+			expectedRevision: overview.status.policyRevision,
 			changes: [
+				{ kind: 'create-role', ref: editor.ref, name: 'Editor', rank: 12 },
 				{
 					kind: 'set-membership',
 					subjectKey: input.subjectKey,
-					role: { kind: 'role', roleId: role.roleId },
+					role: editor,
 					selector: [selector[0]!],
 				},
 				{
 					kind: 'set-grant',
-					owner,
+					owner: editor,
 					target: { definition, pattern: 'report.*' },
 					effect: 'allow',
 					selector: [selector[1]!],
@@ -411,6 +403,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 			],
 		}),
 	)
+	const owner = { kind: 'role', roleId: assigned.createdRoles!.editor! } as const
 	const explanation = await read.explainDto(input)
 	expect(explanation).toMatchObject({
 		policyRevision: assigned.policyRevision,
@@ -431,12 +424,6 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	if (explanation.source.kind !== 'grant') throw new Error('Expected the winning grant')
 	const { grantId } = explanation.source.grant
 	const { membershipId } = explanation.source.membership!
-	const summary = await read.subjectRoleSummaryDto({ subjectKey: input.subjectKey, scopes })
-	expect(summary.roles).toEqual([
-		{ roleId: role.roleId, rank: 12, expiresAt: null, isBase: false },
-		{ roleId: 1, rank: null, expiresAt: null, isBase: true },
-	])
-	expect(summary.maxRank).toBe(12)
 	const rawContext = reports.event(input.subjectKey)
 	const registrationTranslations = translated
 	expect(await reports.can(rawContext)).toBe(true)
@@ -474,7 +461,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	const expiresAt = Date.now() + 30_000
 	const withMute = saved(
 		await api.applyChangesDto({
-			expectedRevision: 2,
+			expectedRevision: assigned.policyRevision,
 			changes: [
 				{
 					kind: 'set-grant',
@@ -509,7 +496,7 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 			expectedRevision: policyRevision,
 		}),
 	)
-	expect(await read.listRoleMembersDto({ roleId: role.roleId })).toMatchObject({ items: [] })
+	expect(await read.listRoleMembersDto({ roleId: owner.roleId })).toMatchObject({ items: [] })
 	expect(await reports.can(rawContext)).toBe(false)
 	reading[Symbol.dispose]()
 	await expect(Promise.resolve().then(() => read.explainDto(input))).rejects.toThrow(
@@ -602,7 +589,7 @@ it('shows actual preview access separately from a temporary policy denial over W
 	expect(effective.map((entry) => entry.action)).toEqual(['report.read'])
 })
 
-it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExplainDto, and atomic multi-op applyChangesDto', async () => {
+it('publishes one policy revision per edit and explains inherited grants until the parent is removed', async () => {
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
@@ -616,15 +603,6 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 	using editing = await openPermissions(host)
 	const definition = WorkbenchReports.address()
 
-	// Read-only principal cannot mutate role parents or apply changes.
-	await expect(
-		reading.api.setRoleParentsDto({ roleId: 2, parentIds: [], expectedRevision: 0 }),
-	).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } })
-	await expect(
-		reading.api.applyChangesDto({ expectedRevision: 0, changes: [] }),
-	).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } })
-
-	// Atomic multi-op batch over Workbench RPC.
 	const created = saved(
 		await editing.api.applyChangesDto({
 			expectedRevision: 0,
@@ -712,38 +690,27 @@ it('serves workspaceOverviewDto, ownerPolicyDto, listPolicySubjectsDto, batchExp
 	const subjects = await reading.api.listPolicySubjectsDto({ query: 'alice' })
 	expect(subjects.items).toEqual([{ subjectKey: 'member:alice', grantCount: 1, roleIds: [modId] }])
 
-	const batch = await reading.api.batchExplainDto({
-		subjectKey: 'member:alice',
-		actions: [
-			{ definition, action: 'report.export' },
-			{ definition, action: 'report.read' },
-		],
-	})
-	expect(batch.policyRevision).toBe(1)
-	expect(batch.results).toHaveLength(2)
-	expect(batch.results[0]).toMatchObject({
+	const request = { subjectKey: 'member:alice', definition, action: 'report.export' }
+	expect(await reading.api.explainDto(request)).toMatchObject({
+		policyRevision: created.policyRevision,
 		allowed: true,
 		source: { kind: 'grant', inheritedFromRoleId: modId },
 	})
-	expect(batch.results[1]).toMatchObject({
+	expect(await reading.api.explainDto({ ...request, action: 'report.read' })).toMatchObject({
 		allowed: false,
 		decision: { allowed: false, reason: 'explicit_deny' },
 	})
 
-	// Unlink parent via setRoleParentsDto and verify immediate effect in batchExplainDto.
-	saved(
-		await editing.api.setRoleParentsDto({
-			roleId: modId,
-			parentIds: [],
-			expectedRevision: 1,
-		}),
-	)
-	const afterUnlink = await reading.api.batchExplainDto({
-		subjectKey: 'member:alice',
-		actions: [{ definition, action: 'report.export' }],
+	const unlink = {
+		expectedRevision: created.policyRevision,
+		changes: [{ kind: 'set-role-parents', role: { kind: 'role', roleId: modId }, parents: [] }],
+	} as const
+	await expect(reading.api.applyChangesDto(unlink)).resolves.toMatchObject({
+		ok: false,
+		error: { code: 'forbidden' },
 	})
-	expect(afterUnlink.policyRevision).toBe(2)
-	expect(afterUnlink.results[0]!.allowed).toBe(false)
+	saved(await editing.api.applyChangesDto(unlink))
+	expect(await reading.api.explainDto(request)).toMatchObject({ policyRevision: 2, allowed: false })
 })
 
 it('supports optional limit (1..500) on listActions with cursor safety and default 50', async () => {

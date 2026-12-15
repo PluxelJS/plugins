@@ -287,12 +287,6 @@ class PackageManagerTarget extends RpcTarget implements PackageManagerWorkbenchA
 		return result
 	}
 
-	async installDto(specs: readonly string[]): Promise<PackageMutationResult> {
-		const result = await this.store.install(specs)
-		assertWorkbenchPortableValue(result)
-		return result
-	}
-
 	async prepareInstallDto(specs: readonly string[]) {
 		const result = await this.store.prepareInstall(specs)
 		assertWorkbenchPortableValue(result)

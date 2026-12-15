@@ -29,26 +29,6 @@ import type {
 	StagingDraft,
 } from './types.ts'
 
-let autoFreeze = Boolean(
-	(import.meta as { env?: { VITEST?: unknown } }).env?.VITEST ||
-	(typeof process !== 'undefined' && process.env?.VITEST),
-)
-
-export function setStagingAutoFreeze(enabled: boolean): void {
-	autoFreeze = enabled
-}
-
-export function isStagingAutoFreezeEnabled(): boolean {
-	return autoFreeze
-}
-
-function updateDraft(
-	draft: StagingDraft,
-	recipe: (state: Draft<StagingDraft>) => void,
-): StagingDraft {
-	return create(draft, recipe, { enableAutoFreeze: autoFreeze })
-}
-
 function deleteEntriesWhere<V>(
 	record: Record<string, V> | Record<number, V>,
 	predicate: (value: V) => boolean,
@@ -189,7 +169,7 @@ export function stageCreateRole(
 	},
 ): { readonly draft: StagingDraft; readonly ref: string } {
 	const ref = `new-role-${draft.nextSeq}`
-	const nextDraft = updateDraft(draft, (state) => {
+	const nextDraft = create(draft, (state) => {
 		state.nextSeq += 1
 		state.createdRoles[ref] = castDraft({
 			ref,
@@ -213,7 +193,7 @@ export function stageUpdateNewRole(
 	},
 ): StagingDraft {
 	if (!(ref in draft.createdRoles)) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		applyNewRoleUpdate(state, ref, patch)
 	})
 }
@@ -225,7 +205,7 @@ export function stageDeleteNewRole(
 ): StagingDraft {
 	if (!(ref in draft.createdRoles)) return draft
 	const targetKey = `new:${ref}`
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		delete state.createdRoles[ref]
 		stripRoleParentReferences(state, targetKey, baselineRoles)
 		stripAddedRoleReferences(state, targetKey)
@@ -238,14 +218,14 @@ export function stageUpdateRole(
 	patch: StagedRoleUpdate,
 ): StagingDraft {
 	if (draft.deletedRoleIds.includes(baselineRole.roleId)) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		applyRoleUpdate(state, baselineRole, patch)
 	})
 }
 
 export function undoRoleUpdate(draft: StagingDraft, roleId: number): StagingDraft {
 	if (!(roleId in draft.updatedRoles)) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		delete state.updatedRoles[roleId]
 	})
 }
@@ -257,7 +237,7 @@ export function stageDeleteRole(
 ): StagingDraft {
 	if (roleId === BASE_ROLE_ID || draft.deletedRoleIds.includes(roleId)) return draft
 	const targetKey = `role:${roleId}`
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		state.deletedRoleIds.push(roleId)
 		stripRoleParentReferences(state, targetKey, baselineRoles)
 		if (roleId in state.updatedRoles) delete state.updatedRoles[roleId]
@@ -279,7 +259,7 @@ export function stageDeleteRole(
 export function undoDeleteRole(draft: StagingDraft, roleId: number): StagingDraft {
 	const index = draft.deletedRoleIds.indexOf(roleId)
 	if (index < 0) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		state.deletedRoleIds.splice(index, 1)
 	})
 }
@@ -317,20 +297,20 @@ export function stageSetRoleParents(
 
 	if (roleRefListsEqual(cleaned, baselineParents)) {
 		if (!(role.roleId in draft.roleParents)) return draft
-		return updateDraft(draft, (state) => {
+		return create(draft, (state) => {
 			delete state.roleParents[role.roleId]
 		})
 	}
 	const existing = draft.roleParents[role.roleId]
 	if (existing && roleRefListsEqual(existing, cleaned)) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		state.roleParents[role.roleId] = castDraft(cleaned)
 	})
 }
 
 export function undoRoleParentsChange(draft: StagingDraft, roleId: number): StagingDraft {
 	if (!(roleId in draft.roleParents)) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		delete state.roleParents[roleId]
 	})
 }
@@ -349,7 +329,7 @@ export function reorderRankedRoles(
 	const baselineById = new Map<number, PermissionRoleOverview>()
 	for (const role of baselineRoles) baselineById.set(role.roleId, role)
 
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		for (let index = 0; index < count; index++) {
 			const target = orderedRoles[index]!
 			const nextRank = (count - index) * 10
@@ -398,7 +378,7 @@ export function stageAddGrant(
 				expiresAt: input.expiresAt ?? null,
 				...(input.allowInactive ? { allowInactive: true } : {}),
 			}
-			return updateDraft(draft, (state) => {
+			return create(draft, (state) => {
 				delete state.revokedGrants[matchingRevoke.grantId]
 				state.updatedGrants[matchingRevoke.grantId] = castDraft(updated)
 			})
@@ -410,7 +390,7 @@ export function stageAddGrant(
 			grantIdentityKey(grant.owner, grant.definition, grant.pattern, grant.selector) === idKey,
 	)
 	if (existingIndex >= 0) {
-		return updateDraft(draft, (state) => {
+		return create(draft, (state) => {
 			const target = state.addedGrants[existingIndex]!
 			target.effect = input.effect
 			target.expiresAt = input.expiresAt ?? null
@@ -418,7 +398,7 @@ export function stageAddGrant(
 		})
 	}
 
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		const added: StagedGrantAdd = {
 			localId: `grant-${state.nextSeq}`,
 			owner: input.owner,
@@ -447,7 +427,7 @@ export function stageUpdateAddedGrant(
 ): StagingDraft {
 	const index = draft.addedGrants.findIndex((grant) => grant.localId === localId)
 	if (index < 0) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		const target = state.addedGrants[index]!
 		if (patch.pattern !== undefined) target.pattern = patch.pattern
 		if (patch.selector !== undefined) target.selector = castDraft(normalizeSelector(patch.selector))
@@ -463,7 +443,7 @@ export function stageUpdateAddedGrant(
 export function stageRemoveAddedGrant(draft: StagingDraft, localId: string): StagingDraft {
 	const index = draft.addedGrants.findIndex((grant) => grant.localId === localId)
 	if (index < 0) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		state.addedGrants.splice(index, 1)
 	})
 }
@@ -505,7 +485,7 @@ export function stageUpdateGrant(
 
 	if (!changedPattern && !changedSelector && !changedEffect && !changedExpiresAt) {
 		if (!(grantId in draft.revokedGrants) && !(grantId in draft.updatedGrants)) return draft
-		return updateDraft(draft, (state) => {
+		return create(draft, (state) => {
 			if (grantId in state.revokedGrants) delete state.revokedGrants[grantId]
 			if (grantId in state.updatedGrants) delete state.updatedGrants[grantId]
 		})
@@ -522,7 +502,7 @@ export function stageUpdateGrant(
 		...(changedExpiresAt ? { expiresAt: mergedExpiresAt } : {}),
 		...(allowInactive ? { allowInactive: true } : {}),
 	}
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		if (grantId in state.revokedGrants) delete state.revokedGrants[grantId]
 		state.updatedGrants[grantId] = castDraft(nextUpdate)
 	})
@@ -533,7 +513,7 @@ export function stageRevokeGrant(
 	baselineGrant: PermissionGrant,
 ): StagingDraft {
 	const { grantId } = baselineGrant
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		if (grantId in state.updatedGrants) delete state.updatedGrants[grantId]
 		state.revokedGrants[grantId] = castDraft({
 			grantId,
@@ -547,7 +527,7 @@ export function stageRevokeGrant(
 
 export function undoGrantChange(draft: StagingDraft, grantId: number): StagingDraft {
 	if (!(grantId in draft.updatedGrants) && !(grantId in draft.revokedGrants)) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		if (grantId in state.updatedGrants) delete state.updatedGrants[grantId]
 		if (grantId in state.revokedGrants) delete state.revokedGrants[grantId]
 	})
@@ -573,12 +553,12 @@ export function stageAddMembership(
 			membershipIdentityKey(membership.subjectKey, membership.role, membership.selector) === idKey,
 	)
 	if (existingIndex >= 0) {
-		return updateDraft(draft, (state) => {
+		return create(draft, (state) => {
 			state.addedMemberships[existingIndex]!.expiresAt = input.expiresAt ?? null
 		})
 	}
 
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		const added: StagedMembershipAdd = {
 			localId: `member-${state.nextSeq}`,
 			subjectKey,
@@ -598,7 +578,7 @@ export function stageUpdateAddedMembership(
 ): StagingDraft {
 	const index = draft.addedMemberships.findIndex((membership) => membership.localId === localId)
 	if (index < 0) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		const target = state.addedMemberships[index]!
 		if (patch.selector !== undefined) target.selector = castDraft(normalizeSelector(patch.selector))
 		if (patch.expiresAt !== undefined) target.expiresAt = patch.expiresAt
@@ -608,7 +588,7 @@ export function stageUpdateAddedMembership(
 export function stageRemoveAddedMembership(draft: StagingDraft, localId: string): StagingDraft {
 	const index = draft.addedMemberships.findIndex((membership) => membership.localId === localId)
 	if (index < 0) return draft
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		state.addedMemberships.splice(index, 1)
 	})
 }
@@ -642,13 +622,13 @@ export function stageUpdateMembership(
 		) {
 			return draft
 		}
-		return updateDraft(draft, (state) => {
+		return create(draft, (state) => {
 			if (membershipId in state.revokedMemberships) delete state.revokedMemberships[membershipId]
 			if (membershipId in state.updatedMemberships) delete state.updatedMemberships[membershipId]
 		})
 	}
 
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		if (membershipId in state.revokedMemberships) delete state.revokedMemberships[membershipId]
 		state.updatedMemberships[membershipId] = castDraft({
 			membershipId,
@@ -665,7 +645,7 @@ export function stageRevokeMembership(
 	baselineMembership: PermissionMembership,
 ): StagingDraft {
 	const { membershipId } = baselineMembership
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		if (membershipId in state.updatedMemberships) delete state.updatedMemberships[membershipId]
 		state.revokedMemberships[membershipId] = {
 			membershipId,
@@ -679,7 +659,7 @@ export function undoMembershipChange(draft: StagingDraft, membershipId: number):
 	if (!(membershipId in draft.updatedMemberships) && !(membershipId in draft.revokedMemberships)) {
 		return draft
 	}
-	return updateDraft(draft, (state) => {
+	return create(draft, (state) => {
 		if (membershipId in state.updatedMemberships) delete state.updatedMemberships[membershipId]
 		if (membershipId in state.revokedMemberships) delete state.revokedMemberships[membershipId]
 	})

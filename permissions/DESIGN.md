@@ -62,13 +62,13 @@ Owner 以全局永久、单键永久、带锚点的复合或临时记录、全�
 
 管理页面和其他插件提供的策略操作共用 `PermissionsPlugin.workbenchAccess(principal)`。传入 Workbench 认证的 `principal`，按 `provider` 和 `subject` 精确匹配，写入名单优先。省略 `workbench` 时已认证主体可写，显式空配置拒绝全部主体。查询自身不加载 RPC Target。其他插件在管理操作入口按 `none`、`read`、`write` 做服务端授权。
 
-Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限，事件与 selector DTO 由同一管理入口解码。动作解释和批量解释调用本地地址入口，授权写入通过 `target: { definition, pattern }` 指定目标，精确范围通过 `{ scopeId, value }` 指定。
+Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限。模拟测试通过 `explainDto` 解释所选动作。角色、继承、授权与成员编辑由 `applyChangesDto` 一次提交，清理主体、清理范围和清除到期记录各自返回独立回执。授权目标使用 `target: { definition, pattern }`，精确范围使用 `{ scopeId, value }`。
 
 页面文案由包内的 inlang 词条生成。消息格式和编辑器匹配模块从本包开发依赖加载，以便 Vite 更新时离线校验输入并复用编译结果。动作、维度与候选查询透传会话语言，候选源按主体或 `scopeId` 精确路由（`definePermissionScopeCandidates` 返回原生维度值并由目录 codec 编码校验）且支持 `Disposable` 注销。切换语言时，已选候选用原查询重新读取展示文本并按规范身份匹配，表单和草稿继续使用原主体键或资源值。
 
 前端（[src/ui/](src/ui)）采用主从暂存编辑器架构：
 
-- **查询层（[manager.scope.ts](src/ui/manager.scope.ts)）**：通过 `workspaceOverviewDto`、`ownerPolicyDto`、`listPolicySubjectsDto` 和按语言一次性缓存全量目录的 `allActionsQuery` 驱动 0 ms 本地检索与筛选。
+- **查询层（[manager.scope.ts](src/ui/manager.scope.ts)）**：`workspaceOverviewDto` 返回角色与维度，`ownerPolicyDto` 返回选中对象的策略。主体、授权和角色成员按页读取。`allActionsQuery` 按语言缓存动作目录供本地检索。
 - **不可变暂存引擎（[staging.ts](src/ui/staging.ts)）**：跨角色与主体暂存新建角色（确定性 `ref`）、改名/改备注/批量拖拽重排 Rank、继承边变更（带客户端 `wouldCreateCycle` 环检测）、规则与成员绑定的新增/原地修改/撤销，支持单条还原、Diff 预览并编译为一次原子 `applyChangesDto` 提交；提交失败（如 `revision_conflict`）保留草稿。
 - **主从编辑与矩阵视图**：左侧实体导航（[sidebar.tsx](src/ui/sidebar.tsx)）支持按 Rank 拖拽重排与继承树视图、角色计数及候选搜索主体；右侧主编辑区（[entity-editor.tsx](src/ui/entity-editor.tsx)、[grant-table.tsx](src/ui/grant-table.tsx)、[quick-add-bar.tsx](src/ui/quick-add-bar.tsx)）提供行内效果/情境/有效期编辑、批量工具条、继承规则覆写与底部常驻多选快捷添加条（支持锁定情境）；多组矩阵（[matrix-view.tsx](src/ui/matrix-view.tsx)）与暂存草稿共享状态；模拟测试（[explain-drawer.tsx](src/ui/explain-drawer.tsx)）与范围维护（[maintenance-drawer.tsx](src/ui/maintenance-drawer.tsx)）以右侧滑出抽屉呈现。
 

@@ -32,7 +32,7 @@ import {
 	roleOwner,
 	StorageCommitUnknown,
 	subjectOwner,
-	type StoredChange,
+	type StoredBatch,
 } from '../src/policy-store.ts'
 import { OwnerCache, ReadQueue } from '../src/owner-cache.ts'
 import { PermissionCatalog } from '../src/catalog.ts'
@@ -436,18 +436,28 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 		}
 	})
 	const owner = roleOwner(BASE_ROLE_ID)
-	const change: StoredChange = {
-		kind: 'set-grant',
-		row: {
-			...owner,
-			definitionKey: 'package:test::Notes',
-			pattern: '*',
-			effect: 'allow',
-			...storeSelector(new CatalogFixture().catalog.scopes, undefined),
-			expiresAt: null,
-		},
+	const batch: StoredBatch = {
+		roleInserts: [],
+		roleUpdates: [],
+		roleDeletes: [],
+		parentDeletes: [],
+		parentInserts: [],
+		allocatedRoles: 0,
+		changes: [
+			{
+				kind: 'set-grant',
+				row: {
+					...owner,
+					definitionKey: 'package:test::Notes',
+					pattern: '*',
+					effect: 'allow',
+					...storeSelector(new CatalogFixture().catalog.scopes, undefined),
+					expiresAt: null,
+				},
+			},
+		],
 	}
-	const pending = first.applyChanges([change], 0)
+	const pending = first.applyChanges(batch, 0)
 	try {
 		await reached.promise
 		const replacement = await secondHost.start(DatabaseProbe.nodeAddress())
@@ -462,7 +472,7 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 			revision: 0,
 			rows: [],
 		})
-		expect(await second.applyChanges([change], 0)).toMatchObject({ revision: 1 })
+		expect(await second.applyChanges(batch, 0)).toMatchObject({ revision: 1 })
 	} finally {
 		release.resolve()
 		await pending.catch(() => {})
@@ -776,20 +786,20 @@ it.each([{ maxOwners: 4 }, { maxBytes: 8_500 }])(
 		expect(cache.get(BASE_ROLE_ID)).toBe(base)
 		expect(cache.get(2)).toBe(editor)
 		expect(cache.get('guest-9')).toBeUndefined()
-		expect(cache.get('guest-10')).toBeDefined()
-		const newest = cache.get('guest-11')
-		expect(newest).toBeDefined()
+		expect(cache.get('guest-11')).toBeDefined()
+		const recent = cache.get('guest-10')
+		expect(recent).toBeDefined()
 
 		await load(roleOwner(3))
 		await load(roleOwner(4))
-		expect(cache.get('guest-10')).toBeUndefined()
-		expect(cache.get('guest-11')).toBe(newest)
+		expect(cache.get('guest-11')).toBeUndefined()
+		expect(cache.get('guest-10')).toBe(recent)
 		expect(cache.get(2)).toBeUndefined()
 		expect(cache.get(BASE_ROLE_ID)).toBe(base)
 
 		cache.invalidate(new Set([BASE_ROLE_ID, 3, 4]))
 		for (let index = 0; index < 3; index++) await load(subjectOwner(`new-${index}`))
-		expect(cache.get('guest-11')).toBe(newest)
+		expect(cache.get('guest-10')).toBe(recent)
 		await reads.stop()
 	},
 )

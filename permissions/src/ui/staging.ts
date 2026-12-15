@@ -9,9 +9,7 @@ export {
 	selectorsEqual,
 } from './staging/keys.ts'
 export {
-	isStagingAutoFreezeEnabled,
 	reorderRankedRoles,
-	setStagingAutoFreeze,
 	stageAddGrant,
 	stageAddMembership,
 	stageCreateRole,

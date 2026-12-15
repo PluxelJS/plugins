@@ -117,9 +117,6 @@
 		"@pluxel/plugin-fonts": "workspace:^",
 		"@pluxel/workbench": "workspace:^"
 	},
-	"engines": {
-		"node": ">=24"
-	},
 	"pluxel": {
 		"pluginPackages": {
 			"@pluxel/plugin-fonts": "required"

@@ -79,9 +79,6 @@
 		"@pluxel/services": "workspace:^",
 		"@pluxel/workbench": "workspace:^"
 	},
-	"engines": {
-		"node": ">=24"
-	},
 	"pluxel": {
 		"pluginPackages": {
 			"@pluxel/plugin-canvas": "required",

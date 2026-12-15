@@ -3,7 +3,6 @@ import { realpath, stat } from 'node:fs/promises'
 import { relative, resolve, isAbsolute, sep } from 'node:path'
 import { resolveExports, type PathConditions } from 'resolve-pkg-maps'
 import { satisfies, valid, validRange } from 'semver'
-import { EnvHttpProxyAgent, request } from 'undici'
 import { readPackageSourceDefinitions, type PluginSourceDefinition } from '@pluxel/host/sources'
 import { isCompatibleWithHostTarget, parsePluginTargets } from '@pluxel/core/plugin-targets'
 import { manifestAt } from './local-package.ts'
@@ -50,72 +49,75 @@ export async function searchRegistry(
 			: 'pluxel-plugin-' + text.replaceAll(/\s+/g, '-')
 	const url = new URL(registry.url + '/-/v1/search')
 	url.search = new URLSearchParams({ text: terms, size: '20' }).toString()
-	const tls = {
-		ca: config.ca,
-		cert: config.cert,
-		key: config.key,
-		rejectUnauthorized: config.strictSsl,
-	}
-	const dispatcher = new EnvHttpProxyAgent({
-		httpProxy: config.httpProxy,
-		httpsProxy: config.httpsProxy,
-		noProxy: config.noProxy === true ? '*' : config.noProxy || undefined,
-		connect: tls,
-		requestTls: tls,
-		maxResponseSize: 1024 * 1024,
+	const response = await fetch(url, {
+		signal: AbortSignal.any([lifetime, AbortSignal.timeout(12_000)]),
+		headers: {
+			accept: 'application/json',
+			...(registry.auth && { authorization: registry.auth }),
+		},
 	})
-	try {
-		const { statusCode, body } = await request(url, {
-			dispatcher,
-			signal: AbortSignal.any([lifetime, AbortSignal.timeout(12000)]),
-			headers: {
-				accept: 'application/json',
-				...(registry.auth && { authorization: registry.auth }),
-			},
-		})
-		if (statusCode !== 200) {
-			await body.dump()
-			throw new Error(
-				'Registry search returned HTTP ' +
-					statusCode +
-					'. You can still check an exact package name.',
-			)
-		}
-		const data: unknown = await body.json()
-		if (!record(data) || !Array.isArray(data.objects))
-			throw new Error('Registry returned an invalid search response.')
-		const packages: PackageRegistryCandidate[] = []
-		for (const row of data.objects.slice(0, 20)) {
-			const pkg = record(row) ? row.package : null
-			if (
-				!record(pkg) ||
-				!isPackageName(pkg.name) ||
-				typeof pkg.version !== 'string' ||
-				!valid(pkg.version)
-			)
-				continue
-			if (
-				!includeAll &&
-				pkg.name !== text &&
-				!(scope && pkg.name.startsWith(scope + '/')) &&
-				!pkg.name.includes('pluxel') &&
-				!(
-					Array.isArray(pkg.keywords) &&
-					pkg.keywords.some((word) => typeof word === 'string' && /pluxel/i.test(word))
-				) &&
-				!(typeof pkg.description === 'string' && /\bpluxel\b/i.test(pkg.description))
-			)
-				continue
-			packages.push({
-				name: pkg.name,
-				version: pkg.version,
-				description: typeof pkg.description === 'string' ? pkg.description.slice(0, 500) : null,
-			})
-		}
-		return { registry: registry.url, packages }
-	} finally {
-		await dispatcher.destroy()
+	if (response.status !== 200) {
+		await response.body?.cancel()
+		throw new Error(
+			'Registry search returned HTTP ' +
+				response.status +
+				'. You can still check an exact package name.',
+		)
 	}
+	const data = await readBoundedJson(response, 1_048_576)
+	if (!record(data) || !Array.isArray(data.objects))
+		throw new Error('Registry returned an invalid search response.')
+	const packages: PackageRegistryCandidate[] = []
+	for (const row of data.objects.slice(0, 20)) {
+		const pkg = record(row) ? row.package : null
+		if (
+			!record(pkg) ||
+			!isPackageName(pkg.name) ||
+			typeof pkg.version !== 'string' ||
+			!valid(pkg.version)
+		)
+			continue
+		if (
+			!includeAll &&
+			pkg.name !== text &&
+			!(scope && pkg.name.startsWith(scope + '/')) &&
+			!pkg.name.includes('pluxel') &&
+			!(
+				Array.isArray(pkg.keywords) &&
+				pkg.keywords.some((word) => typeof word === 'string' && /pluxel/i.test(word))
+			) &&
+			!(typeof pkg.description === 'string' && /\bpluxel\b/i.test(pkg.description))
+		)
+			continue
+		packages.push({
+			name: pkg.name,
+			version: pkg.version,
+			description: typeof pkg.description === 'string' ? pkg.description.slice(0, 500) : null,
+		})
+	}
+	return { registry: registry.url, packages }
+}
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+	const reader = response.body?.getReader()
+	if (!reader) throw new Error('Registry returned an empty search response.')
+	const chunks: Uint8Array[] = []
+	let size = 0
+	try {
+		for (;;) {
+			const chunk = await reader.read()
+			if (chunk.done) break
+			size += chunk.value.length
+			if (size > maxBytes) {
+				await reader.cancel()
+				throw new Error('Registry search response exceeded size limit.')
+			}
+			chunks.push(chunk.value)
+		}
+	} finally {
+		reader.releaseLock()
+	}
+	return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)))
 }
 
 function relativeFile(path: unknown): path is string {

@@ -68,9 +68,6 @@
 	"peerDependencies": {
 		"@pluxel/core": "workspace:^"
 	},
-	"engines": {
-		"node": ">=24"
-	},
 	"pluxel": {
 		"artifactRoot": "dist",
 		"nodeArtifacts": true,

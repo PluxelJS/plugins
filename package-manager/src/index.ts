@@ -141,7 +141,7 @@ export class PackageManagerPlugin extends BasePlugin {
 			directory: resolve(rootDir, 'entries'),
 			include: ['*.mjs'],
 		})
-		const store = new ManagedPackageStore(await loadPnpmEngine(), {
+		const store = new ManagedPackageStore(loadPnpmEngine, {
 			rootDir,
 			ignoreScripts: this.config.ignoreScripts,
 			allowBuilds: this.config.allowBuilds,

@@ -837,7 +837,7 @@ it('consumes isolated built source, editor, browser and native artifacts', async
 		build: {
 			ssr: join(nativeChecker, 'acceptance-native-runner.ts'),
 			outDir: 'run',
-			target: 'node24',
+			target: 'node26',
 			rollupOptions: {
 				external: (id) => !id.startsWith('.') && !id.startsWith('/'),
 				output: { entryFileNames: 'native.mjs' },

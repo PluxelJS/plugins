@@ -126,15 +126,24 @@ export class ManagedPackageStore {
 	private readonly options: StoreOptions
 	private readonly market: PackageMarketClient
 	private pending?: PendingInstallation
+	private loadedEngine?: PnpmEngine
 
 	constructor(
-		private readonly engine: PnpmEngine,
+		private readonly engineSource: PnpmEngine | (() => Promise<PnpmEngine>),
 		options: StoreOptions,
 	) {
 		this.options = normalizeStoreOptions(options)
 		this.rootDir = resolve(this.options.rootDir)
 		this.entriesDir = resolve(this.rootDir, 'entries')
 		this.market = new PackageMarketClient(options.markets ?? [], options.signal)
+	}
+
+	private async requireEngine(): Promise<PnpmEngine> {
+		if (this.loadedEngine) return this.loadedEngine
+		const engine =
+			typeof this.engineSource === 'function' ? await this.engineSource() : this.engineSource
+		this.loadedEngine = engine
+		return engine
 	}
 
 	initialize(): Promise<void> {
@@ -213,9 +222,10 @@ export class ManagedPackageStore {
 				throw new Error('Managed entries contain an invalid package filename; repair offline')
 			if (!expected.has(file)) pendingRemovals.push(name)
 		}
+		const engine = await this.requireEngine()
 		return Object.freeze({
 			revision: this.revision,
-			engine: this.engine.engineVersion(),
+			engine: engine.engineVersion(),
 			rootDir: this.rootDir,
 			entriesDir: this.entriesDir,
 			packages: Object.freeze(packages.sort((left, right) => left.name.localeCompare(right.name))),
@@ -228,26 +238,28 @@ export class ManagedPackageStore {
 		})
 	}
 
-	searchRegistry(query: string, includeAll: boolean) {
+	async searchRegistry(query: string, includeAll: boolean) {
 		this.assertOpen()
 		const signal = this.options.signal
 			? AbortSignal.any([this.options.signal, this.browsing.signal])
 			: this.browsing.signal
-		return searchRegistry(this.engine.readConfig({ dir: this.rootDir }), query, includeAll, signal)
+		const engine = await this.requireEngine()
+		return searchRegistry(engine.readConfig({ dir: this.rootDir }), query, includeAll, signal)
 	}
 
 	async inspectRegistry(spec: string): Promise<PackageRegistryInspection> {
 		this.assertOpen()
 		if (typeof spec !== 'string') throw new TypeError('Enter a registry package name.')
-		const request = this.parseRequest(spec)
-		const config = this.engine.readConfig({ dir: this.rootDir })
+		const engine = await this.requireEngine()
+		const request = this.parseRequest(engine, spec)
+		const config = engine.readConfig({ dir: this.rootDir })
 		const registry = configuredRegistry(config, request.name)
 		const options = this.installOptions(
 			normalizeManifest({ dependencies: {} }),
 			this.rootDir,
 			config,
 		)
-		const resolution = await this.engine
+		const resolution = await engine
 			.resolveDependency(
 				{ alias: request.name, bareSpecifier: request.wanted },
 				{ ...options, fullMetadata: true },
@@ -317,15 +329,18 @@ export class ManagedPackageStore {
 				return { ok: false, failed: mutationBatchTooLarge(inputs.overflowInput).failed }
 			const failed = [...inputs.failed]
 			const requests = new Map<string, PackageRequest>()
-			for (const input of inputs.inputs) {
-				try {
-					const request = this.parseRequest(input)
-					const previous = requests.get(request.name)
-					if (previous && previous.wanted !== request.wanted)
-						throw new Error(`Conflicting specs for package ${request.name}`)
-					requests.set(request.name, request)
-				} catch (error) {
-					failed.push(failure(input, 'invalid_spec', error))
+			if (inputs.inputs.length > 0) {
+				const engine = await this.requireEngine()
+				for (const input of inputs.inputs) {
+					try {
+						const request = this.parseRequest(engine, input)
+						const previous = requests.get(request.name)
+						if (previous && previous.wanted !== request.wanted)
+							throw new Error(`Conflicting specs for package ${request.name}`)
+						requests.set(request.name, request)
+					} catch (error) {
+						failed.push(failure(input, 'invalid_spec', error))
+					}
 				}
 			}
 			if (failed.length > 0) return { ok: false, failed }
@@ -656,26 +671,29 @@ export class ManagedPackageStore {
 		if (normalized.tooLarge) return mutationBatchTooLarge(normalized.overflowInput)
 		const failed: PackageMutationFailure[] = [...normalized.failed]
 		const inputs = normalized.inputs
-		for (const input of inputs) {
-			try {
-				const parsed = this.parseRequest(input)
-				const previous = requests.get(parsed.name)
-				if (previous) {
-					if (previous.wanted !== parsed.wanted) {
-						failed.push(
-							failure(
-								input,
-								'invalid_spec',
-								new Error(`Conflicting specs for package ${parsed.name}`),
-							),
-						)
+		if (inputs.length > 0) {
+			const engine = await this.requireEngine()
+			for (const input of inputs) {
+				try {
+					const parsed = this.parseRequest(engine, input)
+					const previous = requests.get(parsed.name)
+					if (previous) {
+						if (previous.wanted !== parsed.wanted) {
+							failed.push(
+								failure(
+									input,
+									'invalid_spec',
+									new Error(`Conflicting specs for package ${parsed.name}`),
+								),
+							)
+						}
+						continue
 					}
-					continue
+					requests.set(parsed.name, parsed)
+					next.dependencies[parsed.name] = parsed.wanted
+				} catch (error) {
+					failed.push(failure(input, 'invalid_spec', error))
 				}
-				requests.set(parsed.name, parsed)
-				next.dependencies[parsed.name] = parsed.wanted
-			} catch (error) {
-				failed.push(failure(input, 'invalid_spec', error))
 			}
 		}
 		const requested = [...requests.keys()]
@@ -842,7 +860,8 @@ export class ManagedPackageStore {
 				await writeFile(resolve(directory, 'pnpm-lock.yaml'), lock)
 			}
 			let result: Awaited<ReturnType<PnpmEngine['install']>>
-			const options = this.installOptions(next, directory)
+			const engine = await this.requireEngine()
+			const options = this.installOptions(next, directory, engine.readConfig({ dir: this.rootDir }))
 			for (const expected of listMarketReleases?.values() ?? []) {
 				const scope = expected.name.startsWith('@') ? expected.name.split('/')[0]! : undefined
 				const registry = (scope && options.registries?.[scope]) || options.registries?.default
@@ -859,7 +878,7 @@ export class ManagedPackageStore {
 					)
 			}
 			try {
-				result = await this.engine.install(options)
+				result = await engine.install(options)
 			} catch (cause) {
 				throw new PublicMutationError(
 					'pnpm could not prepare the managed dependency graph; published installations remain available',
@@ -1112,7 +1131,7 @@ export class ManagedPackageStore {
 	private installOptions(
 		manifest: ManagedManifest,
 		directory: string,
-		config = this.engine.readConfig({ dir: this.rootDir }),
+		config: ResolvedConfig,
 	): InstallOptions {
 		const registries = Object.fromEntries(config.registries.map((item) => [item.name, item.url]))
 		const networkConfig = networkOptions(config)
@@ -1143,13 +1162,13 @@ export class ManagedPackageStore {
 		}
 	}
 
-	private parseRequest(input: string): PackageRequest {
+	private parseRequest(engine: PnpmEngine, input: string): PackageRequest {
 		const spec = input.trim()
 		if (!spec) throw new Error('Package specifier is empty')
 		if (spec.length > MAX_PACKAGE_SPEC_LENGTH) {
 			throw new Error(`Package specifier must not exceed ${MAX_PACKAGE_SPEC_LENGTH} characters`)
 		}
-		const parsed = this.engine.parseBareSpecifier(spec)
+		const parsed = engine.parseBareSpecifier(spec)
 		const name = parsedPackageName(parsed)
 		if (!name || !isPackageName(name)) throw new Error('Package specifier must name an npm package')
 		const wanted =

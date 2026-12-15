@@ -81,7 +81,7 @@
 		"valibot-form": "workspace:^"
 	},
 	"devDependencies": {
-		"@opentelemetry/api": "catalog:dev",
+		"@opentelemetry/api": "catalog:prod",
 		"@pluxel/cli": "workspace:*",
 		"@pluxel/core": "workspace:*",
 		"@pluxel/host": "workspace:*",
@@ -95,7 +95,7 @@
 		"vitest": "catalog:test"
 	},
 	"peerDependencies": {
-		"@opentelemetry/api": "catalog:peer",
+		"@opentelemetry/api": "catalog:prod",
 		"@pluxel/core": "workspace:^",
 		"@pluxel/services": "workspace:^",
 		"@pluxel/workbench": "workspace:^"

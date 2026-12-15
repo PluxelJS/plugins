@@ -38,7 +38,9 @@ render-local bytes 的调用方直接提交 native decoder。
 
 worker adapter 的 `createImage()` 只为 ECharts 一类必须同步返回 placeholder 的 platform contract 保留；它返回上游裸
 Image，直接写 `src` 不受 adapter byte budget 约束。`decodeImageInto()` 把 bounded bytes 写入并返回同一个 trusted
-placeholder，直到 Promise settle 前都独占该对象，避免“先 decode、再写 src”造成双重 native decode。worker snapshot
+placeholder，避免“先 decode、再写 src”造成双重 native decode。排队期间可以直接取消。一旦提交到原生解码器，
+即使收到取消信号也要等解码结束并清除回调，才用取消原因拒绝 Promise。调用方此后可以复用同一个 Image。
+worker snapshot
 携带 adapter-local concurrency/queue，多个图片 decode 不会绕过 admission。root decode 默认并发 2；每个 worker adapter
 默认并发 1，因为 Runtime worker pool 已经提供外层并行，避免默认 4 workers 再各提交 4 个 libuv work。该入口不是面向
 不可信输入的资源边界，Worker 本身也不是安全 sandbox。

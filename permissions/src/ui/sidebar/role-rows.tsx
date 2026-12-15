@@ -17,8 +17,8 @@ import {
 import { useState, type DragEvent, type FormEvent } from 'react'
 import type { PermissionRoleRef } from '../../contracts.ts'
 import { usePermissionLocale } from '../manager.scope.ts'
-import { roleRefKey, type ProjectedRole } from '../staging.ts'
-import { compareNatural, IconArrowDown, IconArrowUp, IconGrip, IconPlus } from '../support.tsx'
+import type { ProjectedRole } from '../staging.ts'
+import { IconArrowDown, IconArrowUp, IconGrip, IconPlus } from '../support.tsx'
 
 export function BaseRolePinnedRow({
 	role,
@@ -389,59 +389,4 @@ export function CreateRolePopover({
 			</Popover.Dropdown>
 		</Popover>
 	)
-}
-
-export interface RoleTreeRow {
-	readonly key: string
-	readonly role: ProjectedRole
-	readonly depth: number
-}
-
-export function buildRoleTreeRows(
-	roles: readonly ProjectedRole[],
-	needle: string,
-): readonly RoleTreeRow[] {
-	const byKey = new Map<string, ProjectedRole>()
-	const childrenMap = new Map<string, ProjectedRole[]>()
-	for (const role of roles) {
-		byKey.set(role.key, role)
-	}
-	for (const role of roles) {
-		for (const parent of role.parents) {
-			const pk = roleRefKey(parent)
-			if (!byKey.has(pk)) continue
-			let list = childrenMap.get(pk)
-			if (!list) {
-				list = []
-				childrenMap.set(pk, list)
-			}
-			list.push(role)
-		}
-	}
-	const sortRoles = (list: ProjectedRole[]) =>
-		list.sort((a, b) => (b.rank ?? -1) - (a.rank ?? -1) || compareNatural(a.name, b.name))
-
-	const roots = sortRoles(roles.filter((r) => r.parents.every((p) => !byKey.has(roleRefKey(p)))))
-	const rows: RoleTreeRow[] = []
-	const visit = (role: ProjectedRole, depth: number, path: Set<string>, pathKey: string) => {
-		const matches =
-			!needle ||
-			role.name.toLowerCase().includes(needle) ||
-			(role.description?.toLowerCase().includes(needle) ?? false)
-		const rowKey = `${pathKey}/${role.key}`
-		if (matches) {
-			rows.push({ key: rowKey, role, depth })
-		}
-		const children = sortRoles([...(childrenMap.get(role.key) ?? [])])
-		for (const child of children) {
-			if (path.has(child.key)) continue
-			const nextPath = new Set([...path, child.key])
-			visit(child, depth + 1, nextPath, rowKey)
-		}
-	}
-
-	for (const root of roots) {
-		visit(root, 0, new Set([root.key]), '')
-	}
-	return rows
 }

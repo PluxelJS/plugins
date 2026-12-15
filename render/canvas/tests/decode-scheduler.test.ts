@@ -8,23 +8,23 @@ describe('DecodeScheduler', () => {
 		const secondOwner = scheduler.createOwner()
 		const order: string[] = []
 		const firstGate = Promise.withResolvers<void>()
-		const first = scheduler.run(firstOwner, new AbortController().signal, async () => {
+		const first = scheduler.run(firstOwner, undefined, async () => {
 			order.push('first')
 			await firstGate.promise
 			return 'first'
 		})
-		const second = scheduler.run(firstOwner, new AbortController().signal, async () => {
+		const second = scheduler.run(firstOwner, undefined, async () => {
 			order.push('second')
 			return 'second'
 		})
-		const third = scheduler.run(firstOwner, new AbortController().signal, async () => {
+		const third = scheduler.run(firstOwner, undefined, async () => {
 			order.push('third')
 			return 'third'
 		})
 		await expect(
-			scheduler.run(firstOwner, new AbortController().signal, async () => 'overflow'),
+			scheduler.run(firstOwner, undefined, async () => 'overflow'),
 		).rejects.toMatchObject({ code: 'decode_busy' })
-		const other = scheduler.run(secondOwner, new AbortController().signal, async () => {
+		const other = scheduler.run(secondOwner, undefined, async () => {
 			order.push('other')
 			return 'other'
 		})
@@ -65,7 +65,7 @@ describe('DecodeScheduler', () => {
 			await waitForDecode(nativeGate.promise, controller.signal)
 		})
 		await entered.promise
-		const second = scheduler.run(owner, new AbortController().signal, async () => {
+		const second = scheduler.run(owner, undefined, async () => {
 			secondStarted = true
 		})
 
@@ -85,13 +85,13 @@ describe('DecodeScheduler', () => {
 		const owner = scheduler.createOwner()
 		const nativeGate = Promise.withResolvers<void>()
 		const entered = Promise.withResolvers<void>()
-		const first = scheduler.run(owner, new AbortController().signal, async (hold) => {
+		const first = scheduler.run(owner, undefined, async (hold) => {
 			hold(nativeGate.promise)
 			entered.resolve()
 		})
 		await entered.promise
 		await first
-		const queued = scheduler.run(owner, new AbortController().signal, async (): Promise<void> => {})
+		const queued = scheduler.run(owner, undefined, async (): Promise<void> => {})
 		const close = scheduler.close(new Error('scheduler stopped'))
 		let closed = false
 		void close.then((): undefined => {

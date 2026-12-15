@@ -888,6 +888,33 @@ it('publishes a role replacement only after commit and restores the same graph o
 	expect(next.isOk() && next.value.roleId).toBe(5)
 })
 
+it('rejects a deep forward-reference cycle as an atomic policy error', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const permissions = await host.start(PermissionsPlugin.nodeAddress())
+	// A long prefix leads into a two-node cycle. No transitive lists need to be materialized.
+	const count = 10_000
+	const result = await permissions.applyChanges({
+		expectedRevision: 0,
+		changes: Array.from({ length: count }, (_, index) => ({
+			kind: 'create-role' as const,
+			ref: String(index),
+			name: `Role ${index}`,
+			parents: [
+				{ kind: 'new-role' as const, ref: String(index === count - 1 ? count - 2 : index + 1) },
+			],
+		})),
+	})
+	expect(result.isErr() && result.error).toMatchObject({
+		code: 'invalid_policy',
+		field: `changes[${count - 2}].parents`,
+	})
+	const next = await permissions.createRole({ name: 'Reader', expectedRevision: 0 })
+	expect(next.isOk() && next.value).toMatchObject({ roleId: 2, policyRevision: 1 })
+})
+
 it('rejects a persisted inheritance cycle when loading the policy', async () => {
 	await using directory = await createDiskFixture({})
 	const node = PermissionsPlugin.nodeAddress()

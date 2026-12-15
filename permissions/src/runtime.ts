@@ -140,46 +140,62 @@ export interface ParentEdit {
 	readonly previous: readonly number[]
 }
 
+function inheritanceCycle(
+	visiting: ReadonlySet<number>,
+	roleId: number,
+	parentEdits?: ReadonlyMap<number, ParentEdit>,
+): Error {
+	const path = [...visiting]
+	const cycle = path.slice(path.indexOf(roleId))
+	cycle.push(roleId)
+	// Attribute the cycle to an added edge, even when other roles repeated their parents.
+	for (let i = 1; i < cycle.length; i++) {
+		const edit = parentEdits?.get(cycle[i - 1]!)
+		if (edit && !edit.previous.includes(cycle[i]!))
+			return new InvalidPolicy(`changes[${edit.index}].parents`, 'Role inheritance cycle detected')
+	}
+	return new Error(`Role inheritance cycle in permissions policy: ${cycle.join(' -> ')}`)
+}
+
 export function computeRoleAncestors(
 	roles: ReadonlyMap<number, PermissionRole>,
 	parentEdits?: ReadonlyMap<number, ParentEdit>,
 ): ReadonlyMap<number, readonly number[]> {
 	const ancestors = new Map<number, readonly number[]>()
 	const visiting = new Set<number>()
-	const visit = (roleId: number): readonly number[] => {
-		const cached = ancestors.get(roleId)
-		if (cached !== undefined) return cached
-		const role = roles.get(roleId)
-		if (!role) throw new Error(`Missing parent role ${roleId} in permissions policy`)
-		if (role.parentIds.length === 0) return NO_PARENTS
-		if (visiting.has(roleId)) {
-			const path = [...visiting]
-			const cycle = path.slice(path.indexOf(roleId))
-			cycle.push(roleId)
-			// Attribute the cycle to an added edge, even when other roles repeated their parents.
-			for (let i = 1; i < cycle.length; i++) {
-				const edit = parentEdits?.get(cycle[i - 1]!)
-				if (edit && !edit.previous.includes(cycle[i]!))
-					throw new InvalidPolicy(
-						`changes[${edit.index}].parents`,
-						'Role inheritance cycle detected',
-					)
-			}
-			throw new Error(`Role inheritance cycle in permissions policy: ${cycle.join(' -> ')}`)
-		}
-		visiting.add(roleId)
-		const collected = new Set<number>()
-		for (const parentId of role.parentIds) {
-			collected.add(parentId)
-			for (const grand of visit(parentId)) collected.add(grand)
-		}
-		visiting.delete(roleId)
-		const list = Object.freeze([...collected].sort((a, b) => a - b))
-		ancestors.set(roleId, list)
-		return list
+	const stack: { role: PermissionRole; nextParent: number; collected: Set<number> }[] = []
+	const enter = (role: PermissionRole) => {
+		visiting.add(role.roleId)
+		stack.push({ role, nextParent: 0, collected: new Set() })
 	}
-	for (const [roleId, role] of roles) {
-		if (role.parentIds.length > 0) visit(roleId)
+	for (const root of roles.values()) {
+		if (root.parentIds.length === 0 || ancestors.has(root.roleId)) continue
+		enter(root)
+		while (stack.length > 0) {
+			const frame = stack.at(-1)!
+			const { role, collected } = frame
+			const parentId = role.parentIds[frame.nextParent]
+			if (parentId === undefined) {
+				ancestors.set(role.roleId, Object.freeze([...collected].sort((a, b) => a - b)))
+				visiting.delete(role.roleId)
+				stack.pop()
+				continue
+			}
+			const inherited = ancestors.get(parentId)
+			if (!inherited) {
+				const parent = roles.get(parentId)
+				if (!parent) throw new Error(`Missing parent role ${parentId} in permissions policy`)
+				if (visiting.has(parentId)) throw inheritanceCycle(visiting, parentId, parentEdits)
+				if (parent.parentIds.length > 0) {
+					// Resume this edge once the parent has published its complete ancestor list.
+					enter(parent)
+					continue
+				}
+			}
+			frame.nextParent++
+			collected.add(parentId)
+			if (inherited) for (const ancestor of inherited) collected.add(ancestor)
+		}
 	}
 	return ancestors
 }

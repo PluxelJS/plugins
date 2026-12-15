@@ -4,7 +4,6 @@ import { CanvasError, CanvasStoppedError } from './contracts.ts'
 type ScheduledDecode = {
 	state: 'queued' | 'running' | 'settled'
 	readonly owner: DecodeSchedulerOwner
-	readonly signal: AbortSignal
 	readonly onAbort: () => void
 	start(): void
 	reject(reason: Error): void
@@ -43,31 +42,32 @@ export class DecodeScheduler {
 
 	run<T>(
 		owner: DecodeSchedulerOwner,
-		signal: AbortSignal,
+		signal: AbortSignal | undefined,
 		task: (hold: (work: Promise<unknown>) => void) => Promise<T>,
 	): Promise<T> {
 		if (!this.active || !owner.active) {
 			return Promise.reject(new CanvasStoppedError('Canvas decode owner is stopped'))
 		}
-		if (signal.aborted) return Promise.reject(abortReason(signal))
+		if (signal?.aborted) return Promise.reject(abortReason(signal))
 
 		return new Promise<T>((resolve, reject) => {
 			let decode!: ScheduledDecode
 			const settle = (callback: () => void) => {
 				if (decode.state === 'settled') return
 				decode.state = 'settled'
-				signal.removeEventListener('abort', decode.onAbort)
+				signal?.removeEventListener('abort', decode.onAbort)
 				callback()
 			}
 			decode = {
 				state: 'queued',
 				owner,
-				signal,
-				onAbort: () => this.cancelQueued(decode, abortReason(signal)),
+				onAbort: () => {
+					if (signal) this.cancelQueued(decode, abortReason(signal))
+				},
 				start: () => {
 					if (decode.state !== 'queued') return
 					decode.state = 'running'
-					signal.removeEventListener('abort', decode.onAbort)
+					signal?.removeEventListener('abort', decode.onAbort)
 					this.activeDecodes += 1
 					const held: Promise<unknown>[] = []
 					const execution = Promise.resolve().then(() =>
@@ -109,7 +109,7 @@ export class DecodeScheduler {
 				decode.reject(new CanvasError('decode_busy', 'Caller Canvas decode queue is full'))
 				return
 			}
-			signal.addEventListener('abort', decode.onAbort, { once: true })
+			signal?.addEventListener('abort', decode.onAbort, { once: true })
 			owner.queue.add(decode)
 			this.queuedDecodes += 1
 			this.enqueueOwner(owner)
@@ -171,7 +171,7 @@ export class DecodeScheduler {
 	}
 }
 
-function abortReason(signal: AbortSignal): Error {
+export function abortReason(signal: AbortSignal): Error {
 	return signal.reason instanceof Error
 		? signal.reason
 		: new DOMException('Canvas image decode aborted', 'AbortError')

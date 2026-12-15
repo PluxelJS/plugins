@@ -92,7 +92,8 @@ Worker options 只暴露可跨线程的部分，fetch callback、loader、Render
 - Takumi root 原样传递上游 `signal`；已经进入 native `compute()` 的 work 不可抢占，实际完成阶段遵循上游契约；
 - Takumi `*InWorker()` 的 signal 交给共享 Workers；运行中取消终止该线程并使其所有缓存失效，native work 结束前仍占执行 slot；
 - Markdown renderer 的 `close()` abort 本 handle 的任务并等待其 settle；公式编译通过 TypstPlugin 使用同一 signal；
-- Canvas native image decode 已提交后不能真正取消，abort 只停止等待并丢弃迟到结果；
+- Canvas 已提交的原生图片解码无法中断。`decodeImage()` 取消时立即停止等待，调度器仍占用名额直到解码完成。
+  `decodeImageInto()` 要等原生解码器释放调用方的占位符，才会以取消原因拒绝 Promise。
 - Fonts native registry mutation 是短小、有 byte ceiling、不可取消的 commit 段。
 
 受管能力的 deadline 覆盖自身声明的 queue/prepare/render 阶段，不能抢占已运行的 native work 或上游单次同步函数。

@@ -10,14 +10,12 @@ import {
 	type CanvasWorkerSnapshot,
 	type DecodeImageOptions,
 } from './contracts.ts'
-import { DecodeScheduler, waitForDecode } from './decode-scheduler.ts'
+import { abortReason, DecodeScheduler, waitForDecode } from './decode-scheduler.ts'
 import {
 	assertCanvasDimensions,
 	normalizeCanvasWorkerSnapshot,
 	resolveDecodeOptions,
 } from './worker-internal.ts'
-
-const neverAbortSignal = new AbortController().signal
 
 /** Create a caller-owned native Canvas adapter from a detached host policy snapshot. */
 export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): CanvasWorkerAdapter {
@@ -32,6 +30,37 @@ export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): Canva
 	const requireActive = (): void => {
 		if (!active) throw new CanvasStoppedError('Canvas worker adapter is closed')
 	}
+	function decode(data: Uint8Array, options: DecodeImageOptions, placeholder?: NativeImage) {
+		if (!(data instanceof Uint8Array) || data.byteLength <= 0) {
+			throw new CanvasError('invalid_image', 'decodeImage() requires non-empty Uint8Array data')
+		}
+		if (data.byteLength > normalized.limits.maxImageBytes) {
+			throw new CanvasError(
+				'image_bytes_exceeded',
+				`Encoded image is ${data.byteLength} bytes; the configured limit is ${normalized.limits.maxImageBytes}`,
+			)
+		}
+		const { dataOwnership, signal } = resolveDecodeOptions(options)
+		return scheduler.run(schedulerOwner, signal, async (hold): Promise<NativeImage> => {
+			if (signal?.aborted) throw abortReason(signal)
+			const source = dataOwnership === 'owned' ? data : Buffer.from(data)
+			const task = decodeNativeImageInto(
+				placeholder ?? new NativeImage(),
+				source,
+				placeholder ? signal : undefined,
+			)
+			// Only a private image can outlive the caller's wait.
+			let result = task
+			if (!placeholder && signal) {
+				hold(task)
+				result = waitForDecode(task, signal)
+			}
+			const decoded = await result
+			assertCanvasDimensions(decoded.width, decoded.height, normalized.limits)
+			return decoded
+		})
+	}
+
 	const adapter: CanvasWorkerAdapter = {
 		snapshot: normalized,
 		async close() {
@@ -62,87 +91,56 @@ export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): Canva
 			requireActive()
 			return new NativeImage()
 		},
-		decodeImageInto(image, data, options = {}) {
-			if (!active) {
-				return Promise.reject(new CanvasStoppedError('Canvas worker adapter is closed'))
-			}
+		async decodeImageInto(image, data, options = {}) {
+			requireActive()
 			if (!(image instanceof NativeImage)) {
-				return Promise.reject(
-					new CanvasError(
-						'invalid_image',
-						'decodeImageInto() requires a worker-local Canvas Image',
-					),
+				throw new CanvasError(
+					'invalid_image',
+					'decodeImageInto() requires a worker-local Canvas Image',
 				)
 			}
-			return decodeImage(image, data, normalized, scheduler, schedulerOwner, options)
+			return decode(data, options, image)
 		},
-		decodeImage(data, options = {}) {
-			if (!active) {
-				return Promise.reject(new CanvasStoppedError('Canvas worker adapter is closed'))
-			}
-			return decodeImage(new NativeImage(), data, normalized, scheduler, schedulerOwner, options)
+		async decodeImage(data, options = {}) {
+			requireActive()
+			return decode(data, options)
 		},
 	}
 	return Object.freeze(adapter)
 }
 
-async function decodeImage(
+function decodeNativeImageInto(
 	image: NativeImage,
-	data: Uint8Array,
-	snapshot: CanvasWorkerSnapshot,
-	scheduler: DecodeScheduler,
-	schedulerOwner: ReturnType<DecodeScheduler['createOwner']>,
-	options: DecodeImageOptions,
+	source: Uint8Array,
+	placeholderSignal?: AbortSignal,
 ): Promise<NativeImage> {
-	if (!(data instanceof Uint8Array) || data.byteLength <= 0) {
-		throw new CanvasError('invalid_image', 'decodeImage() requires non-empty Uint8Array data')
-	}
-	if (data.byteLength > snapshot.limits.maxImageBytes) {
-		throw new CanvasError(
-			'image_bytes_exceeded',
-			`Encoded image is ${data.byteLength} bytes; the configured limit is ${snapshot.limits.maxImageBytes}`,
-		)
-	}
-	const { dataOwnership, signal = neverAbortSignal } = resolveDecodeOptions(options)
-	return scheduler.run(schedulerOwner, signal, async (hold): Promise<NativeImage> => {
-		const source = dataOwnership === 'owned' ? data : Buffer.from(data)
-		const task = decodeNativeImageInto(image, source).catch((cause: unknown) => {
-			throw new CanvasError('invalid_image', 'Native image decoder rejected the image data', {
-				cause,
-			})
-		})
-		hold(task)
-		const decoded = await waitForDecode(task, signal)
-		assertCanvasDimensions(decoded.width, decoded.height, snapshot.limits)
-		return decoded
-	})
-}
-
-function decodeNativeImageInto(image: NativeImage, source: Uint8Array): Promise<NativeImage> {
 	return new Promise<NativeImage>((resolve, reject) => {
 		let settled = false
-		const settle = (callback: () => void): void => {
+		const settle = (error?: CanvasError): void => {
 			if (settled) return
 			settled = true
 			image.onload = undefined
 			image.onerror = undefined
-			callback()
+			// A caller can reuse the placeholder as soon as its promise settles.
+			if (placeholderSignal?.aborted) reject(abortReason(placeholderSignal))
+			else if (error) reject(error)
+			else resolve(image)
 		}
+		const fail = (cause: unknown) =>
+			settle(
+				new CanvasError('invalid_image', 'Native image decoder rejected the image data', { cause }),
+			)
 		image.onload = () => {
-			// Canvas 1.0.8 keeps the native image mutably borrowed while invoking onload.
-			// Defer decode until the callback returns so the borrow has been released.
+			// Defer decode until the native onload callback releases its mutable borrow.
 			void Promise.resolve()
 				.then(() => image.decode())
-				.then(
-					() => settle(() => resolve(image)),
-					(cause: unknown) => settle(() => reject(cause)),
-				)
+				.then(() => settle(), fail)
 		}
-		image.onerror = (cause) => settle(() => reject(cause))
+		image.onerror = fail
 		try {
 			image.src = source
 		} catch (cause) {
-			settle(() => reject(cause))
+			fail(cause)
 		}
 	})
 }

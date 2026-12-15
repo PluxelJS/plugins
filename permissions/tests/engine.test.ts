@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import { describe, expect, it } from 'vitest'
 import { PermissionCatalog, type ActionSlot } from '../src/catalog.ts'
-import { compactMask, readMaskAllow, readMaskDeny } from '../src/compact-mask.ts'
+import { compactMask } from '../src/compact-mask.ts'
 import {
 	activeMemberships,
 	compileOwner,
@@ -22,6 +22,7 @@ import {
 	canFromRoles,
 	ownerEffect,
 	effectiveWords,
+	resolveWord,
 } from '../src/evaluator.ts'
 import { subjectContextKeys } from '../src/input.ts'
 import { computeRoleAncestors } from '../src/runtime.ts'
@@ -247,11 +248,9 @@ it('uses all four mask shapes and preserves bit 31 and unsigned words', () => {
 	] as const) {
 		const mask = compactMask(new Map(words.map((index) => [index, { allow: 1 << 31, deny: 1 }])))
 		expect(mask.kind).toBe(expected)
-		expect(Object.keys(mask)).toEqual(['kind', 'word0', 'allow0', 'deny0', 'data'])
-		expect(readMaskAllow(mask, words[0] ?? 1)).toBe(words.length > 0 ? 0x80000000 : 0)
-		expect(readMaskDeny(mask, words.at(-1) ?? 1)).toBe(words.length > 0 ? 1 : 0)
-		expect(readMaskAllow(mask, 99)).toBe(0)
-		expect(readMaskDeny(mask, -2)).toBe(0)
+		const tiers = [{ masks: [mask], expiries: null, expiresAt: Infinity }]
+		for (const word of words) expect(resolveWord(tiers, word, 1)).toBe(0x80000000)
+		for (const missing of [-2, 5, 99]) expect(resolveWord(tiers, missing, 1)).toBe(1)
 	}
 })
 

@@ -11,7 +11,7 @@
 5. 常驻基础组 `BASE_ROLE_ID = 1` 裁决。
 6. 动作的 `defaultEffect` 决定未表态的位。
 
-组继承采用静态全局 DAG（`permission_role_parents`）。启动与恢复时从权威记录计算传递祖先 `roleAncestors`，遇到继承环或缺失的父角色即拒绝加载。变更继承边或删除角色时，提交前用同一次遍历检查环并计算新索引。成环错误指向新增环路边的 `changes[i].parents`。
+组继承采用静态全局 DAG（`permission_role_parents`）。启动与恢复时从权威记录计算传递祖先 `roleAncestors`，遇到继承环或缺失的父角色即拒绝加载。变更继承边或删除角色时，提交前用同一次遍历检查环并计算新索引。成环错误指向新增环路边的 `changes[i].parents`。工作台按当前草稿一次收集子角色和后代，筛除会成环的父角色候选。提交时由引擎校验最终继承图。
 
 [编译器](src/compiler.ts)构建主体的 `MembershipIndex` 时，将每条直接成员绑定展开到该角色和所有祖先，沿用原选择器与有效期。裁决直接查询展开后的索引。`referencedRoleIds` 同时记录直接角色和祖先，供缓存失效时使用。
 
@@ -73,7 +73,7 @@ Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workb
 前端（[src/ui/](src/ui)）采用主从暂存编辑器架构：
 
 - **查询层（[manager.scope.ts](src/ui/manager.scope.ts)）**：`workspaceOverviewDto` 返回角色与维度，`ownerPolicyDto` 返回选中对象的策略。主体、授权和角色成员按页读取。`allActionsQuery` 按语言缓存动作目录供本地检索。
-- **不可变暂存引擎（[staging.ts](src/ui/staging.ts)）**：跨角色与主体暂存新建角色（确定性 `ref`）、改名/改备注/批量拖拽重排 Rank、继承边变更（带客户端 `wouldCreateCycle` 环检测）、规则与成员绑定的新增/原地修改/撤销，支持单条还原、Diff 预览并编译为一次原子 `applyChangesDto` 提交；提交失败（如 `revision_conflict`）保留草稿。
+- **不可变暂存引擎（[staging.ts](src/ui/staging.ts)）**：跨角色与主体暂存新建角色（确定性 `ref`）、改名/改备注/批量拖拽重排 Rank、继承边变更、规则与成员绑定的新增/原地修改/撤销，支持单条还原、Diff 预览并编译为一次原子 `applyChangesDto` 提交；提交失败（如 `revision_conflict`）保留草稿。
 - **主从编辑与矩阵视图**：左侧实体导航（[sidebar.tsx](src/ui/sidebar.tsx)）支持按 Rank 拖拽重排与继承树视图、角色计数及候选搜索主体；右侧主编辑区（[entity-editor.tsx](src/ui/entity-editor.tsx)、[grant-table.tsx](src/ui/grant-table.tsx)、[quick-add-bar.tsx](src/ui/quick-add-bar.tsx)）提供行内效果/情境/有效期编辑、批量工具条、继承规则覆写与底部常驻多选快捷添加条（支持锁定情境）；多组矩阵（[matrix-view.tsx](src/ui/matrix-view.tsx)）与暂存草稿共享状态；模拟测试（[explain-drawer.tsx](src/ui/explain-drawer.tsx)）与范围维护（[maintenance-drawer.tsx](src/ui/maintenance-drawer.tsx)）以右侧滑出抽屉呈现。
 
 ## 验证入口

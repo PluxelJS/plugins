@@ -88,20 +88,6 @@ export function maskOffset(mask: CompactMask, data: Uint32Array, word: number): 
 	return index < 0 ? -1 : index + 1
 }
 
-export function readMaskAllow(mask: CompactMask, word: number): number {
-	const data = mask.data
-	if (!data) return mask.word0 === word ? mask.allow0 : 0
-	const offset = maskOffset(mask, data, word)
-	return offset < 0 ? 0 : data[offset]!
-}
-
-export function readMaskDeny(mask: CompactMask, word: number): number {
-	const data = mask.data
-	if (!data) return mask.word0 === word ? mask.deny0 : 0
-	const offset = maskOffset(mask, data, word)
-	return offset < 0 ? 0 : data[offset + 1]!
-}
-
 export function visitMaskWords(
 	mask: CompactMask,
 	visit: (word: number, allow: number, deny: number) => void,

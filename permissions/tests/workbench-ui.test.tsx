@@ -292,7 +292,7 @@ import {
 	stageUpdateMembership,
 	stageUpdateRole,
 	undoDeleteRole,
-	wouldCreateCycle,
+	projectRoleRelations,
 } from '../src/ui/staging.ts'
 import {
 	compareNatural,
@@ -401,44 +401,27 @@ describe('staging engine', () => {
 		})
 	})
 
-	it('detects direct, transitive, self, and new-role inheritance cycles while allowing diamond DAGs', () => {
-		let draft = createEmptyDraft()
-		const created = stageCreateRole(draft, {
+	it('excludes self, descendants and current parents while allowing a second path to an ancestor', () => {
+		const created = stageCreateRole(createEmptyDraft(), {
 			name: '底层组',
 			rank: 10,
 			parents: [{ kind: 'role', roleId: 2 }],
 		})
-		draft = created.draft
-		const projected = applyDraftToRoles(baselineRoles, draft)
-
-		// Self loop
-		expect(
-			wouldCreateCycle(projected, { kind: 'role', roleId: 2 }, { kind: 'role', roleId: 2 }),
-		).toBe(true)
-		// Direct cycle: 2 -> 3 already exists, so 3 -> 2 must be rejected
-		expect(
-			wouldCreateCycle(projected, { kind: 'role', roleId: 3 }, { kind: 'role', roleId: 2 }),
-		).toBe(true)
-		// Transitive cycle across new-role: new -> 2 -> 3, so 3 -> new must be rejected
-		expect(
-			wouldCreateCycle(
-				projected,
-				{ kind: 'role', roleId: 3 },
-				{ kind: 'new-role', ref: created.ref },
-			),
-		).toBe(true)
-		// Valid diamond edge: new -> 3 is fine (2 -> 3 and new -> 2 -> 3)
-		expect(
-			wouldCreateCycle(
-				projected,
-				{ kind: 'new-role', ref: created.ref },
-				{ kind: 'role', roleId: 3 },
-			),
-		).toBe(false)
-		// Valid independent role edge: VIP(4) -> 2
-		expect(
-			wouldCreateCycle(projected, { kind: 'role', roleId: 4 }, { kind: 'role', roleId: 2 }),
-		).toBe(false)
+		const roles = applyDraftToRoles(baselineRoles, created.draft)
+		const [base, admin, moderator, vip, added] = roles
+		const relations = projectRoleRelations(roles, moderator!)
+		expect(relations.childRoles).toEqual([admin])
+		expect(relations.addableParentKeys).toEqual(new Set([vip!.key]))
+		expect(projectRoleRelations(roles, base!).addableParentKeys.size).toBe(0)
+		expect(projectRoleRelations(roles, added!).addableParentKeys).toEqual(
+			new Set([moderator!.key, vip!.key]),
+		)
+		expect(projectRoleRelations(roles, vip!).addableParentKeys).toContain(admin!.key)
+		const remaining = applyDraftToRoles(baselineRoles, stageDeleteRole(created.draft, 2))
+		expect(projectRoleRelations(remaining, remaining[2]!).childRoles).toEqual([])
+		expect(projectRoleRelations(remaining, remaining[3]!).addableParentKeys).not.toContain(
+			admin!.key,
+		)
 	})
 
 	it('reorders ranked roles into clean descending multiples of 10 and stages only changed ranks', () => {

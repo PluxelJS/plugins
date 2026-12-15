@@ -273,6 +273,7 @@ import {
 	applyDraftToOwnerPolicy,
 	applyDraftToRoles,
 	buildRoleNameMap,
+	buildRoleTreeRows,
 	compileStagedChanges,
 	countStagedChanges,
 	createEmptyDraft,
@@ -422,6 +423,46 @@ describe('staging engine', () => {
 		expect(projectRoleRelations(remaining, remaining[3]!).addableParentKeys).not.toContain(
 			admin!.key,
 		)
+	})
+
+	it('shows every parent edge but expands shared descendants only once in sidebar order', () => {
+		const makeRole = (roleId: number, ...parentIds: number[]) => ({
+			...baselineRoles[1]!,
+			roleId,
+			parentIds,
+		})
+		const roles = applyDraftToRoles(
+			[makeRole(2), makeRole(4, 2), makeRole(3, 2), makeRole(5, 3, 4), makeRole(6, 5)],
+			createEmptyDraft(),
+		)
+		const rows = buildRoleTreeRows(roles)
+		expect(rows.map(({ role, depth }) => [role.roleId, depth])).toEqual([
+			[2, 0],
+			[4, 1],
+			[5, 2],
+			[6, 3],
+			[3, 1],
+			[5, 2],
+		])
+		expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length)
+
+		// A modified-only filter can omit parents. Their visible children become roots.
+		const filtered = buildRoleTreeRows(roles.slice(1))
+		expect(filtered.filter((row) => row.depth === 0).map((row) => row.role.roleId)).toEqual([4, 3])
+	})
+
+	it('walks a deep sidebar chain without recursive calls', () => {
+		const roles = applyDraftToRoles(
+			Array.from({ length: 10_000 }, (_, index) => ({
+				...baselineRoles[1]!,
+				roleId: index + 2,
+				parentIds: index === 0 ? [] : [index + 1],
+			})),
+			createEmptyDraft(),
+		)
+		const rows = buildRoleTreeRows(roles)
+		expect(rows).toHaveLength(roles.length)
+		expect(rows.at(-1)?.depth).toBe(roles.length - 1)
 	})
 
 	it('reorders ranked roles into clean descending multiples of 10 and stages only changed ranks', () => {
@@ -740,6 +781,35 @@ describe('Workbench Master-Detail UI SSR', () => {
 			mockWritable = false
 		}
 	})
+
+	it.each(['roles', 'subjects'] as const)(
+		'skips tree traversal when opening the %s tab',
+		(initialTab) => {
+			const draft = createEmptyDraft()
+			const roles = applyDraftToRoles(baselineRoles, draft)
+			const parents = roles[1]!.parents
+			const readParents = vi.fn(() => parents)
+			Object.defineProperty(roles[1]!, 'parents', { get: readParents })
+			renderToStaticMarkup(
+				<MantineProvider>
+					<EntitySidebar
+						roles={roles}
+						baselineRoles={baselineRoles}
+						roleNameMap={buildRoleNameMap(baselineRoles, draft)}
+						draft={draft}
+						selection={undefined}
+						writable={false}
+						refresh={0}
+						initialTab={initialTab}
+						onSelect={() => {}}
+						onDraftChange={() => {}}
+						onSubjectPick={() => {}}
+					/>
+				</MantineProvider>,
+			)
+			expect(readParents).not.toHaveBeenCalled()
+		},
+	)
 
 	it('renders EntitySidebar subjects tab with role filter, recent entities, modified-only pill, and live candidate combobox', () => {
 		mockWritable = false

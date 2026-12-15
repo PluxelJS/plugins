@@ -28,10 +28,9 @@ import type {
 	StagingDraft,
 } from './types.ts'
 
-export function projectRoleRelations(roles: readonly ProjectedRole[], role: ProjectedRole) {
+function groupRoleChildren(roles: readonly ProjectedRole[]) {
 	const children = new Map<string, ProjectedRole[]>()
 	for (const candidate of roles) {
-		if (candidate.status === 'removed') continue
 		for (const parent of candidate.parents) {
 			const key = roleRefKey(parent)
 			const group = children.get(key)
@@ -40,15 +39,53 @@ export function projectRoleRelations(roles: readonly ProjectedRole[], role: Proj
 		}
 	}
 
+	return children
+}
+
+interface RoleTreeRow {
+	readonly key: string
+	readonly role: ProjectedRole
+	readonly depth: number
+}
+
+/** Keep the sidebar's rank/name order and show a shared role under each of its parents. */
+export function buildRoleTreeRows(sortedRoles: readonly ProjectedRole[]): readonly RoleTreeRow[] {
+	const included = new Set(sortedRoles.map((role) => role.key))
+	const children = groupRoleChildren(sortedRoles)
+	const pending: RoleTreeRow[] = []
+	for (let index = sortedRoles.length - 1; index >= 0; index--) {
+		const role = sortedRoles[index]!
+		if (role.parents.every((parent) => !included.has(roleRefKey(parent)))) {
+			pending.push({ key: role.key, role, depth: 0 })
+		}
+	}
+	const rows: RoleTreeRow[] = []
+	while (pending.length > 0) {
+		const row = pending.pop()!
+		rows.push(row)
+		const group = children.get(row.role.key)
+		if (!group) continue
+		// Each edge gets one row. Only the first occurrence expands the role's children.
+		children.delete(row.role.key)
+		for (let index = group.length - 1; index >= 0; index--) {
+			const child = group[index]!
+			pending.push({ key: `${row.role.key}/${child.key}`, role: child, depth: row.depth + 1 })
+		}
+	}
+	return rows
+}
+
+export function projectRoleRelations(roles: readonly ProjectedRole[], role: ProjectedRole) {
+	const active = roles.filter((candidate) => candidate.status !== 'removed')
+	const children = groupRoleChildren(active)
 	const addableParentKeys = new Set<string>()
 	if (!role.isBase && role.status !== 'removed') {
 		// Set iteration visits newly added descendants once, even along diamond paths.
 		const excluded = new Set([role.key])
 		for (const key of excluded) for (const child of children.get(key) ?? []) excluded.add(child.key)
 		for (const parent of role.parents) excluded.add(roleRefKey(parent))
-		for (const candidate of roles) {
-			if (!candidate.isBase && candidate.status !== 'removed' && !excluded.has(candidate.key))
-				addableParentKeys.add(candidate.key)
+		for (const candidate of active) {
+			if (!candidate.isBase && !excluded.has(candidate.key)) addableParentKeys.add(candidate.key)
 		}
 	}
 	return { childRoles: children.get(role.key) ?? [], addableParentKeys }

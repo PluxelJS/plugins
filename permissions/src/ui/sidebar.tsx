@@ -18,14 +18,10 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { PermissionRoleOverview } from '../contracts.ts'
 import { CandidateInput, type PickedCandidate } from './candidate-input.tsx'
 import { usePermissionLocale } from './manager.scope.ts'
-import {
-	BaseRolePinnedRow,
-	buildRoleTreeRows,
-	CreateRolePopover,
-	RoleRow,
-} from './sidebar/role-rows.tsx'
+import { BaseRolePinnedRow, CreateRolePopover, RoleRow } from './sidebar/role-rows.tsx'
 import { SubjectsTabList } from './sidebar/subjects-tab.tsx'
 import {
+	buildRoleTreeRows,
 	reorderRankedRoles,
 	selectionKey,
 	stageCreateRole,
@@ -151,6 +147,13 @@ export function EntitySidebar({
 		)
 	}
 
+	const treeRows = useMemo(() => {
+		if (sidebarTab !== 'roles' || roleView !== 'tree') return []
+		const sorted = rankedRoles.concat(functionalRoles)
+		return buildRoleTreeRows(onlyModified ? sorted.filter((role) => role.dirty) : sorted)
+	}, [sidebarTab, roleView, rankedRoles, functionalRoles, onlyModified])
+
+	const visibleTree = roleNeedle ? treeRows.filter(({ role }) => matchesRoleFilter(role)) : treeRows
 	const visibleRanked = rankedRoles.filter(matchesRoleFilter)
 	const visibleFunctional = functionalRoles.filter(matchesRoleFilter)
 	const visibleBase = baseRole && matchesRoleFilter(baseRole) ? baseRole : undefined
@@ -202,15 +205,6 @@ export function EntitySidebar({
 					label: r.rank !== null ? `${r.name} (R${r.rank})` : r.name,
 				})),
 		[baselineRoles],
-	)
-
-	const treeRows = useMemo(
-		() =>
-			buildRoleTreeRows(
-				roles.filter((r) => !r.isBase && (!onlyModified || r.dirty)),
-				roleNeedle,
-			),
-		[roles, onlyModified, roleNeedle],
 	)
 
 	function recentEntityLabel(entry: EntitySelection): string {
@@ -399,7 +393,7 @@ export function EntitySidebar({
 								/>
 								{(roleView === 'rank'
 									? visibleRanked.length > 0 || visibleFunctional.length > 0
-									: treeRows.length > 0) && <Divider />}
+									: visibleTree.length > 0) && <Divider />}
 							</>
 						)}
 
@@ -530,14 +524,14 @@ export function EntitySidebar({
 							</>
 						) : (
 							<Stack gap={3}>
-								{treeRows.length === 0 && !visibleBase && (
+								{visibleTree.length === 0 && !visibleBase && (
 									<Text size="xs" c="dimmed" px={4}>
 										{onlyModified
 											? m.no_modified_roles({}, { locale })
 											: m.no_matching_roles({}, { locale })}
 									</Text>
 								)}
-								{treeRows.map(({ role, depth, key }) => (
+								{visibleTree.map(({ role, depth, key }) => (
 									<Box key={key} pl={depth * 14}>
 										<RoleRow
 											role={role}

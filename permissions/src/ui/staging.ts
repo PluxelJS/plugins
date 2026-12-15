@@ -36,6 +36,7 @@ export {
 	applyDraftToOwnerPolicy,
 	applyDraftToRoles,
 	buildRoleNameMap,
+	buildRoleTreeRows,
 	countStagedChanges,
 	describeStagedChanges,
 	hasSubjectStagedChanges,

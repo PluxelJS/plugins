@@ -156,7 +156,7 @@ it('pnpm shares immutable dependency slots across private installations', async 
 		await mkdir(resolve(root, 'node_modules/fixture-plain'))
 		await writeFile(
 			resolve(root, 'node_modules/fixture-plain/package.json'),
-			JSON.stringify({ name: 'fixture-plain', type: 'module', exports: './index.mjs' }),
+			JSON.stringify({ name: 'fixture-plain', type: 'module', exports: './index.mjs', pluxel: {} }),
 		)
 		await writeFile(
 			resolve(root, 'node_modules/fixture-plain/index.mjs'),

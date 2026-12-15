@@ -229,7 +229,7 @@ try {
 				assert.notEqual(current(a).provider.constructor, initial.a.provider.constructor)
 				previousHost = globalThis.__productionHost
 				const unaffectedB = current(b)
-				// An ordinary ESM package is observed even though Vite normally ignores node_modules.
+				// A Pluxel-tagged ESM package under node_modules is observed even though Vite normally ignores node_modules.
 				await writeFile(
 					`${root}/node_modules/fixture-plain/index.mjs`,
 					"export const value = 'plain-v2'",

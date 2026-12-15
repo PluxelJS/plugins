@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DecodeScheduler } from '../src/decode-scheduler.ts'
+import { DecodeScheduler, waitForDecode } from '../src/decode-scheduler.ts'
 
 describe('DecodeScheduler', () => {
 	it('bounds queues per owner and dispatches waiting owners round-robin', async () => {
@@ -7,7 +7,7 @@ describe('DecodeScheduler', () => {
 		const firstOwner = scheduler.createOwner()
 		const secondOwner = scheduler.createOwner()
 		const order: string[] = []
-		const firstGate = deferred<void>()
+		const firstGate = Promise.withResolvers<void>()
 		const first = scheduler.run(firstOwner, new AbortController().signal, async () => {
 			order.push('first')
 			await firstGate.promise
@@ -41,17 +41,28 @@ describe('DecodeScheduler', () => {
 		await scheduler.close(new Error('test complete'))
 	})
 
+	it('keeps decode failures intact and normalizes a non-Error cancellation reason', async () => {
+		const native = Promise.withResolvers<void>()
+		const controller = new AbortController()
+		const waiting = waitForDecode(native.promise, controller.signal)
+		controller.abort('cancelled')
+		await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+		const failure = new Error('decode failed')
+		native.reject(failure)
+		await expect(waitForDecode(native.promise, new AbortController().signal)).rejects.toBe(failure)
+	})
+
 	it('keeps an aborted native decode slot until held work actually settles', async () => {
 		const scheduler = new DecodeScheduler(1, 1, 1)
 		const owner = scheduler.createOwner()
 		const controller = new AbortController()
-		const nativeGate = deferred<void>()
-		const entered = deferred<void>()
+		const nativeGate = Promise.withResolvers<void>()
+		const entered = Promise.withResolvers<void>()
 		let secondStarted = false
 		const first = scheduler.run(owner, controller.signal, async (hold) => {
 			hold(nativeGate.promise)
 			entered.resolve()
-			await abortableWait(nativeGate.promise, controller.signal)
+			await waitForDecode(nativeGate.promise, controller.signal)
 		})
 		await entered.promise
 		const second = scheduler.run(owner, new AbortController().signal, async () => {
@@ -72,8 +83,8 @@ describe('DecodeScheduler', () => {
 	it('rejects queued work and waits for held native completion when closed', async () => {
 		const scheduler = new DecodeScheduler(1, 1, 1)
 		const owner = scheduler.createOwner()
-		const nativeGate = deferred<void>()
-		const entered = deferred<void>()
+		const nativeGate = Promise.withResolvers<void>()
+		const entered = Promise.withResolvers<void>()
 		const first = scheduler.run(owner, new AbortController().signal, async (hold) => {
 			hold(nativeGate.promise)
 			entered.resolve()
@@ -96,23 +107,3 @@ describe('DecodeScheduler', () => {
 		expect(closed).toBe(true)
 	})
 })
-
-function deferred<T>(): Readonly<{
-	promise: Promise<T>
-	resolve(value: T | PromiseLike<T>): void
-}> {
-	let resolve!: (value: T | PromiseLike<T>) => void
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise
-	})
-	return { promise, resolve }
-}
-
-async function abortableWait<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-	return await Promise.race([
-		promise,
-		new Promise<never>((_resolve, reject) => {
-			signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-		}),
-	])
-}

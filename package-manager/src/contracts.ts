@@ -174,7 +174,6 @@ export interface PackageManagerWorkbenchApi extends RpcTarget {
 	inspectRegistryDto(spec: string): Promise<PackageRegistryInspection>
 	localPackageDto(location: LocalPackageLocation): Promise<PackageDocument | null>
 	snapshotDto(): Promise<PackageManagerSnapshot>
-	installDto(specs: readonly string[]): Promise<PackageMutationResult>
 	prepareInstallDto(specs: readonly string[]): Promise<PackagePreparationResult>
 	confirmInstallDto(planId: string): Promise<PackageInstallConfirmationResult>
 	listMarketPackagesDto(

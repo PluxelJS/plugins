@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { CanvasWorkerAdapter, Image, SKRSContext2D } from '@pluxel/plugin-canvas/worker'
 import * as echarts from 'echarts'
 import type { EChartsOption, EChartsType, SetOptionOpts } from 'echarts'
 import { assertEChartsVersion, EChartsError } from './errors.ts'
@@ -37,37 +38,8 @@ export type RenderEngineResult = Readonly<{
 	devicePixelRatio: number
 }>
 
-export interface RenderImage {
-	onload: null | (() => void)
-	onerror: null | ((cause: unknown) => void)
-	src: unknown
-	readonly width: number
-	readonly height: number
-}
-
-export interface RenderContext2D {
-	font: string
-	measureText(text: string): TextMetrics
-}
-
-export interface RenderCanvas {
-	getContext(kind: '2d'): RenderContext2D
-	encode(format: 'png'): Promise<Uint8Array>
-	encode(format: 'jpeg' | 'webp', quality?: number): Promise<Uint8Array>
-}
-
-export interface RenderCanvasAdapter {
-	createCanvas(width: number, height: number): RenderCanvas
-	createImage(): RenderImage
-	decodeImageInto(
-		image: RenderImage,
-		data: Uint8Array,
-		options: { signal: AbortSignal; dataOwnership: 'owned' },
-	): Promise<RenderImage>
-}
-
 type RenderScope = {
-	readonly canvas: RenderCanvasAdapter
+	readonly canvas: CanvasWorkerAdapter
 	readonly defaultFontCssFamily: string
 	readonly signal: AbortSignal
 	readonly maxDataUrlBytes: number
@@ -81,7 +53,7 @@ type RenderScope = {
 	imageBytes: number
 	imagePixels: number
 	nextImageId: number
-	measureContext?: RenderContext2D
+	measureContext?: SKRSContext2D
 }
 
 type PlatformState = {
@@ -94,20 +66,15 @@ let cachedPlatformState: PlatformState | undefined
 
 export async function renderECharts(
 	input: RenderEngineInput,
-	canvas: RenderCanvasAdapter,
-	signal: AbortSignal,
+	canvas: CanvasWorkerAdapter,
 ): Promise<RenderEngineResult> {
 	assertEChartsVersion(echarts.version)
-	if (signal.aborted) throw abortReason(signal)
 	const platformState = getPlatformState()
-	const renderController = new AbortController()
-	const forwardAbort = () => renderController.abort(signal.reason)
-	signal.addEventListener('abort', forwardAbort, { once: true })
-	const renderSignal = renderController.signal
+	const images = new AbortController()
 	const scope: RenderScope = {
 		canvas,
 		defaultFontCssFamily: input.defaultFontCssFamily,
-		signal: renderSignal,
+		signal: images.signal,
 		maxDataUrlBytes: input.maxDataUrlBytes,
 		maxImages: input.maxImages,
 		maxTotalImageBytes: input.maxTotalImageBytes,
@@ -140,11 +107,9 @@ export async function renderECharts(
 			})
 			chart.setOption(optionWithFont, input.setOption)
 			await flushWithImages(chart, scope)
-			const encoded =
-				input.output.format === 'png'
-					? root.encode('png')
-					: root.encode(input.output.format, input.output.quality)
-			return waitForSignal(encoded, renderSignal)
+			return input.output.format === 'png'
+				? root.encode('png')
+				: root.encode(input.output.format, input.output.quality)
 		})
 		if (data.byteLength > input.maxOutputBytes) {
 			throw new EChartsError(
@@ -161,11 +126,10 @@ export async function renderECharts(
 		})
 	} catch (cause) {
 		if (cause instanceof EChartsError) throw cause
-		if (renderSignal.aborted) throw abortReason(renderSignal)
 		throw new EChartsError('render_failed', 'Apache ECharts server rendering failed', { cause })
 	} finally {
-		renderController.abort(new DOMException('ECharts render scope settled', 'AbortError'))
-		signal.removeEventListener('abort', forwardAbort)
+		// A failed image or chart can leave sibling decodes in flight.
+		images.abort(new DOMException('ECharts render scope settled', 'AbortError'))
 		await Promise.allSettled(scope.pendingImages)
 		chart?.dispose()
 	}
@@ -212,11 +176,8 @@ function getPlatformState(): PlatformState {
 			const image = scope.canvas.createImage()
 			const task = loadPlatformImage(scope, image, String(src), onload, onerror)
 			scope.pendingImages.add(task)
-			void task.then(
-				() => scope.pendingImages.delete(task),
-				() => scope.pendingImages.delete(task),
-			)
-			void task.catch((): void => undefined)
+			const remove = () => scope.pendingImages.delete(task)
+			void task.then(remove, remove)
 			return image as unknown as HTMLImageElement
 		},
 	})
@@ -245,7 +206,7 @@ function requireRenderScope(): RenderScope {
 
 async function loadPlatformImage(
 	scope: RenderScope,
-	image: RenderImage,
+	image: Image,
 	src: string,
 	onload: () => void,
 	onerror: () => void,
@@ -257,12 +218,12 @@ async function loadPlatformImage(
 			signal: scope.signal,
 			dataOwnership: 'owned',
 		})
-		if (scope.signal.aborted) throw abortReason(scope.signal)
+		scope.signal.throwIfAborted()
 		recordDecodedImage(scope, image)
 		callbackInvoked = true
 		onload.call(image)
 	} catch (cause) {
-		if (scope.signal.aborted) throw abortReason(scope.signal)
+		scope.signal.throwIfAborted()
 		if (!callbackInvoked) {
 			try {
 				onerror.call(image)
@@ -282,10 +243,9 @@ async function loadPlatformImage(
 
 async function flushWithImages(chart: EChartsType, scope: RenderScope): Promise<void> {
 	for (let pass = 0; pass < 100; pass += 1) {
-		if (scope.signal.aborted) throw abortReason(scope.signal)
 		chart.getZr().flush()
 		if (scope.pendingImages.size === 0) return
-		await waitForSignal(Promise.all(scope.pendingImages), scope.signal)
+		await Promise.all(scope.pendingImages)
 	}
 	throw new EChartsError('render_failed', 'ECharts image loading did not settle after 100 passes')
 }
@@ -368,7 +328,7 @@ function resolveImageSource(scope: RenderScope, source: string): Uint8Array {
 	)
 }
 
-function recordDecodedImage(scope: RenderScope, image: RenderImage): void {
+function recordDecodedImage(scope: RenderScope, image: Image): void {
 	const pixels = image.width * image.height
 	if (!Number.isSafeInteger(pixels) || pixels <= 0) {
 		throw new EChartsError('image_load_failed', 'Decoded ECharts image dimensions are invalid')
@@ -471,23 +431,4 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function mediaTypeFor(format: RenderOutput['format']): RenderEngineResult['mediaType'] {
 	return format === 'png' ? 'image/png' : format === 'jpeg' ? 'image/jpeg' : 'image/webp'
-}
-
-async function waitForSignal<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) throw abortReason(signal)
-	let rejectAbort!: (reason: Error) => void
-	const aborted = new Promise<never>((_resolve, reject) => void (rejectAbort = reject))
-	const listener = () => rejectAbort(abortReason(signal))
-	signal.addEventListener('abort', listener, { once: true })
-	try {
-		return await Promise.race([task, aborted])
-	} finally {
-		signal.removeEventListener('abort', listener)
-	}
-}
-
-function abortReason(signal: AbortSignal): Error {
-	return signal.reason instanceof Error
-		? signal.reason
-		: new DOMException('ECharts rendering aborted', 'AbortError')
 }

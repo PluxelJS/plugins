@@ -4,6 +4,8 @@
 
 ## 准备与确认
 
+Workbench 中的直接安装与市场安装都先生成预览，再以计划 ID 确认发布。插件本地方法和命令另提供一步完成安装的 `install`。
+
 `prepareInstall` 和 `prepareMarketInstall` 用 pnpm 物化完整依赖图。每个 store 最多保留一份内存预览，有效期为十分钟。预览绑定候选目录、基础 revision、精确版本、SRI 和文件摘要。确认时重新核对候选字节并提交，跳过再次下载和运行构建脚本。停止插件、替换候选或提交其他安装变更都会使旧预览失效。
 
 `packageManagerCommands` 声明四个命令，`init()` 为当前节点绑定整组实现。对外端点由 Host 选择开放的成员并验证调用方，包管理 handler 直接委托当前代的 store。`prepare({ specs })` 成功时交付计划本身，无法生成计划时返回 `CommandRejectedError`，原因为 `prepare_failed`。`confirm({ planId })` 交付逐项回执，计划过期或已使用时，回执为 `ok: false` 且含 `invalid_plan`。`install` 和 `remove` 也保留逐项结果。检查领域回执的 `ok` 和 `failed` 以确认每项变更的结果。[发布者](src/index.ts) · [输出 schema](src/command-contracts.ts)

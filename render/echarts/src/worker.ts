@@ -5,12 +5,7 @@ import {
 	type CanvasWorkerSnapshot,
 } from '@pluxel/plugin-canvas/worker'
 import { EChartsError, type EChartsErrorCode } from './errors.ts'
-import {
-	renderECharts,
-	type RenderCanvasAdapter,
-	type RenderEngineInput,
-	type RenderEngineResult,
-} from './render-engine.ts'
+import { renderECharts, type RenderEngineInput, type RenderEngineResult } from './render-engine.ts'
 
 export type EChartsWorkerInput = Readonly<{
 	render: RenderEngineInput
@@ -24,8 +19,6 @@ export type EChartsWorkerOutput =
 			error: Readonly<{ code: EChartsErrorCode; message: string }>
 	  }>
 
-const workerSignal = new AbortController().signal
-
 type CanvasWorkerAdapterFactory = (snapshot: CanvasWorkerSnapshot) => CanvasWorkerAdapter
 
 export function createEChartsWorkerHandler(
@@ -35,11 +28,7 @@ export function createEChartsWorkerHandler(
 		let canvas: CanvasWorkerAdapter | undefined
 		try {
 			canvas = createAdapter(input.canvas)
-			const result = await renderECharts(
-				input.render,
-				canvas as unknown as RenderCanvasAdapter,
-				workerSignal,
-			)
+			const result = await renderECharts(input.render, canvas)
 			return { ok: true, result }
 		} catch (cause) {
 			const error =

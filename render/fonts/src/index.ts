@@ -947,21 +947,15 @@ export class FontsPlugin extends BasePlugin {
 		if (this.ownerLeases.get(lease.owner) === lease) this.ownerLeases.delete(lease.owner)
 	}
 
-	private async runFontTask<T>(
+	private runFontTask<T>(
 		lease: FontsOwnerLease,
 		callerSignal: AbortSignal | undefined,
 		task: (signal: AbortSignal) => Promise<T>,
 	): Promise<T> {
-		const abortLink = linkAbortSignals([lease.controller.signal, callerSignal])
-		try {
-			return await lease.generation.scheduler.run(
-				lease.schedulerOwner,
-				abortLink.signal,
-				async () => task(abortLink.signal),
-			)
-		} finally {
-			abortLink.dispose()
-		}
+		const signal = callerSignal
+			? AbortSignal.any([lease.controller.signal, callerSignal])
+			: lease.controller.signal
+		return lease.generation.scheduler.run(lease.schedulerOwner, signal, () => task(signal))
 	}
 
 	private assertFontSize(byteLength: number): void {
@@ -1114,40 +1108,10 @@ function normalizeFamily(value: unknown): string | undefined {
 
 function normalizeSignal(value: unknown): AbortSignal | undefined {
 	if (value === undefined) return undefined
-	if (
-		!value ||
-		typeof value !== 'object' ||
-		typeof (value as AbortSignal).aborted !== 'boolean' ||
-		typeof (value as AbortSignal).addEventListener !== 'function' ||
-		typeof (value as AbortSignal).removeEventListener !== 'function'
-	) {
+	if (!(value instanceof AbortSignal)) {
 		throw new FontsError('invalid_input', 'signal must be an AbortSignal')
 	}
-	return value as AbortSignal
-}
-
-function linkAbortSignals(signals: readonly (AbortSignal | undefined)[]): Readonly<{
-	signal: AbortSignal
-	dispose(): void
-}> {
-	const controller = new AbortController()
-	const listeners: Array<Readonly<{ signal: AbortSignal; listener: () => void }>> = []
-	for (const signal of signals) {
-		if (!signal) continue
-		if (signal.aborted) {
-			controller.abort(signal.reason)
-			break
-		}
-		const listener = () => controller.abort(signal.reason)
-		signal.addEventListener('abort', listener, { once: true })
-		listeners.push({ signal, listener })
-	}
-	return Object.freeze({
-		signal: controller.signal,
-		dispose(): void {
-			for (const { signal, listener } of listeners) signal.removeEventListener('abort', listener)
-		},
-	})
+	return value
 }
 
 async function readBoundedFontFile(

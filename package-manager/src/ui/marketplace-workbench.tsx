@@ -272,8 +272,7 @@ function PackageStatus({
 			>
 				{label}
 			</span>
-			{!differentRegistry &&
-			usage?.plugins.some((plugin) => plugin.lifecycleState === 'running') ? (
+			{!differentRegistry && usage?.plugins.some((plugin) => plugin.running) ? (
 				<span className="pm-badge pm-installed">
 					{fromThisRegistry ? 'Running in app' : 'Same name running in app'}
 				</span>

@@ -277,7 +277,6 @@ import {
 	countStagedChanges,
 	createEmptyDraft,
 	describeStagedChanges,
-	isStagingAutoFreezeEnabled,
 	normalizeSelector,
 	reorderRankedRoles,
 	selectorsEqual,
@@ -293,7 +292,7 @@ import {
 	stageUpdateMembership,
 	stageUpdateRole,
 	undoDeleteRole,
-	wouldCreateCycle,
+	projectRoleRelations,
 } from '../src/ui/staging.ts'
 import {
 	compareNatural,
@@ -402,44 +401,27 @@ describe('staging engine', () => {
 		})
 	})
 
-	it('detects direct, transitive, self, and new-role inheritance cycles while allowing diamond DAGs', () => {
-		let draft = createEmptyDraft()
-		const created = stageCreateRole(draft, {
+	it('excludes self, descendants and current parents while allowing a second path to an ancestor', () => {
+		const created = stageCreateRole(createEmptyDraft(), {
 			name: '底层组',
 			rank: 10,
 			parents: [{ kind: 'role', roleId: 2 }],
 		})
-		draft = created.draft
-		const projected = applyDraftToRoles(baselineRoles, draft)
-
-		// Self loop
-		expect(
-			wouldCreateCycle(projected, { kind: 'role', roleId: 2 }, { kind: 'role', roleId: 2 }),
-		).toBe(true)
-		// Direct cycle: 2 -> 3 already exists, so 3 -> 2 must be rejected
-		expect(
-			wouldCreateCycle(projected, { kind: 'role', roleId: 3 }, { kind: 'role', roleId: 2 }),
-		).toBe(true)
-		// Transitive cycle across new-role: new -> 2 -> 3, so 3 -> new must be rejected
-		expect(
-			wouldCreateCycle(
-				projected,
-				{ kind: 'role', roleId: 3 },
-				{ kind: 'new-role', ref: created.ref },
-			),
-		).toBe(true)
-		// Valid diamond edge: new -> 3 is fine (2 -> 3 and new -> 2 -> 3)
-		expect(
-			wouldCreateCycle(
-				projected,
-				{ kind: 'new-role', ref: created.ref },
-				{ kind: 'role', roleId: 3 },
-			),
-		).toBe(false)
-		// Valid independent role edge: VIP(4) -> 2
-		expect(
-			wouldCreateCycle(projected, { kind: 'role', roleId: 4 }, { kind: 'role', roleId: 2 }),
-		).toBe(false)
+		const roles = applyDraftToRoles(baselineRoles, created.draft)
+		const [base, admin, moderator, vip, added] = roles
+		const relations = projectRoleRelations(roles, moderator!)
+		expect(relations.childRoles).toEqual([admin])
+		expect(relations.addableParentKeys).toEqual(new Set([vip!.key]))
+		expect(projectRoleRelations(roles, base!).addableParentKeys.size).toBe(0)
+		expect(projectRoleRelations(roles, added!).addableParentKeys).toEqual(
+			new Set([moderator!.key, vip!.key]),
+		)
+		expect(projectRoleRelations(roles, vip!).addableParentKeys).toContain(admin!.key)
+		const remaining = applyDraftToRoles(baselineRoles, stageDeleteRole(created.draft, 2))
+		expect(projectRoleRelations(remaining, remaining[2]!).childRoles).toEqual([])
+		expect(projectRoleRelations(remaining, remaining[3]!).addableParentKeys).not.toContain(
+			admin!.key,
+		)
 	})
 
 	it('reorders ranked roles into clean descending multiples of 10 and stages only changed ranks', () => {
@@ -578,9 +560,7 @@ describe('staging engine', () => {
 		).toBe(false)
 	})
 
-	it('auto-freezes drafts in tests and preserves structural sharing across mutations', () => {
-		expect(isStagingAutoFreezeEnabled()).toBe(true)
-
+	it('keeps previous drafts intact and shares unchanged branches across edits', () => {
 		let draft = createEmptyDraft()
 		const createdA = stageCreateRole(draft, { name: '助手', rank: 20 })
 		draft = createdA.draft
@@ -620,20 +600,13 @@ describe('staging engine', () => {
 		)
 		draft = stageUpdateGrant(draft, adminGrant, { effect: 'deny' })
 
-		// Mutative auto-freeze deeply freezes returned drafts so accidental in-place mutation throws
-		expect(Object.isFrozen(draft)).toBe(true)
-		expect(Object.isFrozen(draft.createdRoles)).toBe(true)
-		expect(Object.isFrozen(draft.addedGrants)).toBe(true)
-		expect(() => {
-			;(draft as { nextSeq: number }).nextSeq = 999
-		}).toThrow(TypeError)
-
 		// No-op update returns the exact same draft reference
 		expect(stageUpdateRole(draft, baselineRoles[1]!, { name: baselineRoles[1]!.name })).toBe(draft)
 
 		// Deleting new-role A cleans up cross-table references while preserving untouched branches
-		const beforeDeleteNew = draft
-		const afterDeleteNew = stageDeleteNewRole(beforeDeleteNew, createdA.ref, baselineRoles)
+		const beforeDeleteNew = structuredClone(draft)
+		const afterDeleteNew = stageDeleteNewRole(draft, createdA.ref, baselineRoles)
+		expect(draft).toEqual(beforeDeleteNew)
 		expect(afterDeleteNew.createdRoles[createdA.ref]).toBeUndefined()
 		expect(afterDeleteNew.createdRoles[createdB.ref]?.parents).toEqual([])
 		// Role 2's parents revert to baseline [role 3], so the phantom roleParents entry is pruned
@@ -642,12 +615,10 @@ describe('staging engine', () => {
 		expect(afterDeleteNew.addedGrants[0]?.owner).toEqual({ kind: 'role', roleId: 2 })
 		expect(afterDeleteNew.addedMemberships).toHaveLength(0)
 		// Structural sharing: untouched sibling role C and existing grant updates retain references
-		expect(afterDeleteNew.createdRoles[createdC.ref]).toBe(
-			beforeDeleteNew.createdRoles[createdC.ref],
-		)
-		expect(afterDeleteNew.updatedGrants).toBe(beforeDeleteNew.updatedGrants)
-		expect(afterDeleteNew.revokedGrants).toBe(beforeDeleteNew.revokedGrants)
-		expect(afterDeleteNew.updatedMemberships).toBe(beforeDeleteNew.updatedMemberships)
+		expect(afterDeleteNew.createdRoles[createdC.ref]).toBe(draft.createdRoles[createdC.ref])
+		expect(afterDeleteNew.updatedGrants).toBe(draft.updatedGrants)
+		expect(afterDeleteNew.revokedGrants).toBe(draft.revokedGrants)
+		expect(afterDeleteNew.updatedMemberships).toBe(draft.updatedMemberships)
 
 		// Undoing a created role via describeStagedChanges also converges baseline roleParents to 0 changes
 		let cleanDraft = createEmptyDraft()
@@ -672,13 +643,13 @@ describe('staging engine', () => {
 		cleanDraft = createItem!.undo(cleanDraft)
 		expect(countStagedChanges(cleanDraft)).toBe(0)
 
-		// Reordering mixed existing + new roles updates both in a single frozen draft and preserves unrelated maps
+		// Reordering mixed existing + new roles updates both in one draft and preserves unrelated maps
 		const afterReorder = reorderRankedRoles(afterDeleteNew, baselineRoles, [
 			{ kind: 'new-role', ref: createdB.ref },
 			{ kind: 'role', roleId: 2 },
 			{ kind: 'role', roleId: 3 },
 		])
-		expect(Object.isFrozen(afterReorder)).toBe(true)
+		expect(afterDeleteNew.createdRoles[createdB.ref]?.rank).toBe(40)
 		expect(afterReorder.createdRoles[createdB.ref]?.rank).toBe(30)
 		expect(afterReorder.updatedRoles[2]?.rank).toBe(20)
 		expect(afterReorder.updatedRoles[3]?.rank).toBe(10)

@@ -40,7 +40,7 @@ import {
 	stageUpdateNewRole,
 	stageUpdateRole,
 	undoDeleteRole,
-	wouldCreateCycle,
+	projectRoleRelations,
 	type EntitySelection,
 	type ProjectedRole,
 	type StagingDraft,
@@ -97,38 +97,21 @@ export function RoleWorkspace({
 		[role.ref, baselinePolicy, draft],
 	)
 
-	// Child roles inheriting from this role (computed from projected roles so staged edits reflect live!)
-	const childRoles = useMemo(
-		() =>
-			roles.filter(
-				(candidate) =>
-					candidate.status !== 'removed' &&
-					candidate.parents.some((parent) => roleRefKey(parent) === role.key),
-			),
-		[roles, role.key],
-	)
-
-	// Valid parent options: exclude self, base role, deleted roles, existing parents, and cycle-forming roles
-	const existingParentKeys = useMemo(
-		() => new Set(role.parents.map((parent) => roleRefKey(parent))),
-		[role.parents],
-	)
-
-	const addableParentOptions = useMemo(() => {
-		if (role.isBase) return []
-		return roles
-			.filter((candidate) => {
-				if (candidate.isBase || candidate.status === 'removed') return false
-				if (candidate.key === role.key) return false
-				if (existingParentKeys.has(candidate.key)) return false
-				return !wouldCreateCycle(roles, role.ref, candidate.ref)
-			})
+	const { childRoles, copyTargets, addableParentOptions } = useMemo(() => {
+		const relations = projectRoleRelations(roles, role)
+		const options = roles
+			.filter((candidate) => candidate.status !== 'removed' && candidate.key !== role.key)
 			.sort((a, b) => (b.rank ?? -1) - (a.rank ?? -1) || compareNatural(a.name, b.name))
-			.map((candidate) => ({
-				value: candidate.key,
-				label: candidate.rank !== null ? `${candidate.name} (R${candidate.rank})` : candidate.name,
+			.map(({ key, name, rank }) => ({
+				value: key,
+				label: rank === null ? name : `${name} (R${rank})`,
 			}))
-	}, [roles, role, existingParentKeys])
+		return {
+			childRoles: relations.childRoles,
+			copyTargets: options,
+			addableParentOptions: options.filter(({ value }) => relations.addableParentKeys.has(value)),
+		}
+	}, [roles, role])
 
 	// Check parent rank hierarchy warning
 	const rankWarning = useMemo(() => {
@@ -191,11 +174,6 @@ export function RoleWorkspace({
 		setCopyOpen(false)
 		setCopyTargetKey(null)
 	}
-
-	const copyTargets = roles
-		.filter((r) => r.status !== 'removed' && r.key !== role.key)
-		.sort((a, b) => (b.rank ?? -1) - (a.rank ?? -1) || compareNatural(a.name, b.name))
-		.map((r) => ({ value: r.key, label: r.rank !== null ? `${r.name} (R${r.rank})` : r.name }))
 
 	return (
 		<Stack gap="xs" style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>

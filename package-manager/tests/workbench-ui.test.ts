@@ -1116,9 +1116,7 @@ it('reflects the managed snapshot and reviews a checked exact update in the dedi
 	state.usage.data = [
 		{
 			name: 'alpha',
-			plugins: [
-				{ lifecycleState: 'running', availability: 'available', label: 'Alpha', route: 'alpha' },
-			],
+			plugins: [{ running: true, status: 'Running', label: 'Alpha', route: 'alpha' }],
 		},
 	]
 	state.packages.data = {

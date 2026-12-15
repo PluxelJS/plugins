@@ -9,9 +9,7 @@ export {
 	selectorsEqual,
 } from './staging/keys.ts'
 export {
-	isStagingAutoFreezeEnabled,
 	reorderRankedRoles,
-	setStagingAutoFreeze,
 	stageAddGrant,
 	stageAddMembership,
 	stageCreateRole,
@@ -40,9 +38,8 @@ export {
 	buildRoleNameMap,
 	countStagedChanges,
 	describeStagedChanges,
-	getReachableAncestors,
 	hasSubjectStagedChanges,
-	wouldCreateCycle,
+	projectRoleRelations,
 } from './staging/projections.ts'
 export {
 	createEmptyDraft,

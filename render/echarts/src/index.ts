@@ -251,27 +251,28 @@ export class EChartsPlugin extends BasePlugin {
 		if (!input || typeof input !== 'object' || Array.isArray(input)) {
 			throw new EChartsError('invalid_input', 'render() requires an input object')
 		}
-		if (input?.signal !== undefined && !isAbortSignal(input.signal)) {
+		const { signal: callerSignal } = input
+		if (callerSignal !== undefined && !(callerSignal instanceof AbortSignal)) {
 			throw new EChartsError('invalid_input', 'signal must be an AbortSignal')
 		}
 		const normalized = this.normalizeRenderInput(input)
 		const physicalWidth = Math.ceil(normalized.width * normalized.devicePixelRatio)
 		const physicalHeight = Math.ceil(normalized.height * normalized.devicePixelRatio)
 		this.canvas.assertDimensions(physicalWidth, physicalHeight)
-		const abortLink = linkAbortSignals([lease.controller.signal, input.signal])
+		const signal = callerSignal
+			? AbortSignal.any([lease.controller.signal, callerSignal])
+			: lease.controller.signal
 		try {
-			if (abortLink.signal.aborted) throw abortReason(abortLink.signal)
+			if (signal.aborted) throw abortReason(signal)
 			const result = await this.renderInWorker(
-				(signal) => this.prepareWorkerInput(lease, normalized, signal),
-				abortLink.signal,
+				(workerSignal) => this.prepareWorkerInput(lease, normalized, workerSignal),
+				signal,
 			)
 			return toPublicResult(result)
 		} catch (cause) {
 			if (cause instanceof EChartsError) throw cause
-			if (abortLink.signal.aborted) throw abortReason(abortLink.signal)
+			if (signal.aborted) throw abortReason(signal)
 			throw new EChartsError('render_failed', 'Apache ECharts server rendering failed', { cause })
-		} finally {
-			abortLink.dispose()
 		}
 	}
 
@@ -391,9 +392,6 @@ export class EChartsPlugin extends BasePlugin {
 	}
 
 	private normalizeRenderInput(input: EChartsRenderInput): NormalizedRenderInput {
-		if (!input || typeof input !== 'object') {
-			throw new EChartsError('invalid_input', 'render() requires an input object')
-		}
 		if (!Number.isSafeInteger(input.width) || !Number.isSafeInteger(input.height)) {
 			throw new EChartsError('invalid_input', 'Render width and height must be integers')
 		}
@@ -680,40 +678,6 @@ function bufferView(data: Uint8Array): Buffer {
 	return data.buffer instanceof ArrayBuffer
 		? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
 		: Buffer.from(data)
-}
-
-function linkAbortSignals(signals: readonly (AbortSignal | undefined)[]): Readonly<{
-	signal: AbortSignal
-	dispose(): void
-}> {
-	const controller = new AbortController()
-	const listeners: Array<Readonly<{ signal: AbortSignal; listener: () => void }>> = []
-	for (const signal of signals) {
-		if (!signal) continue
-		if (signal.aborted) {
-			controller.abort(signal.reason)
-			break
-		}
-		const listener = () => controller.abort(signal.reason)
-		signal.addEventListener('abort', listener, { once: true })
-		listeners.push({ signal, listener })
-	}
-	return Object.freeze({
-		signal: controller.signal,
-		dispose() {
-			for (const { signal, listener } of listeners) signal.removeEventListener('abort', listener)
-		},
-	})
-}
-
-function isAbortSignal(value: unknown): value is AbortSignal {
-	return Boolean(
-		value &&
-		typeof value === 'object' &&
-		typeof (value as AbortSignal).aborted === 'boolean' &&
-		typeof (value as AbortSignal).addEventListener === 'function' &&
-		typeof (value as AbortSignal).removeEventListener === 'function',
-	)
 }
 
 function abortReason(signal: AbortSignal): Error {

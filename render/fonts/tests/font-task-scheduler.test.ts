@@ -7,7 +7,7 @@ describe('FontTaskScheduler', () => {
 		const firstOwner = scheduler.createOwner()
 		const secondOwner = scheduler.createOwner()
 		const order: string[] = []
-		const firstGate = deferred<void>()
+		const firstGate = Promise.withResolvers<void>()
 		const first = scheduler.run(firstOwner, new AbortController().signal, async () => {
 			order.push('first')
 			await firstGate.promise
@@ -45,7 +45,7 @@ describe('FontTaskScheduler', () => {
 		const scheduler = new FontTaskScheduler(1, 1, 1)
 		const firstOwner = scheduler.createOwner()
 		const secondOwner = scheduler.createOwner()
-		const firstGate = deferred<void>()
+		const firstGate = Promise.withResolvers<void>()
 		const first = scheduler.run(firstOwner, new AbortController().signal, async () => {
 			await firstGate.promise
 		})
@@ -74,14 +74,3 @@ describe('FontTaskScheduler', () => {
 		expect(closed).toBe(true)
 	})
 })
-
-function deferred<T>(): Readonly<{
-	promise: Promise<T>
-	resolve(value: T | PromiseLike<T>): void
-}> {
-	let resolve!: (value: T | PromiseLike<T>) => void
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise
-	})
-	return { promise, resolve }
-}

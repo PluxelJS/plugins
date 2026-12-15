@@ -32,7 +32,7 @@ import {
 	roleOwner,
 	StorageCommitUnknown,
 	subjectOwner,
-	type StoredChange,
+	type StoredBatch,
 } from '../src/policy-store.ts'
 import { OwnerCache, ReadQueue } from '../src/owner-cache.ts'
 import { PermissionCatalog } from '../src/catalog.ts'
@@ -436,18 +436,27 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 		}
 	})
 	const owner = roleOwner(BASE_ROLE_ID)
-	const change: StoredChange = {
-		kind: 'set-grant',
-		row: {
-			...owner,
-			definitionKey: 'package:test::Notes',
-			pattern: '*',
-			effect: 'allow',
-			...storeSelector(new CatalogFixture().catalog.scopes, undefined),
-			expiresAt: null,
-		},
+	const batch: StoredBatch = {
+		roleInserts: [],
+		roleUpdates: [],
+		roleDeletes: [],
+		parentDeletes: [],
+		parentInserts: [],
+		changes: [
+			{
+				kind: 'set-grant',
+				row: {
+					...owner,
+					definitionKey: 'package:test::Notes',
+					pattern: '*',
+					effect: 'allow',
+					...storeSelector(new CatalogFixture().catalog.scopes, undefined),
+					expiresAt: null,
+				},
+			},
+		],
 	}
-	const pending = first.applyChanges([change], 0)
+	const pending = first.applyChanges(batch, 0)
 	try {
 		await reached.promise
 		const replacement = await secondHost.start(DatabaseProbe.nodeAddress())
@@ -462,7 +471,7 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 			revision: 0,
 			rows: [],
 		})
-		expect(await second.applyChanges([change], 0)).toMatchObject({ revision: 1 })
+		expect(await second.applyChanges(batch, 0)).toMatchObject({ revision: 1 })
 	} finally {
 		release.resolve()
 		await pending.catch(() => {})
@@ -776,23 +785,136 @@ it.each([{ maxOwners: 4 }, { maxBytes: 8_500 }])(
 		expect(cache.get(BASE_ROLE_ID)).toBe(base)
 		expect(cache.get(2)).toBe(editor)
 		expect(cache.get('guest-9')).toBeUndefined()
-		expect(cache.get('guest-10')).toBeDefined()
-		const newest = cache.get('guest-11')
-		expect(newest).toBeDefined()
+		expect(cache.get('guest-11')).toBeDefined()
+		const recent = cache.get('guest-10')
+		expect(recent).toBeDefined()
 
 		await load(roleOwner(3))
 		await load(roleOwner(4))
-		expect(cache.get('guest-10')).toBeUndefined()
-		expect(cache.get('guest-11')).toBe(newest)
+		expect(cache.get('guest-11')).toBeUndefined()
+		expect(cache.get('guest-10')).toBe(recent)
 		expect(cache.get(2)).toBeUndefined()
 		expect(cache.get(BASE_ROLE_ID)).toBe(base)
 
 		cache.invalidate(new Set([BASE_ROLE_ID, 3, 4]))
 		for (let index = 0; index < 3; index++) await load(subjectOwner(`new-${index}`))
-		expect(cache.get('guest-11')).toBe(newest)
+		expect(cache.get('guest-10')).toBe(recent)
 		await reads.stop()
 	},
 )
+
+it('publishes a role replacement only after commit and restores the same graph on restart', async () => {
+	await using directory = await createDiskFixture({})
+	await using host = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
+	})
+	const node = PermissionsPlugin.nodeAddress()
+	const child = { kind: 'new-role', ref: 'child' } as const
+	const oldParent = { kind: 'new-role', ref: 'old' } as const
+	const newParent = { kind: 'new-role', ref: 'next' } as const
+	const target = { definition: D1Consumer.address(), pattern: 'example.read' }
+	const subjectKey = 'member:reader'
+	const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+	const seed = await permissions.applyChanges({
+		expectedRevision: 0,
+		changes: [
+			{ kind: 'create-role', ref: child.ref, name: 'Reader', parents: [oldParent] },
+			{ kind: 'create-role', ref: oldParent.ref, name: 'Old' },
+			{ kind: 'set-grant', owner: oldParent, target, effect: 'allow' },
+			{ kind: 'set-membership', subjectKey, role: child },
+		],
+	})
+	if (seed.isErr()) throw new Error(seed.error.message)
+	expect(seed.value.createdRoles).toEqual({ child: 2, old: 3 })
+	const before = await permissions.listRoles()
+	expect(await consumer.can(subjectKey, 'alpha')).toBe(true)
+
+	const reader = { kind: 'role', roleId: 2 } as const
+	const previous = { kind: 'role', roleId: 3 } as const
+	const cycle = await permissions.applyChanges({
+		expectedRevision: 1,
+		changes: [
+			{ kind: 'set-role-parents', role: reader, parents: [previous] },
+			{ kind: 'set-role-parents', role: previous, parents: [reader] },
+		],
+	})
+	expect(cycle.isErr() && cycle.error).toMatchObject({
+		code: 'invalid_policy',
+		field: 'changes[1].parents',
+	})
+
+	const replace = [
+		{ kind: 'delete-role', roleId: 3 },
+		{ kind: 'update-role', roleId: 2, name: 'Editor', rank: 10 },
+		{ kind: 'create-role', ref: newParent.ref, name: 'Next' },
+		{ kind: 'set-role-parents', role: reader, parents: [newParent, newParent] },
+	] as const
+	const failed = await permissions.applyChanges({
+		expectedRevision: 1,
+		changes: [...replace, { kind: 'update-grant', grantId: 99, effect: 'deny' }],
+	})
+	expect(failed.isErr() && failed.error).toMatchObject({
+		code: 'invalid_policy',
+		field: 'changes[4].grantId',
+	})
+	expect(await permissions.listRoles()).toEqual(before)
+	expect(await consumer.can(subjectKey, 'alpha')).toBe(true)
+
+	const written = await permissions.applyChanges({ expectedRevision: 1, changes: replace })
+	expect(written.isOk() && written.value).toEqual({
+		policyRevision: 2,
+		createdRoles: { next: 4 },
+	})
+	expect(await consumer.can(subjectKey, 'alpha')).toBe(false)
+	const after = await permissions.listRoles()
+	expect(after.items[1]).toMatchObject({
+		name: 'Editor',
+		rank: 10,
+		parentIds: [4],
+	})
+	expect(before.items[1]).toMatchObject({ name: 'Reader', rank: null, parentIds: [3] })
+	const unchanged = await permissions.setRoleParents({
+		roleId: 2,
+		parentIds: [4, 4],
+		expectedRevision: 2,
+	})
+	expect(unchanged.isOk() && unchanged.value.policyRevision).toBe(2)
+
+	await host.stop(node)
+	const restored = await host.start(node)
+	expect(await restored.listRoles()).toEqual(after)
+	expect(await consumer.can(subjectKey, 'alpha')).toBe(false)
+	const next = await restored.createRole({ name: 'Next ID', expectedRevision: 2 })
+	expect(next.isOk() && next.value.roleId).toBe(5)
+})
+
+it('rejects a persisted inheritance cycle when loading the policy', async () => {
+	await using directory = await createDiskFixture({})
+	const node = PermissionsPlugin.nodeAddress()
+	const services = () => [sqlite(libsql({ directory: directory.path })), installPermissions()]
+	{
+		await using host = await createTestHost({ services: services() })
+		await host.start(node)
+	}
+	const files = await readdir(directory.path)
+	const database = files.find((path) => path.endsWith('.sqlite'))!
+	{
+		using db = new DatabaseSync(join(directory.path, database))
+		db.exec(`
+			insert into permission_roles(role_id, name) values (2, 'A'), (3, 'B');
+			insert into permission_role_parents(child_role_id, parent_role_id) values (2, 3), (3, 2);
+			update policy_state set next_role_id = 4 where id = 1;
+		`)
+	}
+	await using host = await createTestHost({ services: services() })
+	const failed = await host.commitExpectFail((change) => change.start(node))
+	expect(failed.lifecycleReport.issues).toContainEqual(
+		expect.objectContaining({
+			kind: 'start_failed',
+			message: expect.stringContaining('Role inheritance cycle'),
+		}),
+	)
+})
 
 it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key collisions atomically', async () => {
 	await using directory = await createDiskFixture({})
@@ -861,7 +983,10 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 			{ kind: 'create-role', ref: 'y', name: 'Y', parents: [{ kind: 'new-role', ref: 'x' }] },
 		],
 	})
-	expect(newCycle.isErr() && newCycle.error.code).toBe('invalid_policy')
+	expect(newCycle.isErr() && newCycle.error).toMatchObject({
+		code: 'invalid_policy',
+		field: 'changes[0].parents',
+	})
 
 	// Reject self-loop, base role parent, base role child, duplicate ref, unknown ref.
 	for (const bad of [

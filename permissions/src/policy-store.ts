@@ -87,7 +87,6 @@ export interface StoredBatch {
 	readonly parentDeletes: readonly number[]
 	readonly parentInserts: readonly StoredRoleParent[]
 	readonly changes: readonly StoredChange[]
-	readonly allocatedRoles: number
 	readonly validatePattern?: (definitionKey: string, pattern: string, field: string) => void
 }
 
@@ -470,21 +469,7 @@ export class PolicyStore {
 		})
 	}
 
-	applyChanges(
-		input: StoredBatch | readonly StoredChange[],
-		revision: number,
-	): Promise<StoredEdit> {
-		const batch: StoredBatch = Array.isArray(input)
-			? {
-					roleInserts: [],
-					roleUpdates: [],
-					roleDeletes: [],
-					parentDeletes: [],
-					parentInserts: [],
-					changes: input,
-					allocatedRoles: 0,
-				}
-			: (input as StoredBatch)
+	applyChanges(batch: StoredBatch, revision: number): Promise<StoredEdit> {
 		const expected = this.pin(revision)
 		return this.handle.run(async (db) => {
 			const { grants, memberships } = await readChanges(db, expected, batch.changes)
@@ -531,7 +516,6 @@ export class PolicyStore {
 					parentDeletes: [],
 					parentInserts: [],
 					changes,
-					allocatedRoles: 0,
 				},
 				[],
 				memberships,
@@ -927,7 +911,7 @@ async function applyUnified(
 		}
 	}
 
-	const affected = new Set<OwnerKey>()
+	const affected = new Set<OwnerKey>(batch.roleDeletes)
 	const seen = new Set<string>()
 	const grantDeletes: number[] = []
 	const memberDeletes: number[] = []
@@ -1159,7 +1143,7 @@ async function applyUnified(
 			upsertMemberships(db, rows, fence),
 		),
 	]
-	const committed = await commit(db, expected, writes, batch.allocatedRoles)
+	const committed = await commit(db, expected, writes, batch.roleInserts.length)
 	return { revision: committed.revision, affected }
 }
 

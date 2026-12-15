@@ -28,72 +28,30 @@ import type {
 	StagingDraft,
 } from './types.ts'
 
-function buildParentGraph(
-	roles: readonly Pick<ProjectedRole, 'ref' | 'parents' | 'status'>[],
-): Map<string, readonly PermissionRoleRef[]> {
-	const graph = new Map<string, readonly PermissionRoleRef[]>()
-	for (const role of roles) {
-		if (role.status === 'removed') continue
-		graph.set(roleRefKey(role.ref), role.parents)
-	}
-	return graph
-}
-
-/**
- * Checks whether adding `childRef -> candidateParentRef` would introduce a cycle
- * into the projected role DAG.
- */
-export function wouldCreateCycle(
-	roles: readonly Pick<ProjectedRole, 'ref' | 'parents' | 'status'>[],
-	childRef: PermissionRoleRef,
-	candidateParentRef: PermissionRoleRef,
-): boolean {
-	const childKey = roleRefKey(childRef)
-	const candidateKey = roleRefKey(candidateParentRef)
-	if (childKey === candidateKey) return true
-
-	const graph = buildParentGraph(roles)
-	const visited = new Set<string>([candidateKey])
-	const queue: string[] = [candidateKey]
-	while (queue.length > 0) {
-		const current = queue.shift()!
-		const parents = graph.get(current)
-		if (!parents) continue
-		for (const parent of parents) {
-			const pk = roleRefKey(parent)
-			if (pk === childKey) return true
-			if (!visited.has(pk)) {
-				visited.add(pk)
-				queue.push(pk)
-			}
+export function projectRoleRelations(roles: readonly ProjectedRole[], role: ProjectedRole) {
+	const children = new Map<string, ProjectedRole[]>()
+	for (const candidate of roles) {
+		if (candidate.status === 'removed') continue
+		for (const parent of candidate.parents) {
+			const key = roleRefKey(parent)
+			const group = children.get(key)
+			if (group) group.push(candidate)
+			else children.set(key, [candidate])
 		}
 	}
-	return false
-}
 
-export function getReachableAncestors(
-	roles: readonly Pick<ProjectedRole, 'ref' | 'parents' | 'status'>[],
-	startRef: PermissionRoleRef,
-): readonly PermissionRoleRef[] {
-	const graph = buildParentGraph(roles)
-	const startKey = roleRefKey(startRef)
-	const visited = new Set<string>([startKey])
-	const result: PermissionRoleRef[] = []
-	const queue: string[] = [startKey]
-	while (queue.length > 0) {
-		const current = queue.shift()!
-		const parents = graph.get(current)
-		if (!parents) continue
-		for (const parent of parents) {
-			const pk = roleRefKey(parent)
-			if (!visited.has(pk)) {
-				visited.add(pk)
-				result.push(parent)
-				queue.push(pk)
-			}
+	const addableParentKeys = new Set<string>()
+	if (!role.isBase && role.status !== 'removed') {
+		// Set iteration visits newly added descendants once, even along diamond paths.
+		const excluded = new Set([role.key])
+		for (const key of excluded) for (const child of children.get(key) ?? []) excluded.add(child.key)
+		for (const parent of role.parents) excluded.add(roleRefKey(parent))
+		for (const candidate of roles) {
+			if (!candidate.isBase && candidate.status !== 'removed' && !excluded.has(candidate.key))
+				addableParentKeys.add(candidate.key)
 		}
 	}
-	return result
+	return { childRoles: children.get(role.key) ?? [], addableParentKeys }
 }
 
 export function buildRoleNameMap(

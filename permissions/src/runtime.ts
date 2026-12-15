@@ -4,6 +4,7 @@ import {
 	type PermissionEngine,
 } from '@pluxel/services/permissions'
 import { Result } from '@pluxel/core/better-result'
+import { waitFor } from '@pluxel/kit/wait'
 import { PermissionCatalog, type ActionSlot } from './catalog.ts'
 import {
 	activeMemberships,
@@ -28,7 +29,7 @@ import {
 	type SelectedRole,
 } from './evaluator.ts'
 import { contextKeys, InvalidPolicy } from './input.ts'
-import { OwnerCache, ReadQueue, waitFor, type ReadVersion } from './owner-cache.ts'
+import { OwnerCache, ReadQueue, type ReadVersion } from './owner-cache.ts'
 import {
 	chunks,
 	roleOwner,
@@ -44,12 +45,14 @@ import {
 } from './policy-store.ts'
 import type { ContextValues } from './scope.ts'
 
-export interface PolicySnapshot {
-	readonly revision: number
+export interface RoleState {
 	readonly nextRoleId: number
 	readonly roles: ReadonlyMap<number, PermissionRole>
 	readonly roleAncestors: ReadonlyMap<number, readonly number[]>
-	readonly hasInheritance: boolean
+}
+
+export interface PolicySnapshot extends RoleState {
+	readonly revision: number
 }
 
 interface ReadStamp extends ReadVersion {
@@ -81,11 +84,9 @@ interface RuntimeOptions {
 
 interface WriteResult<T> {
 	readonly receipt: T
-	readonly nextRoleId?: number
-	readonly roles?: ReadonlyMap<number, PermissionRole>
-	readonly affected?: ReadonlySet<OwnerKey>
-	readonly deletedRoles?: ReadonlySet<number>
-	readonly changedParentRoles?: ReadonlySet<number>
+	readonly roleState?: RoleState
+	readonly affected: ReadonlySet<OwnerKey>
+	readonly changedRoles?: ReadonlySet<number>
 }
 
 const RETRY = Symbol('Permissions read crossed a publication boundary')
@@ -121,7 +122,7 @@ export function publicRole(
 	})
 }
 
-export function buildRoleMap(
+function buildRoleMap(
 	roles: readonly StoredRole[],
 	parents: readonly StoredRoleParent[],
 ): ReadonlyMap<number, PermissionRole> {
@@ -134,47 +135,53 @@ export function buildRoleMap(
 	return new Map(roles.map((row) => [row.roleId, publicRole(row, byChild.get(row.roleId))]))
 }
 
+export interface ParentEdit {
+	readonly index: number
+	readonly previous: readonly number[]
+}
+
 export function computeRoleAncestors(
 	roles: ReadonlyMap<number, PermissionRole>,
+	parentEdits?: ReadonlyMap<number, ParentEdit>,
 ): ReadonlyMap<number, readonly number[]> {
 	const ancestors = new Map<number, readonly number[]>()
-	const visit = (roleId: number, visiting: Set<number>): readonly number[] => {
+	const visiting = new Set<number>()
+	const visit = (roleId: number): readonly number[] => {
 		const cached = ancestors.get(roleId)
 		if (cached !== undefined) return cached
 		const role = roles.get(roleId)
-		if (!role || role.parentIds.length === 0) return NO_PARENTS
+		if (!role) throw new Error(`Missing parent role ${roleId} in permissions policy`)
+		if (role.parentIds.length === 0) return NO_PARENTS
+		if (visiting.has(roleId)) {
+			const path = [...visiting]
+			const cycle = path.slice(path.indexOf(roleId))
+			cycle.push(roleId)
+			// Attribute the cycle to an added edge, even when other roles repeated their parents.
+			for (let i = 1; i < cycle.length; i++) {
+				const edit = parentEdits?.get(cycle[i - 1]!)
+				if (edit && !edit.previous.includes(cycle[i]!))
+					throw new InvalidPolicy(
+						`changes[${edit.index}].parents`,
+						'Role inheritance cycle detected',
+					)
+			}
+			throw new Error(`Role inheritance cycle in permissions policy: ${cycle.join(' -> ')}`)
+		}
 		visiting.add(roleId)
 		const collected = new Set<number>()
 		for (const parentId of role.parentIds) {
-			if (!roles.has(parentId) || visiting.has(parentId)) continue
 			collected.add(parentId)
-			for (const grand of visit(parentId, visiting)) collected.add(grand)
+			for (const grand of visit(parentId)) collected.add(grand)
 		}
 		visiting.delete(roleId)
-		const list =
-			collected.size > 0 ? Object.freeze([...collected].sort((a, b) => a - b)) : NO_PARENTS
-		if (list.length > 0) ancestors.set(roleId, list)
+		const list = Object.freeze([...collected].sort((a, b) => a - b))
+		ancestors.set(roleId, list)
 		return list
 	}
 	for (const [roleId, role] of roles) {
-		if (role.parentIds.length > 0) visit(roleId, new Set())
+		if (role.parentIds.length > 0) visit(roleId)
 	}
 	return ancestors
-}
-
-export function createSnapshot(
-	revision: number,
-	nextRoleId: number,
-	roles: ReadonlyMap<number, PermissionRole>,
-): PolicySnapshot {
-	const roleAncestors = computeRoleAncestors(roles)
-	return {
-		revision,
-		nextRoleId,
-		roles,
-		roleAncestors,
-		hasInheritance: roleAncestors.size > 0,
-	}
 }
 
 function notReady() {
@@ -231,8 +238,15 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		const opening = this.store
 			.activate()
 			.then(({ revision, nextRoleId, roles, roleParents }): undefined => {
-				if (this.#active)
-					this.#view = createSnapshot(revision, nextRoleId, buildRoleMap(roles, roleParents))
+				if (this.#active) {
+					const byId = buildRoleMap(roles, roleParents)
+					this.#view = {
+						revision,
+						nextRoleId,
+						roles: byId,
+						roleAncestors: computeRoleAncestors(byId),
+					}
+				}
 				return undefined
 			})
 			.finally(() => {
@@ -472,18 +486,12 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 				try {
 					const result = await write(snapshot)
 					if (this.#active && result.receipt.policyRevision !== snapshot.revision) {
-						if (result.affected) this.#cache.invalidate(result.affected)
-						if (result.deletedRoles && result.deletedRoles.size > 0)
-							this.#cache.rolesDeleted(result.deletedRoles)
-						if (result.changedParentRoles && result.changedParentRoles.size > 0)
-							this.#cache.rolesChanged(result.changedParentRoles)
+						this.#cache.invalidate(result.affected, result.changedRoles)
 						this.#publication.revision++
-						const nextRoles = result.roles ?? snapshot.roles
-						const nextRoleId = result.nextRoleId ?? snapshot.nextRoleId
-						this.#view =
-							nextRoles === snapshot.roles
-								? { ...snapshot, revision: result.receipt.policyRevision, nextRoleId }
-								: createSnapshot(result.receipt.policyRevision, nextRoleId, nextRoles)
+						this.#view = {
+							...(result.roleState ?? snapshot),
+							revision: result.receipt.policyRevision,
+						}
 					}
 					return Result.ok(result.receipt)
 				} catch (error) {
@@ -549,7 +557,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			}
 			const stamp = this.stamp()
 			try {
-				const value = await waitFor(read(stamp), signal)
+				const value = await waitFor(read(stamp), { signal })
 				this.verify(stamp)
 				return value
 			} catch (error) {

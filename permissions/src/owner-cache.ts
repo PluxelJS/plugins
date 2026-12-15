@@ -1,3 +1,4 @@
+import { waitFor } from '@pluxel/kit/wait'
 import { compileOwner, MAX_OWNER_BYTES, MAX_OWNER_ROWS, type OwnerIndex } from './compiler.ts'
 import type { PermissionCatalog } from './catalog.ts'
 import { PermissionEngineError } from '@pluxel/services/permissions'
@@ -14,27 +15,6 @@ const READ_CONCURRENCY = 32
 const READ_WAITERS = 1024
 const ROLE_READ_BATCH = 32
 const DEFAULT_MAX_BYTES = 64 * 1024 * 1024
-
-export function waitFor<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-	if (!signal) return promise
-	return new Promise<T>((resolve, reject) => {
-		function abort() {
-			reject(signal!.reason)
-		}
-		if (signal.aborted) abort()
-		else signal.addEventListener('abort', abort, { once: true })
-		void promise.then(
-			(value) => {
-				signal.removeEventListener('abort', abort)
-				return resolve(value)
-			},
-			(error: unknown) => {
-				signal.removeEventListener('abort', abort)
-				return reject(error)
-			},
-		)
-	})
-}
 
 function readOverloaded() {
 	return new PermissionEngineError({
@@ -96,7 +76,7 @@ export class ReadQueue {
 		}
 		this.#sharedWaiters++
 		try {
-			return await waitFor(pending, signal)
+			return await waitFor(pending, { signal })
 		} finally {
 			this.#sharedWaiters--
 		}
@@ -132,70 +112,6 @@ interface Oversized {
 
 type CachedOwner = Oversized | OwnerIndex
 
-class BoundedSubjectLru {
-	readonly #entries = new Map<string, CachedOwner>()
-	readonly max: number
-	readonly #maxBytes: number
-	#bytes = 0
-
-	constructor(max: number, maxBytes: number) {
-		this.max = max
-		this.#maxBytes = maxBytes
-	}
-
-	get size(): number {
-		return this.#entries.size
-	}
-
-	get calculatedSize(): number {
-		return this.#bytes
-	}
-
-	get(key: string): CachedOwner | undefined {
-		const entry = this.#entries.get(key)
-		if (!entry) return undefined
-		this.#entries.delete(key)
-		this.#entries.set(key, entry)
-		return entry
-	}
-
-	set(key: string, entry: CachedOwner): void {
-		this.delete(key)
-		if (entry.size > this.#maxBytes || this.max <= 0) return
-		this.#entries.set(key, entry)
-		this.#bytes += entry.size
-		while (this.#entries.size > this.max || this.#bytes > this.#maxBytes) {
-			if (!this.pop()) break
-		}
-	}
-
-	delete(key: string): boolean {
-		const entry = this.#entries.get(key)
-		if (!entry) return false
-		this.#entries.delete(key)
-		this.#bytes -= entry.size
-		return true
-	}
-
-	clear(): void {
-		this.#entries.clear()
-		this.#bytes = 0
-	}
-
-	pop(): CachedOwner | undefined {
-		const first = this.#entries.entries().next()
-		if (first.done) return undefined
-		const [key, entry] = first.value
-		this.#entries.delete(key)
-		this.#bytes -= entry.size
-		return entry
-	}
-
-	[Symbol.iterator](): IterableIterator<[string, CachedOwner]> {
-		return this.#entries[Symbol.iterator]()
-	}
-}
-
 export interface ReadVersion {
 	readonly policyRevision: number
 	readonly catalogRevision: number
@@ -203,12 +119,13 @@ export interface ReadVersion {
 }
 
 export class OwnerCache {
-	readonly #subjects: BoundedSubjectLru
+	readonly #subjects = new Map<string, CachedOwner>()
 	readonly #roles = new Map<number, CachedOwner>()
 	readonly #inFlight = new Map<OwnerKey, { version: ReadVersion; promise: Promise<CachedOwner> }>()
+	readonly #maxOwners: number
 	readonly #maxBytes: number
 	#baseRole: CachedOwner | undefined
-	#roleBytes = 0
+	#bytes = 0
 	#nextOversizeWarning = -Infinity
 
 	constructor(
@@ -219,48 +136,39 @@ export class OwnerCache {
 		private readonly warn: () => void,
 	) {
 		this.#maxBytes = budget?.maxBytes ?? DEFAULT_MAX_BYTES
-		this.#subjects = new BoundedSubjectLru(budget?.maxOwners ?? 4096, this.#maxBytes)
+		this.#maxOwners = budget?.maxOwners ?? 4096
 	}
 
 	get(key: OwnerKey): CachedOwner | undefined {
 		if (key === BASE_ROLE_ID) return this.#baseRole
-		return typeof key === 'number' ? this.#roles.get(key) : this.#subjects.get(key)
+		if (typeof key === 'number') return this.#roles.get(key)
+		const entry = this.#subjects.get(key)
+		if (entry) {
+			// Subjects use LRU order. Role reads preserve admission order.
+			this.#subjects.delete(key)
+			this.#subjects.set(key, entry)
+		}
+		return entry
 	}
 
 	clear(): void {
 		this.#subjects.clear()
 		this.#roles.clear()
 		this.#baseRole = undefined
-		this.#roleBytes = 0
+		this.#bytes = 0
 	}
 
-	invalidate(affected: ReadonlySet<OwnerKey>): void {
-		for (const key of affected) {
-			if (typeof key === 'number') this.#deleteRole(key)
-			else this.#subjects.delete(key)
-		}
-	}
-
-	roleDeleted(roleId: number): void {
-		this.#deleteRole(roleId)
-		this.rolesChanged(new Set([roleId]))
-	}
-
-	rolesDeleted(roleIds: ReadonlySet<number>): void {
-		for (const id of roleIds) this.#deleteRole(id)
-		this.rolesChanged(roleIds)
-	}
-
-	rolesChanged(roleIds: ReadonlySet<number>): void {
-		if (roleIds.size === 0) return
+	invalidate(affected: ReadonlySet<OwnerKey>, changedRoles?: ReadonlySet<number>): void {
+		for (const key of affected) this.#delete(key)
+		if (!changedRoles || changedRoles.size === 0) return
 		for (const [key, entry] of this.#subjects) {
 			if ('oversized' in entry) {
-				this.#subjects.delete(key)
+				this.#delete(key)
 				continue
 			}
-			for (const roleId of roleIds) {
+			for (const roleId of changedRoles) {
 				if (entry.referencedRoleIds.has(roleId)) {
-					this.#subjects.delete(key)
+					this.#delete(key)
 					break
 				}
 			}
@@ -273,45 +181,52 @@ export class OwnerCache {
 			(scopeAdded && entry.hasUnregisteredScopes) ||
 			(actionAdded && (entry.hasWildcards || entry.hasUnresolvedRules))
 		for (const [key, entry] of this.#subjects) {
-			if (invalidated(entry)) this.#subjects.delete(key)
+			if (invalidated(entry)) this.#delete(key)
 		}
 		for (const [key, entry] of this.#roles) {
-			if (invalidated(entry)) this.#deleteRole(key)
+			if (invalidated(entry)) this.#delete(key)
 		}
 	}
 
-	#deleteRole(id: number): void {
-		const entry = this.#roles.get(id)
+	#delete(key: OwnerKey): void {
+		const entry = typeof key === 'number' ? this.#roles.get(key) : this.#subjects.get(key)
 		if (!entry) return
-		this.#roles.delete(id)
-		if (id === BASE_ROLE_ID) this.#baseRole = undefined
-		this.#roleBytes -= entry.size
+		if (typeof key === 'number') {
+			this.#roles.delete(key)
+			if (key === BASE_ROLE_ID) this.#baseRole = undefined
+		} else this.#subjects.delete(key)
+		this.#bytes -= entry.size
 	}
 
 	#publish(key: OwnerKey, entry: CachedOwner): void {
-		const role = typeof key === 'number'
-		if (role) this.#deleteRole(key)
-		else this.#subjects.delete(key)
+		this.#delete(key)
 		if (entry.size > this.#maxBytes) return
+		const role = typeof key === 'number'
 		while (
-			this.#subjects.size + this.#roles.size >= this.#subjects.max ||
-			this.#subjects.calculatedSize + this.#roleBytes + entry.size > this.#maxBytes
+			this.#subjects.size + this.#roles.size >= this.#maxOwners ||
+			this.#bytes + entry.size > this.#maxBytes
 		) {
-			// Let a role admission retain the last subject if a role can be evicted instead.
-			if ((!role || this.#subjects.size > 1 || this.#roles.size === 0) && this.#subjects.pop())
+			// A new role may evict an older role to retain the last subject.
+			const oldestSubject = this.#subjects.keys().next().value
+			if (
+				oldestSubject !== undefined &&
+				(!role || this.#subjects.size > 1 || this.#roles.size === 0)
+			) {
+				this.#delete(oldestSubject)
 				continue
+			}
 			const oldestRole = this.#roles.keys()
 			let victim = oldestRole.next().value
 			if (victim === BASE_ROLE_ID) victim = oldestRole.next().value ?? victim
 			if (victim === undefined)
 				throw new Error('Permissions cache is over budget with no owner to evict')
-			this.#deleteRole(victim)
+			this.#delete(victim)
 		}
 		if (role) {
 			this.#roles.set(key, entry)
 			if (key === BASE_ROLE_ID) this.#baseRole = entry
-			this.#roleBytes += entry.size
 		} else this.#subjects.set(key, entry)
+		this.#bytes += entry.size
 	}
 
 	load(
@@ -378,7 +293,7 @@ export class OwnerCache {
 			)
 		}
 		const waiting = Promise.all(results)
-		if (!joined) return waitFor(waiting, signal)
+		if (!joined) return waitFor(waiting, { signal })
 		return this.reads.wait(waiting, signal)
 	}
 

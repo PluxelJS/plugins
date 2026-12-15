@@ -1,8 +1,7 @@
 # ECharts plugin design
 
-`@pluxel/plugin-echarts` is the first consumer of Pluxel's shared worker-task capability. ECharts is not a
-runtime special case: the plugin declares a typed worker artifact and submits cloneable jobs through
-`ctx.service(Workers)`, while runtime owns thread admission and lifecycle.
+`@pluxel/plugin-echarts` declares a typed worker artifact and submits cloneable jobs through
+`ctx.service(Workers)`. The shared service owns admission and thread lifetime.
 
 ## Execution boundary
 
@@ -22,8 +21,11 @@ runtime special case: the plugin declares a typed worker artifact and submits cl
   `postMessage` serialization itself remains bounded host-thread work.
 - Formatter functions, accessors, class/native objects and shared mutable memory are rejected. Clone
   failure never silently changes execution semantics or falls back to the host event loop.
-- Worker cancellation terminates its thread. Jobs must therefore be independently retryable and must
-  not own external side effects.
+- Callers can cancel explicitly or pass a deadline through `AbortSignal.timeout()`. The host observes
+  caller and lifecycle signals while queuing and preparing the input. After dispatch, cancellation
+  terminates the worker and the pool holds its slot until the thread exits. The handler receives only
+  the cloned input. Jobs must be independently retryable and free of external side effects.
+  The pool's idle timeout applies only between jobs.
 
 ## Pool and artifact ownership
 
@@ -37,13 +39,13 @@ bounds old ESM caches.
 
 The root worker service owns one lazy pool, bounded global/per-owner queues, round-robin scheduling,
 owner abort/drain and shutdown. This lets other CPU-bound renderers share the same host thread budget
-instead of multiplying `availableParallelism()` per plugin. Takumi is intentionally not one of them,
-because its native render API already submits asynchronous work.
+instead of multiplying `availableParallelism()` per plugin. See the [rendering architecture](../ARCHITECTURE.md)
+for the execution boundaries of other renderers.
 
 ## Fonts and Canvas
 
 `FontsPlugin` remains the only font manager. ECharts consumes its current selection and registry; it
-does not own upload files or choose from an independent font catalog. `@napi-rs/canvas` 1.0.x exposes
+does not own upload files or choose from an independent font catalog. `@napi-rs/canvas` exposes
 one process-wide native font registry across worker threads, while every job still carries the
 selected CSS family and revision so selection and cache invalidation are deterministic. Provider
 preference changes affect subsequent jobs. ECharts only places the provider-owned selection Attachment
@@ -69,12 +71,11 @@ Plugin caches default-font theme projection. Image maps remain lazy for charts w
 of one render-local source shares a single owned native decode. Encoded worker bytes are wrapped as a
 zero-copy Buffer view after transport instead of being copied a second time.
 
-Each job owns its Canvas worker adapter. A render-local controller stops queued image work after the first
-failure and prevents a late decode from mutating aggregate accounting or invoking ZRender callbacks. The
-render engine waits those caller-facing image tasks; the worker handler then closes the adapter and waits
-its held native decode promises before returning. This second fence is required because aborting a caller
-Promise cannot preempt an already-submitted N-API task. A new job or Fonts revision therefore cannot create
-a fresh scheduler while old native work is still consuming the same process capacity.
+Each job owns its Canvas worker adapter. The engine awaits each batch of image decodes before flushing
+again. If a chart or image fails, a render-local controller cancels the remaining image tasks. Late
+decodes skip pixel accounting and ZRender callbacks. The engine waits for these tasks to settle before
+disposing the chart. Cancellation can settle a decode promise while its native work continues, so the
+handler also awaits `canvas.close()` to drain native work before returning.
 
 Named themes are caller-owned frozen JSON snapshots and are passed directly to `echarts.init()`;
 their clone checks bytes, value count, depth and accessors before allocation can grow without bound.

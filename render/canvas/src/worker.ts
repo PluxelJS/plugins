@@ -10,11 +10,11 @@ import {
 	type CanvasWorkerSnapshot,
 	type DecodeImageOptions,
 } from './contracts.ts'
-import { DecodeScheduler } from './decode-scheduler.ts'
+import { DecodeScheduler, waitForDecode } from './decode-scheduler.ts'
 import {
 	assertCanvasDimensions,
 	normalizeCanvasWorkerSnapshot,
-	resolveImageDataOwnership,
+	resolveDecodeOptions,
 } from './worker-internal.ts'
 
 const neverAbortSignal = new AbortController().signal
@@ -35,10 +35,6 @@ export function createCanvasWorkerAdapter(snapshot: CanvasWorkerSnapshot): Canva
 	const adapter: CanvasWorkerAdapter = {
 		snapshot: normalized,
 		async close() {
-			if (!active) {
-				await scheduler.close(new CanvasStoppedError('Canvas worker adapter is closed'))
-				return
-			}
 			active = false
 			await scheduler.close(new CanvasStoppedError('Canvas worker adapter is closed'))
 		},
@@ -107,11 +103,7 @@ async function decodeImage(
 			`Encoded image is ${data.byteLength} bytes; the configured limit is ${snapshot.limits.maxImageBytes}`,
 		)
 	}
-	const dataOwnership = resolveImageDataOwnership(options)
-	if (options.signal !== undefined && !isAbortSignal(options.signal)) {
-		throw new CanvasError('invalid_image', 'signal must be an AbortSignal')
-	}
-	const signal = options.signal ?? neverAbortSignal
+	const { dataOwnership, signal = neverAbortSignal } = resolveDecodeOptions(options)
 	return scheduler.run(schedulerOwner, signal, async (hold): Promise<NativeImage> => {
 		const source = dataOwnership === 'owned' ? data : Buffer.from(data)
 		const task = decodeNativeImageInto(image, source).catch((cause: unknown) => {
@@ -153,35 +145,6 @@ function decodeNativeImageInto(image: NativeImage, source: Uint8Array): Promise<
 			settle(() => reject(cause))
 		}
 	})
-}
-
-async function waitForDecode<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) throw abortReason(signal)
-	let rejectAbort!: (reason: Error) => void
-	const aborted = new Promise<never>((_resolve, reject) => void (rejectAbort = reject))
-	const listener = () => rejectAbort(abortReason(signal))
-	signal.addEventListener('abort', listener, { once: true })
-	try {
-		return await Promise.race([task, aborted])
-	} finally {
-		signal.removeEventListener('abort', listener)
-	}
-}
-
-function isAbortSignal(value: unknown): value is AbortSignal {
-	return Boolean(
-		value &&
-		typeof value === 'object' &&
-		typeof (value as AbortSignal).aborted === 'boolean' &&
-		typeof (value as AbortSignal).addEventListener === 'function' &&
-		typeof (value as AbortSignal).removeEventListener === 'function',
-	)
-}
-
-function abortReason(signal: AbortSignal): Error {
-	return signal.reason instanceof Error
-		? signal.reason
-		: new DOMException('Image decode aborted', 'AbortError')
 }
 
 export { CanvasError, CanvasStoppedError } from './contracts.ts'

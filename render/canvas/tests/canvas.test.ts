@@ -287,6 +287,11 @@ describe('CanvasPlugin', () => {
 			await expect(
 				capability.decodeImage(new Uint8Array([1]), { signal: controller.signal }),
 			).rejects.toThrow('request closed')
+			const signal = Object.assign(new EventTarget(), { aborted: false }) as AbortSignal
+			await expect(capability.decodeImage(new Uint8Array([1]), { signal })).rejects.toMatchObject({
+				code: 'invalid_image',
+				message: 'signal must be an AbortSignal',
+			})
 			await expect(capability.decodeImage(new Uint8Array([1, 2, 3]))).rejects.toMatchObject({
 				code: 'invalid_image',
 			})

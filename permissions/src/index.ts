@@ -603,11 +603,9 @@ export class PermissionsPlugin extends BasePlugin {
 					: { policyRevision: result.revision }
 				return {
 					receipt,
-					nextRoleId: resolved.nextRoleId,
-					roles: resolved.nextRoles,
+					roleState: resolved.roleState,
 					affected: result.affected,
-					deletedRoles: resolved.deletedRoles,
-					changedParentRoles: resolved.changedParentRoles,
+					changedRoles: resolved.changedRoles,
 				}
 			},
 			signal,

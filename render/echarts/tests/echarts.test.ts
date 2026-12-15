@@ -55,16 +55,23 @@ describe('EChartsPlugin', () => {
 		await startEChartsFixture(host)
 		const charts = host.require(EChartsTestConsumer.nodeAddress()).echarts
 		const input = { option: {}, width: 32, height: 32 }
-		const [first, second, third] = await Promise.all([
+		const first = renderChart(charts, input)
+		const controller = new AbortController()
+		const queued = renderChart(charts, { ...input, signal: controller.signal })
+		const overflow = renderChart(charts, input)
+		const deadline = new DOMException('caller deadline', 'TimeoutError')
+		controller.abort(deadline)
+		await expect(queued).rejects.toBe(deadline)
+		const [started, replacement, busy] = await Promise.all([
+			first,
 			renderChart(charts, input),
-			renderChart(charts, input),
-			renderChart(charts, input),
+			overflow,
 		])
-		expect(first.isOk()).toBe(true)
-		expect(second.isOk()).toBe(true)
-		expect(third.isErr()).toBe(true)
-		if (third.isOk()) throw new Error('Unexpected Result branch')
-		expect(third.error._tag).toBe('ChartBusy')
+		expect(started.isOk()).toBe(true)
+		expect(replacement.isOk()).toBe(true)
+		expect(busy.isErr()).toBe(true)
+		if (busy.isOk()) throw new Error('Unexpected Result branch')
+		expect(busy.error._tag).toBe('ChartBusy')
 		const signal = Object.assign(new EventTarget(), { aborted: false }) as AbortSignal
 		await expect(charts.render({ ...input, signal })).rejects.toMatchObject({
 			code: 'invalid_input',

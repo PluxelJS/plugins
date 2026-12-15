@@ -1,7 +1,15 @@
-import type { CanvasWorkerSnapshot } from '@pluxel/plugin-canvas/worker'
-import { describe, expect, it } from 'vitest'
-import type { RenderEngineInput } from '../src/render-engine.ts'
 import {
+	createCanvasWorkerAdapter,
+	type CanvasWorkerAdapter,
+	type CanvasWorkerSnapshot,
+	type Image,
+} from '@pluxel/plugin-canvas/worker'
+import * as v from 'valibot'
+import { describe, expect, it, vi } from 'vitest'
+import { EChartsConfig } from '../src/config.ts'
+import { assertEChartsVersion } from '../src/errors.ts'
+import { renderECharts, type RenderEngineInput } from '../src/render-engine.ts'
+import worker, {
 	createEChartsWorkerHandler,
 	type EChartsWorkerInput,
 	type EChartsWorkerOutput,
@@ -109,8 +117,112 @@ describe('ECharts worker rendering', () => {
 	})
 })
 
+describe('ECharts render execution settlement', () => {
+	it('rejects incompatible package or engine versions before rendering', () => {
+		expect(() => assertEChartsVersion('6.1.0')).not.toThrow()
+		expect(() => assertEChartsVersion('5.6.0')).toThrow(
+			expect.objectContaining({ code: 'render_failed', message: expect.stringContaining('5.6.0') }),
+		)
+	})
+
+	it('defaults aggregate decoded images to one maximum Canvas surface', () => {
+		expect(v.parse(EChartsConfig, {}).maxTotalImagePixels).toBe(16_777_216)
+	})
+
+	it('reports a Canvas allocation policy violation as a render failure', async () => {
+		const response = await run(renderInput({}, { width: canvasSnapshot.limits.maxWidth + 1 }))
+		expect(response).toMatchObject({ ok: false, error: { code: 'render_failed' } })
+	})
+
+	it('aborts and waits for the remaining render-local image tasks after one image fails', async () => {
+		const native = createCanvasWorkerAdapter(canvasSnapshot)
+		const failure = new Error('first image failed')
+		const first = Promise.withResolvers<Image>()
+		const releaseAbortedDecodes = Promise.withResolvers<void>()
+		const allPendingObservedAbort = Promise.withResolvers<void>()
+		let aborts = 0
+		const signals: AbortSignal[] = []
+		const canvas: CanvasWorkerAdapter = {
+			...native,
+			async decodeImageInto(image, _data, options) {
+				const signal = options?.signal
+				if (!signal) throw new Error('Expected a render-local decode signal')
+				const call = signals.push(signal)
+				if (call === 1) return first.promise
+				signal.addEventListener(
+					'abort',
+					() => {
+						if (++aborts === 2) allPendingObservedAbort.resolve()
+					},
+					{ once: true },
+				)
+				if (call === 3) first.reject(failure)
+				await releaseAbortedDecodes.promise
+				// One decoder completes late, the other reports cancellation.
+				if (call === 3) signal.throwIfAborted()
+				return image
+			},
+		}
+		const rendering = renderECharts(
+			renderInput(
+				imageOption([
+					'data:application/octet-stream;base64,AA==',
+					'data:application/octet-stream;base64,AQ==',
+					'data:application/octet-stream;base64,Ag==',
+				]),
+			),
+			canvas,
+		)
+		const onSettled = vi.fn()
+		void rendering.then(onSettled, onSettled)
+
+		await allPendingObservedAbort.promise
+		await new Promise<void>((resolve) => setImmediate(resolve))
+		expect(onSettled).not.toHaveBeenCalled()
+		expect(signals).toHaveLength(3)
+		expect(signals.every((signal) => signal.aborted)).toBe(true)
+
+		releaseAbortedDecodes.resolve()
+		await expect(rendering).rejects.toMatchObject({ code: 'image_load_failed', cause: failure })
+		expect(onSettled).toHaveBeenCalledOnce()
+		await native.close()
+	})
+
+	it('reports a native image failure only after the Canvas adapter closes', async () => {
+		const native = createCanvasWorkerAdapter(canvasSnapshot)
+		const closeStarted = Promise.withResolvers<void>()
+		const releaseClose = Promise.withResolvers<void>()
+		const handler = createEChartsWorkerHandler(() => ({
+			...native,
+			async close() {
+				closeStarted.resolve()
+				await releaseClose.promise
+				await native.close()
+			},
+		}))
+		// The data URL is valid, but its single byte cannot be decoded as an image.
+		const handling = handler({
+			render: renderInput(imageOption(['data:application/octet-stream;base64,AA=='])),
+			canvas: canvasSnapshot,
+		} satisfies EChartsWorkerInput)
+		const onSettled = vi.fn()
+		void handling.then(onSettled, onSettled)
+
+		await closeStarted.promise
+		await Promise.resolve()
+		expect(onSettled).not.toHaveBeenCalled()
+
+		releaseClose.resolve()
+		await expect(handling).resolves.toMatchObject({
+			ok: false,
+			error: { code: 'image_load_failed' },
+		})
+		expect(() => native.createImage()).toThrow(expect.objectContaining({ code: 'stopped' }))
+	})
+})
+
 async function run(render: RenderEngineInput): Promise<EChartsWorkerOutput> {
-	return createEChartsWorkerHandler()({
+	return worker({
 		render,
 		canvas: canvasSnapshot,
 	} satisfies EChartsWorkerInput)

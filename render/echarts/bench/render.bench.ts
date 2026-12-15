@@ -1,10 +1,6 @@
 import { createCanvasWorkerAdapter, type CanvasWorkerSnapshot } from '@pluxel/plugin-canvas/worker'
 import { afterAll, test } from 'vitest'
-import {
-	renderECharts,
-	type RenderCanvasAdapter,
-	type RenderEngineInput,
-} from '../src/render-engine.ts'
+import { renderECharts, type RenderEngineInput } from '../src/render-engine.ts'
 
 const canvas = createCanvasWorkerAdapter({
 	limits: {
@@ -21,7 +17,6 @@ const canvas = createCanvasWorkerAdapter({
 	decodeLimits: { maxConcurrent: 1, maxQueued: 8 },
 	font: { cssFamily: 'sans-serif', revision: 0 },
 } satisfies CanvasWorkerSnapshot)
-const signal = new AbortController().signal
 const input = {
 	width: 320,
 	height: 180,
@@ -47,6 +42,6 @@ afterAll(async () => canvas.close())
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('ECharts worker render engine', async ({ bench }) => {
 	await bench('owned option traversal', async () => {
-		await renderECharts(input, canvas as unknown as RenderCanvasAdapter, signal)
+		await renderECharts(input, canvas)
 	}).run()
 })

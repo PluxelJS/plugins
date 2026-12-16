@@ -8,6 +8,7 @@ export default defineConfig({
 		dts: true,
 		entry: {
 			index: 'src/index.ts',
+			commands: 'src/commands.ts',
 			workbench: 'src/workbench.ts',
 			marketplace: 'src/marketplace.tsx',
 		},

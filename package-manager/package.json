@@ -21,6 +21,12 @@
 			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
+		"./commands": {
+			"@pluxel/hmr": "./src/commands.ts",
+			"types": "./dist/commands.d.mts",
+			"import": "./dist/commands.mjs",
+			"default": "./dist/commands.mjs"
+		},
 		"./marketplace": {
 			"@pluxel/hmr": "./src/marketplace.tsx",
 			"types": "./dist/marketplace.d.mts",
@@ -46,6 +52,11 @@
 				"types": "./dist/index.d.mts",
 				"import": "./dist/index.mjs",
 				"default": "./dist/index.mjs"
+			},
+			"./commands": {
+				"types": "./dist/commands.d.mts",
+				"import": "./dist/commands.mjs",
+				"default": "./dist/commands.mjs"
 			},
 			"./marketplace": {
 				"types": "./dist/marketplace.d.mts",

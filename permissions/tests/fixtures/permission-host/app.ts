@@ -64,11 +64,16 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	const context = contextFor(session, 7n)
 	const exportReport = () =>
 		catalog.execute(report, { project: endpoints.projectForChannel(7n) }, { context })
-	const command = (channelId: bigint, actor = session, signal?: AbortSignal, deadlineMs?: number) =>
+	const command = (
+		channelId: bigint,
+		actor = session,
+		contextSignal?: AbortSignal,
+		signal?: AbortSignal,
+	) =>
 		catalog.execute(
 			report,
 			{ project: endpoints.projectForChannel(channelId) },
-			{ context: contextFor(actor, channelId, signal), deadlineMs },
+			{ context: contextFor(actor, channelId, contextSignal), signal },
 		)
 	const exportFrom = async (
 		request: ReturnType<typeof endpoints.fromDiscord> | ReturnType<typeof command>,
@@ -107,7 +112,14 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	)
 	await assert.rejects(endpoints.fromJob(7n, signal), (cause) => cause === cancellation)
 	const cancelled = await exportFrom(command(7n, session, signal))
-	const timeout = await exportFrom(command(7n, session, undefined, Date.now() - 1))
+	const timeout = await exportFrom(
+		command(
+			7n,
+			session,
+			undefined,
+			AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+		),
+	)
 	assert.equal(cancelled, 'AbortedError')
 	assert.equal(timeout, 'TimeoutError')
 	const abortedReads = store.readCount() - 3

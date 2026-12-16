@@ -7,18 +7,22 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { Commands, commands, defineCommandApi } from '@pluxel/commands/pluxel'
+import { Commands, commands, createCommandGateway, defineCommandApi } from '@pluxel/commands/pluxel'
 import { plugin, createHost } from '@pluxel/host'
 import { installPluginSources } from '@pluxel/host/internal'
 import { newHttpBatchRpcResponse, newHttpBatchRpcSession, RpcStub } from 'capnweb'
-import { createCommandEndpoint, type CapnwebCommandApi } from '@pluxel/commands/capnweb'
+import {
+	createCommandClient,
+	openCapnwebSession,
+	type CommandGatewayRpc,
+} from '@pluxel/commands/capnweb'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { PackageManagerPlugin, packageManagerCommands } from '../src/index.ts'
+import { PackageManagerPlugin } from '../src/index.ts'
+import { packageManagerCommands } from '../src/commands.ts'
 
 const appApi = defineCommandApi({
 	packages: { prepare: packageManagerCommands.prepare, confirm: packageManagerCommands.confirm },
 })
-type PackageApi = CapnwebCommandApi<typeof appApi>
 
 it('materializes successive in-memory manifests and preserves publication on native resolution failure', async () => {
 	const root = await mkdtemp(resolve(tmpdir(), 'pluxel-native-materialize-'))
@@ -118,11 +122,12 @@ it('materializes successive in-memory manifests and preserves publication on nat
 			.plugin(PackageManagerPlugin.nodeAddress())
 			.instance()
 		const catalog = scope.sdk.ctx.service(Commands)
-		const commandEndpoint = await createCommandEndpoint(appApi)
-		using rpc = new RpcStub(commandEndpoint.openSession(catalog))
-		using packages = await rpc.packages
+		const gateway = await createCommandGateway(appApi)
+		using rpc = createCommandClient<typeof appApi>(
+			new RpcStub(openCapnwebSession(gateway, catalog)),
+		)
 		await expect(
-			packages.prepare({ specs: ['https://example.invalid/plugin.tgz'] }),
+			rpc.invoke('packages.prepare', { specs: ['https://example.invalid/plugin.tgz'] }),
 		).rejects.toMatchObject({
 			commandFailure: { _tag: 'CommandRejectedError', reason: 'prepare_failed' },
 		})
@@ -131,7 +136,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		expect(first.packages[0]).toMatchObject({ installedVersion: '1.0.0' })
 		const entry = resolve(first.entriesDir, first.packages[0]!.entryFile!)
 		const firstPublication = await readFile(entry, 'utf8')
-		const plan = await packages.prepare({ specs: [`${name}@2.0.0`] })
+		const plan = await rpc.invoke('packages.prepare', { specs: [`${name}@2.0.0`] })
 		expect(plan).toMatchObject({
 			packages: [{ name, version: '2.0.0', previousVersion: '1.0.0', changed: true }],
 		})
@@ -139,12 +144,12 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		const beforeConfirmation = await store.snapshot()
 		expect(beforeConfirmation.packages[0]?.installedVersion).toBe('1.0.0')
 		const preparedRequests = requests
-		expect(await packages.confirm({ planId: plan.id })).toMatchObject({
+		expect(await rpc.invoke('packages.confirm', { planId: plan.id })).toMatchObject({
 			ok: true,
 			succeeded: [name],
 			failed: [],
 		})
-		expect(await packages.confirm({ planId: plan.id })).toMatchObject({
+		expect(await rpc.invoke('packages.confirm', { planId: plan.id })).toMatchObject({
 			ok: false,
 			succeeded: [],
 			failed: [{ code: 'invalid_plan' }],
@@ -159,10 +164,10 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		expect(await readFile(resolve(rootDir, 'published-installation.json'), 'utf8')).toBe(manifest)
 		expect(await readFile(entry, 'utf8')).toBe(publication)
 		// Lose the HTTP reply after the Host has accepted and committed this confirmation.
-		const rollback = await packages.prepare({ specs: [`${name}@1.0.0`] })
+		const rollback = await rpc.invoke('packages.prepare', { specs: [`${name}@1.0.0`] })
 		const dropped = createServer(async (req, res) => {
 			const body = Buffer.concat(await Array.fromAsync(req)).toString('utf8')
-			using target = commandEndpoint.openSession(catalog)
+			using target = openCapnwebSession(gateway, catalog)
 			await newHttpBatchRpcResponse(
 				new Request('http://localhost', { method: 'POST', body }),
 				target,
@@ -171,18 +176,20 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		})
 		try {
 			await new Promise<void>((ready) => dropped.listen(0, '127.0.0.1', ready))
-			using client = newHttpBatchRpcSession<PackageApi>(
+			using stub = newHttpBatchRpcSession<CommandGatewayRpc>(
 				'http://127.0.0.1:' + (dropped.address() as AddressInfo).port,
 			)
-			const remote = client.packages
-			await expect(remote.confirm({ planId: rollback.id })).rejects.toThrow(/fetch failed/i)
+			const remote = createCommandClient<typeof appApi>(stub)
+			await expect(remote.invoke('packages.confirm', { planId: rollback.id })).rejects.toThrow(
+				/fetch failed/i,
+			)
 		} finally {
 			dropped.closeAllConnections()
 			await new Promise<void>((done) => dropped.close(() => done()))
 		}
 		const recovered = await store.snapshot()
 		expect(recovered.packages[0]?.installedVersion).toBe('1.0.0')
-		expect(await packages.confirm({ planId: rollback.id })).toMatchObject({
+		expect(await rpc.invoke('packages.confirm', { planId: rollback.id })).toMatchObject({
 			ok: false,
 			succeeded: [],
 			failed: [{ code: 'invalid_plan' }],

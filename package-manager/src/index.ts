@@ -1,13 +1,7 @@
 import { assertWorkbenchPortableValue, type Workbench } from '@pluxel/workbench'
-import {
-	CommandRejectedError,
-	Commands,
-	defineCommandSpec,
-	definePluginCommands,
-} from '@pluxel/commands/pluxel'
+import { CommandRejectedError, Commands } from '@pluxel/commands/pluxel'
 import { resolve } from 'node:path'
 import { Result } from '@pluxel/core/better-result'
-import { Type } from '@pluxel/commands/typebox'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as f from 'valibot-form'
@@ -15,7 +9,6 @@ import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
 import { readPluginSourceImpact, requirePluginSource } from '@pluxel/host/sources'
 import {
-	packageMutationLimit,
 	type PackageManagerWorkbenchApi,
 	type LocalPackageLocation,
 	type PackageManagerSnapshot,
@@ -29,9 +22,9 @@ import {
 	type MarketReleaseLookup,
 	type MarketReleaseQuery,
 } from './contracts.ts'
+import { packageManagerCommands } from './commands.ts'
 import { loadPnpmEngine } from './pnpm-engine.ts'
 import { defaultNpmMirrors, registrySchema } from './market.ts'
-import { installPlan, mutationReceipt, confirmationReceipt } from './command-contracts.ts'
 import { ManagedPackageStore } from './store.ts'
 import { PackageManagerWorkbench } from './workbench.ts'
 
@@ -112,13 +105,6 @@ export const PackageManagerConfig = v.object({
 })
 
 export type PackageManagerPluginConfig = v.InferOutput<typeof PackageManagerConfig>
-
-const mutationInput = Type.Object({
-	specs: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
-		minItems: 1,
-		maxItems: packageMutationLimit,
-	}),
-})
 
 export class PackageManagerStoppedError extends Error {
 	override readonly name = 'PackageManagerStoppedError'
@@ -234,29 +220,7 @@ export class PackageManagerPlugin extends BasePlugin {
 	}
 }
 
-export const packageManagerCommands = definePluginCommands(PackageManagerPlugin, {
-	prepare: defineCommandSpec({
-		description:
-			'Review exact plugin packages, affected Host nodes and their direct consumers before publishing.',
-		input: mutationInput,
-		output: installPlan,
-	}),
-	confirm: defineCommandSpec({
-		description: 'Recheck the reviewed Host state and publish the prepared source entries.',
-		input: Type.Object({ planId: Type.String({ minLength: 1, maxLength: 64 }) }),
-		output: confirmationReceipt,
-	}),
-	install: defineCommandSpec({
-		description: 'Install plugin packages into the managed dynamic source project.',
-		input: mutationInput,
-		output: mutationReceipt,
-	}),
-	remove: defineCommandSpec({
-		description: 'Remove plugin packages from the managed dynamic source project.',
-		input: mutationInput,
-		output: mutationReceipt,
-	}),
-})
+export { packageManagerCommands }
 
 class PackageManagerTarget extends RpcTarget implements PackageManagerWorkbenchApi {
 	constructor(private readonly store: ManagedPackageStore) {

@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
@@ -74,7 +74,9 @@ export class Reports extends BasePlugin {
 	}
 }
 
-export const reportCommands = definePluginCommands(Reports, {
+const ReportsRef = definePluginRef<Reports>()
+
+export const reportCommands = definePluginCommands(ReportsRef, {
 	export: defineCommandSpec({
 		description: 'Export the details for a project',
 		input: Type.Object({ project: Type.String() }),

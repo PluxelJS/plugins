@@ -3,7 +3,7 @@ name: Verify official plugins
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [development, main]
   workflow_dispatch:
 
 jobs:

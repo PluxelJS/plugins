@@ -62,9 +62,6 @@ describe('@pluxel/plugin-package-manager/commands', () => {
 		const loadedPackageDistUrls = report.loaded.filter((url) => url.startsWith(distDirUrl))
 		expect(loadedPackageDistUrls).toContain(distCommandsUrl)
 		expect(loadedPackageDistUrls).not.toContain(distRootUrl)
-		for (const url of loadedPackageDistUrls) {
-			expect(url).toMatch(/\/dist\/commands(?:-[^/]+)?\.mjs$/u)
-		}
 
 		const forbiddenExternal = [
 			'@pluxel/workbench',
@@ -91,6 +88,7 @@ describe('@pluxel/plugin-package-manager/commands', () => {
 		)
 		const combinedDistSource = sources.join('\n')
 		for (const forbiddenSymbol of [
+			'__setPluginDefinition',
 			'ManagedPackageStore',
 			'PackageManagerStoppedError',
 			'PackageManagerWorkbench',

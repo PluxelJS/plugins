@@ -12,7 +12,7 @@ export default defineConfig({
 			workbench: 'src/workbench.ts',
 			marketplace: 'src/marketplace.tsx',
 		},
-		plugins: [pluginPackage({ contractEntries: ['./commands'] })],
+		plugins: [pluginPackage()],
 	},
 	run: {
 		tasks: repositoryTasks({

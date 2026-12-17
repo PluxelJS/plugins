@@ -38,6 +38,6 @@ pnpm 负责 registry、凭据、代理和下载。默认忽略构建脚本、允
 
 确认回复中断时，可在原 Host 借用 `PackageManagerPlugin` 实例，通过 `await instance.snapshot()` 读取 `packages` 中的安装版本和入口。Script 调用可先用该次运行的 receipt 查询结果。原生集成在确认已提交后主动断开 HTTP，核对磁盘选择、当前快照以及旧计划的再次确认回执。[原生包与命令测试](tests/native-materialization.test.ts)
 
-`pluginPackage({ contractEntries: ['./commands'] })` 在构建时检查命令入口的静态依赖。[命令导出测试](tests/commands-export.test.ts)在新进程核对根入口再导出身份和实际加载的依赖。
+[命令导出测试](tests/commands-export.test.ts)在新进程核对根入口再导出身份和实际加载的依赖。
 
 [Store 测试](tests/store.test.ts)覆盖图变化、预览失效和部分发布恢复。[不可变安装测试](tests/immutable-installation.test.ts)用真实 registry 归档、pnpm slot 和生产 Vite 检查共享实例、入口更新和制品。[原生引擎测试](tests/pnpm-engine.test.ts)验证新进程对发布和撤回的接纳。[环境隔离测试](tests/workspace-environment.test.ts)验证 workspace-dir 覆盖的优先级及隔离。

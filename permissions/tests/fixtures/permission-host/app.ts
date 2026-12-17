@@ -8,7 +8,8 @@ import { commands, Commands } from '@pluxel/commands/pluxel'
 import { permissions, permContext } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
-import { Entrypoints, ProjectNotFound, reportCommands, Reports, ReportStore } from './business.ts'
+import { Entrypoints, Reports, ReportStore } from './business.ts'
+import { ProjectNotFound, reportCommands } from './commands.ts'
 
 export default defineHostApplication(({ env }) => ({
 	plugins: [

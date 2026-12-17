@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import {
 	BasePlugin,
+	definePluginRef,
 	Plugin,
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
@@ -90,7 +91,8 @@ class D1Consumer extends BasePlugin {
 	}
 }
 
-const d1Perms = definePluginPermissions(D1Consumer, {
+const D1ConsumerRef = definePluginRef<D1Consumer>()
+const d1Perms = definePluginPermissions(D1ConsumerRef, {
 	scopes: {
 		scope: { type: String },
 		domain: { type: BigInt },

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -44,7 +44,8 @@ class ReportReader extends BasePlugin {
 	}
 }
 
-const reportPerms = definePluginPermissions(Reports, {
+const ReportsRef = definePluginRef<Reports>()
+const reportPerms = definePluginPermissions(ReportsRef, {
 	scopes: {
 		guild: { type: BigInt },
 		project: { type: String },

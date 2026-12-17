@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { elysia } from '@pluxel/services/elysia'
 import {
 	createPermContext,
@@ -45,7 +45,8 @@ class WorkbenchReports extends BasePlugin {
 	}
 }
 
-const workbenchReportPerms = definePluginPermissions(WorkbenchReports, {
+const WorkbenchReportsRef = definePluginRef<WorkbenchReports>()
+const workbenchReportPerms = definePluginPermissions(WorkbenchReportsRef, {
 	scopes: {
 		'discord.guild': { type: BigInt },
 		'discord.channel': { type: Number },
@@ -75,7 +76,8 @@ class AlphaRoomPlugin extends BasePlugin {
 	}
 }
 
-const alphaRoomPerms = definePluginPermissions(AlphaRoomPlugin, {
+const AlphaRoomPluginRef = definePluginRef<AlphaRoomPlugin>()
+const alphaRoomPerms = definePluginPermissions(AlphaRoomPluginRef, {
 	scopes: { room: { type: String, label: 'Alpha Room' } },
 	actions: {
 		'room.enter': {
@@ -94,7 +96,8 @@ class BetaRoomPlugin extends BasePlugin {
 	}
 }
 
-const betaRoomPerms = definePluginPermissions(BetaRoomPlugin, {
+const BetaRoomPluginRef = definePluginRef<BetaRoomPlugin>()
+const betaRoomPerms = definePluginPermissions(BetaRoomPluginRef, {
 	scopes: { room: { type: String, label: 'Beta Room' } },
 	actions: {
 		'room.enter': {
@@ -167,7 +170,8 @@ class BulkCatalogPlugin extends BasePlugin {
 	}
 }
 
-const bulkPerms = definePluginPermissions(BulkCatalogPlugin, {
+const BulkCatalogPluginRef = definePluginRef<BulkCatalogPlugin>()
+const bulkPerms = definePluginPermissions(BulkCatalogPluginRef, {
 	actions: Object.fromEntries(
 		Array.from({ length: 65 }, (_, i) => [
 			`bulk.act${String(i).padStart(2, '0')}`,

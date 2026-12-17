@@ -45,7 +45,11 @@ export interface PermissionSubjectRequest {
 export type PermissionContextInput = Perm.Context | PermissionSubjectRequest
 
 /** Plugin filter accepted by local query APIs (Plugin class, ref, definition address, or static declaration). */
-export type PermissionPluginFilter = Perm.PluginOwner | Perm.PluginDeclaration<any, any>
+export type PermissionPluginFilter =
+	| PluginDefinitionAddress
+	| { address(): PluginDefinitionAddress }
+	| { readonly definition: PluginDefinitionAddress }
+	| Perm.PluginDeclaration<any, any>
 
 export type PermissionDecision =
 	| { readonly allowed: true; readonly reason: 'super_subject' | 'rule' | 'default' }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { parsePluginDefinitionReference } from '@pluxel/core'
+import { type BasePlugin, parsePluginDefinitionReference } from '@pluxel/core'
+import { __definePluginRef, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/test/unsafe'
 import { describe, expect, it } from 'vitest'
 import { PermissionCatalog, type ActionSlot } from '../src/catalog.ts'
 import { compactMask } from '../src/compact-mask.ts'
@@ -346,8 +347,13 @@ it('checks the remaining dimensions of a guarded bucket at high scope ordinals',
 it('keeps plugin-owned scopes with the same local key isolated in compiled selectors', () => {
 	const { catalog, source, actions } = fixture()
 	const roomScopes = { room: { type: Number } } as const
-	source.addScope(fixturePluginPermissions(report, { scopes: roomScopes }).scopes.room)
-	source.addScope(fixturePluginPermissions(music, { scopes: roomScopes }).scopes.room)
+	for (const definition of [report, music]) {
+		const ref = __definePluginRef<BasePlugin>({
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			definition,
+		})
+		source.addScope(fixturePluginPermissions(ref, { scopes: roomScopes }).scopes.room)
+	}
 	source.publish()
 	const { scopes } = catalog
 	const action = actions[0]!

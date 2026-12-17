@@ -11,7 +11,7 @@ const run = promisify(execFile)
 const repository = fileURLToPath(new URL('../../../', import.meta.url))
 
 it('uses the same permission decisions in native modules and a relocated standalone application', async () => {
-	const sourceFiles = ['app.ts', 'business.ts', 'manage.ts']
+	const sourceFiles = ['app.ts', 'business.ts', 'commands.ts', 'permissions.ts', 'manage.ts']
 	const contents = await Promise.all(
 		sourceFiles.map(
 			async (name) =>

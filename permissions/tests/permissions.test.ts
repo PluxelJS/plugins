@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -50,7 +50,8 @@ class Reports extends BasePlugin {
 	}
 }
 
-const reportPerms = definePluginPermissions(Reports, {
+const ReportsRef = definePluginRef<Reports>()
+const reportPerms = definePluginPermissions(ReportsRef, {
 	actions: {
 		'report.export': { description: 'Export details', defaultEffect: 'deny' },
 		'report.read': { description: describeRead, defaultEffect: 'allow' },
@@ -69,7 +70,8 @@ class AnotherReports extends BasePlugin {
 	}
 }
 
-const anotherReportPerms = definePluginPermissions(AnotherReports, {
+const AnotherReportsRef = definePluginRef<AnotherReports>()
+const anotherReportPerms = definePluginPermissions(AnotherReportsRef, {
 	actions: {
 		'report.export': { description: 'Export details', defaultEffect: 'deny' },
 		'report.read': { description: describeRead, defaultEffect: 'allow' },
@@ -85,7 +87,8 @@ class DiscordScopes extends BasePlugin {
 	}
 }
 
-const discordPerms = definePluginPermissions(DiscordScopes, {
+const DiscordScopesRef = definePluginRef<DiscordScopes>()
+const discordPerms = definePluginPermissions(DiscordScopesRef, {
 	scopes: { 'discord.guild': { type: BigInt } },
 })
 const discordPluginGuild = discordPerms.scopes['discord.guild']
@@ -97,7 +100,8 @@ class ManyActions extends BasePlugin {
 	}
 }
 
-const manyPerms = definePluginPermissions(ManyActions, {
+const ManyActionsRef = definePluginRef<ManyActions>()
+const manyPerms = definePluginPermissions(ManyActionsRef, {
 	actions: Object.fromEntries(
 		Array.from({ length: 55 }, (_, index) => [
 			`more.action.${index}`,
@@ -1198,7 +1202,8 @@ class LabeledMod extends BasePlugin {
 	}
 }
 
-const labeledModPerms = definePluginPermissions(LabeledMod, {
+const LabeledModRef = definePluginRef<LabeledMod>()
+const labeledModPerms = definePluginPermissions(LabeledModRef, {
 	scopes: {
 		'labeled.guild': {
 			type: BigInt,
@@ -1347,7 +1352,8 @@ class ChatPlugin extends BasePlugin {
 	}
 }
 
-const chatPerms = definePluginPermissions(ChatPlugin, {
+const ChatPluginRef = definePluginRef<ChatPlugin>()
+const chatPerms = definePluginPermissions(ChatPluginRef, {
 	scopes: {
 		channel: { type: BigInt, label: 'Chat Channel' },
 	},
@@ -1380,7 +1386,8 @@ class VoicePlugin extends BasePlugin {
 	}
 }
 
-const voicePerms = definePluginPermissions(VoicePlugin, {
+const VoicePluginRef = definePluginRef<VoicePlugin>()
+const voicePerms = definePluginPermissions(VoicePluginRef, {
 	scopes: {
 		channel: { type: BigInt, label: 'Voice Channel' },
 	},
@@ -1697,12 +1704,12 @@ it('supports Perm.Action targets, updateGrant/updateMembership, plugin definitio
 	).policyRevision
 	expect(await reports.can(createPermContext('user:alice'))).toBe(true)
 
-	// 2. definition filter accepts Plugin class and static Perm.PluginDeclaration.
-	const reportActions = await permissions.listActions({ plugin: Reports })
+	// 2. Query filters accept a PluginRef, a declaration or a class.
+	const reportActions = await permissions.listActions({ plugin: ReportsRef })
 	expect(reportActions.items.map((a) => a.action)).toEqual(['report.export', 'report.read'])
 	const chatActions = await permissions.listActions({ plugin: chatPerms })
 	expect(chatActions.items.map((a) => a.action)).toEqual(['chat.send', 'mod.mute'])
-	const reportGrants = await permissions.listGrants({ plugin: Reports })
+	const reportGrants = await permissions.listGrants({ plugin: ReportsRef })
 	expect(reportGrants.items).toHaveLength(1)
 	const grantId = reportGrants.items[0]!.grantId
 	const effectiveReports = await permissions.getEffectivePermissions(

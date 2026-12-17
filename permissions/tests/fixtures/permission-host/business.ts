@@ -1,25 +1,16 @@
-import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
-import { Result, TaggedError } from '@pluxel/core/better-result'
-import { Type } from '@pluxel/commands/typebox'
-import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { Result } from '@pluxel/core/better-result'
+import { Commands } from '@pluxel/commands/pluxel'
 import {
 	createPermContext,
-	definePluginPermissions,
 	definePermissionSubject,
 	ForbiddenError,
 	Perm,
-	permContext,
 } from '@pluxel/services/permissions'
+import { ProjectNotFound, reportCommands } from './commands.ts'
+import { entrypointPerms, reportPerms } from './permissions.ts'
 
 const subject = definePermissionSubject('discord', BigInt)
-
-export class ProjectNotFound extends TaggedError('project_not_found')<{
-	readonly project: string
-	readonly message: string
-}> {
-	override readonly name = 'ProjectNotFound'
-	readonly code = 'project_not_found'
-}
 
 @Plugin()
 export class ReportStore extends BasePlugin {
@@ -35,17 +26,6 @@ export class ReportStore extends BasePlugin {
 
 @Plugin()
 export class Reports extends BasePlugin {
-	static readonly perms = definePluginPermissions(Reports, {
-		scopes: { project: { type: String } },
-		actions: {
-			export: {
-				description: 'Export report details',
-				defaultEffect: 'deny',
-				scopes: ['project'],
-			},
-		},
-	})
-
 	private readonly perm = this.ctx.service(Perm)
 
 	constructor(private readonly store: ReportStore) {
@@ -53,7 +33,7 @@ export class Reports extends BasePlugin {
 	}
 
 	protected override init() {
-		this.perm.register(Reports.perms)
+		this.perm.register(reportPerms)
 		this.ctx
 			.service(Commands)
 			.register(reportCommands.export, ({ project }, ctx) =>
@@ -63,8 +43,8 @@ export class Reports extends BasePlugin {
 
 	async exportDetails(project: string, caller: Perm.Context) {
 		const allowed = await this.perm.can(
-			Reports.perms.actions.export,
-			caller.with(Reports.perms.scopes.project, project),
+			reportPerms.actions.export,
+			caller.with(reportPerms.scopes.project, project),
 		)
 		if (!allowed) return Result.err(new ForbiddenError({ message: 'Permission denied' }))
 		const details = this.store.readDetails(project)
@@ -73,18 +53,6 @@ export class Reports extends BasePlugin {
 		return Result.ok(details)
 	}
 }
-
-const ReportsRef = definePluginRef<Reports>()
-
-export const reportCommands = definePluginCommands(ReportsRef, {
-	export: defineCommandSpec({
-		description: 'Export the details for a project',
-		input: Type.Object({ project: Type.String() }),
-		output: Type.Array(Type.String()),
-		context: { caller: permContext },
-		errors: [ProjectNotFound],
-	}),
-})
 
 const authenticatedTestSessions = new Map([
 	['session-user-42', 42n],
@@ -98,19 +66,12 @@ const jobSubject = 'discord:42'
 
 @Plugin()
 export class Entrypoints extends BasePlugin {
-	static readonly perms = definePluginPermissions(Entrypoints, {
-		scopes: {
-			channel: { type: BigInt },
-			guild: { type: BigInt },
-		},
-	})
-
 	constructor(private readonly reports: Reports) {
 		super()
 	}
 
 	protected override init() {
-		this.ctx.service(Perm).register(Entrypoints.perms)
+		this.ctx.service(Perm).register(entrypointPerms)
 	}
 
 	contextForSession(session: string, channelId: bigint, signal?: AbortSignal): Perm.Context {
@@ -145,10 +106,7 @@ export class Entrypoints extends BasePlugin {
 		signal?: AbortSignal,
 	): Perm.Context {
 		return createPermContext(subjectKey, {
-			scopes: [
-				Entrypoints.perms.scopes.guild.of(1n),
-				Entrypoints.perms.scopes.channel.of(channelId),
-			],
+			scopes: [entrypointPerms.scopes.guild.of(1n), entrypointPerms.scopes.channel.of(channelId)],
 			signal,
 		})
 	}

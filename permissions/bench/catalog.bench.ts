@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import {
 	createPermContext,
 	definePluginPermissions,
@@ -40,7 +40,8 @@ class Resources extends BasePlugin {
 	}
 }
 
-const permissionsDeclaration = definePluginPermissions(Resources, {
+const ResourcesRef = definePluginRef<Resources>()
+const permissionsDeclaration = definePluginPermissions(ResourcesRef, {
 	actions: Object.fromEntries(
 		Array.from({ length: actionCount }, (_, i) => [
 			`resource.${i}`,

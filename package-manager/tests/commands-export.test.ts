@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+import { assertContractExports } from '@pluxel/test/fixtures'
 import {
 	CommandNotFoundError,
 	Commands,
@@ -18,7 +17,6 @@ import { packageManagerCommands as pkgRootCommands } from '@pluxel/plugin-packag
 import { packageManagerCommands as subpathCommands } from '../src/commands.ts'
 import { PackageManagerPlugin, packageManagerCommands as rootCommands } from '../src/index.ts'
 
-const run = promisify(execFile)
 const packageDir = fileURLToPath(new URL('..', import.meta.url))
 const roots: string[] = []
 
@@ -49,90 +47,19 @@ describe('@pluxel/plugin-package-manager/commands', () => {
 		const distCommandsUrl = pathToFileURL(resolve(packageDir, 'dist/commands.mjs')).href
 		const distRootUrl = pathToFileURL(resolve(packageDir, 'dist/index.mjs')).href
 
-		const probe = `
-import { registerHooks } from 'node:module'
-
-const distDirUrl = ${JSON.stringify(distDirUrl)}
-const distCommandsUrl = ${JSON.stringify(distCommandsUrl)}
-const distRootUrl = ${JSON.stringify(distRootUrl)}
-
-const resolvedSpecifiers = []
-const loadedUrls = []
-const loadedDistSources = []
-
-registerHooks({
-	resolve(specifier, context, nextResolve) {
-		resolvedSpecifiers.push(specifier)
-		return nextResolve(specifier, context)
-	},
-	load(url, context, nextLoad) {
-		loadedUrls.push(url)
-		const loaded = nextLoad(url, context)
-		if (url.startsWith(distDirUrl) && loaded.source != null) {
-			loadedDistSources.push({ url, source: String(loaded.source) })
-		}
-		return loaded
-	},
-})
-
-const distCommands = await import(distCommandsUrl)
-const pkgCommands = await import('@pluxel/plugin-package-manager/commands')
-
-const beforeRootResolved = [...resolvedSpecifiers]
-const beforeRootLoaded = [...loadedUrls]
-const beforeRootDistSources = [...loadedDistSources]
-
-const distRoot = await import(distRootUrl)
-const pkgRoot = await import('@pluxel/plugin-package-manager')
-
-const keys = ['prepare', 'confirm', 'install', 'remove']
-const sameIdentity = {
-	distToDistRoot: distCommands.packageManagerCommands === distRoot.packageManagerCommands,
-	pkgSubpathToDist: pkgCommands.packageManagerCommands === distCommands.packageManagerCommands,
-	pkgSubpathToPkgRoot: pkgCommands.packageManagerCommands === pkgRoot.packageManagerCommands,
-	pkgRootToDistRoot: pkgRoot.packageManagerCommands === distRoot.packageManagerCommands,
-	leavesMatch: keys.every(
-		(key) => distCommands.packageManagerCommands[key] === distRoot.packageManagerCommands[key],
-	),
-}
-
-console.log(JSON.stringify({
-	keys: Object.keys(distCommands.packageManagerCommands),
-	confirmDefinition: distCommands.packageManagerCommands.confirm.definition,
-	sameIdentity,
-	beforeRootResolved,
-	beforeRootLoaded,
-	beforeRootDistSources,
-}))
-`
-		const { stdout } = await run(process.execPath, ['--input-type=module', '-e', probe], {
-			cwd: packageDir,
+		const report = await assertContractExports({
+			root: packageDir,
+			subpath: './commands',
+			exports: ['packageManagerCommands'],
 		})
-		const report = JSON.parse(stdout.trim()) as {
-			keys: string[]
-			confirmDefinition: unknown
-			sameIdentity: Record<string, boolean>
-			beforeRootResolved: string[]
-			beforeRootLoaded: string[]
-			beforeRootDistSources: { url: string; source: string }[]
-		}
-
-		expect(report.keys).toEqual(['prepare', 'confirm', 'install', 'remove'])
-		expect(report.confirmDefinition).toEqual({
+		expect(report.main).toBe(distRootUrl)
+		expect(report.entry).toBe(distCommandsUrl)
+		expect(Object.keys(pkgSubpathCommands)).toEqual(['prepare', 'confirm', 'install', 'remove'])
+		expect(pkgSubpathCommands.confirm.definition).toEqual({
 			entry: { kind: 'package-root', packageName: '@pluxel/plugin-package-manager' },
 			exportName: 'PackageManagerPlugin',
 		})
-		expect(report.sameIdentity).toEqual({
-			distToDistRoot: true,
-			pkgSubpathToDist: true,
-			pkgSubpathToPkgRoot: true,
-			pkgRootToDistRoot: true,
-			leavesMatch: true,
-		})
-
-		const loadedPackageDistUrls = report.beforeRootLoaded.filter((url) =>
-			url.startsWith(distDirUrl),
-		)
+		const loadedPackageDistUrls = report.loaded.filter((url) => url.startsWith(distDirUrl))
 		expect(loadedPackageDistUrls).toContain(distCommandsUrl)
 		expect(loadedPackageDistUrls).not.toContain(distRootUrl)
 		for (const url of loadedPackageDistUrls) {
@@ -150,17 +77,19 @@ console.log(JSON.stringify({
 		]
 		for (const forbidden of forbiddenExternal) {
 			expect(
-				report.beforeRootResolved.some((spec) => spec.includes(forbidden)),
-				`unexpected resolved specifier matching ${forbidden}: ${JSON.stringify(report.beforeRootResolved)}`,
+				report.specifiers.some((spec) => spec.includes(forbidden)),
+				`unexpected resolved specifier matching ${forbidden}: ${JSON.stringify(report.specifiers)}`,
 			).toBe(false)
 			expect(
-				report.beforeRootLoaded.some((url) => url.includes(forbidden)),
-				`unexpected loaded URL matching ${forbidden}: ${JSON.stringify(report.beforeRootLoaded)}`,
+				report.loaded.some((url) => url.includes(forbidden)),
+				`unexpected loaded URL matching ${forbidden}: ${JSON.stringify(report.loaded)}`,
 			).toBe(false)
 		}
 
-		expect(report.beforeRootDistSources.length).toBeGreaterThan(0)
-		const combinedDistSource = report.beforeRootDistSources.map(({ source }) => source).join('\n')
+		const sources = await Promise.all(
+			loadedPackageDistUrls.map((url) => readFile(new URL(url), 'utf8')),
+		)
+		const combinedDistSource = sources.join('\n')
 		for (const forbiddenSymbol of [
 			'ManagedPackageStore',
 			'PackageManagerStoppedError',

@@ -49,7 +49,6 @@ export type PermissionPluginFilter =
 	| PluginDefinitionAddress
 	| { address(): PluginDefinitionAddress }
 	| { readonly definition: PluginDefinitionAddress }
-	| Perm.PluginDeclaration<any, any>
 
 export type PermissionDecision =
 	| { readonly allowed: true; readonly reason: 'super_subject' | 'rule' | 'default' }

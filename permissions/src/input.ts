@@ -86,15 +86,6 @@ export function definitionKey(value: unknown): string {
 			raw = (raw as { address(): unknown }).address()
 		} else if ('definition' in raw) {
 			raw = (raw as { readonly definition: unknown }).definition
-		} else if (
-			'all' in raw &&
-			'actions' in raw &&
-			'scopes' in raw &&
-			typeof (raw as { all?: unknown }).all === 'object' &&
-			(raw as { all?: { definition?: unknown } }).all !== null &&
-			'definition' in (raw as { all: object }).all
-		) {
-			raw = (raw as { readonly all: { readonly definition: unknown } }).all.definition
 		}
 	}
 	return formatPluginDefinitionReference(parsePluginDefinitionAddress(raw))

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -44,7 +44,8 @@ class ReportReader extends BasePlugin {
 	}
 }
 
-const reportPerms = definePluginPermissions(Reports, {
+const ReportsRef = definePluginRef<Reports>()
+const reportPerms = definePluginPermissions(ReportsRef, {
 	scopes: {
 		guild: { type: BigInt },
 		project: { type: String },
@@ -64,11 +65,7 @@ export async function createPublicFixture() {
 	const host = setup.use(
 		await createTestHost({ services: [sqlite(libsql({ directory: dir.path })), permissions()] }),
 	)
-	const [manager, reports, reader] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		Reports.nodeAddress(),
-		ReportReader.nodeAddress(),
-	])
+	const [manager, reports, reader] = await host.start([PermissionsPlugin, Reports, ReportReader])
 	const { guild, project } = reportPerms.scopes
 	const scopes = [guild.of(17n), project.of('A')]
 	const staticAction = reportPerms.actions['report.0']
@@ -79,7 +76,7 @@ export async function createPublicFixture() {
 	const grant = await manager.setGrant({
 		expectedRevision: 0,
 		owner: { kind: 'role', roleId: BASE_ROLE_ID },
-		target: { definition: Reports.address(), pattern: 'report.*' },
+		target: { definition: Reports.definitionAddress(), pattern: 'report.*' },
 		selector: allOfScopes(guild.eq(17n), project.eq('A')),
 		effect: 'allow',
 	})

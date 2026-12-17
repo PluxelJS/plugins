@@ -128,9 +128,7 @@ describe('official authentication vNext Runtime integration', () => {
 				(): void => undefined,
 			)
 			await withRuntimeSessionTimeout(stopped, 'authentication provider self-stop')
-			await expect
-				.poll(() => fixture.host.isRunning(AuthPlugin.nodeAddress()), { timeout: 3_000 })
-				.toBe(false)
+			await expect.poll(() => fixture.host.isRunning(AuthPlugin), { timeout: 3_000 }).toBe(false)
 		} finally {
 			disposeRpcValue(ready)
 			connection.root[Symbol.dispose]()
@@ -147,11 +145,11 @@ describe('official authentication vNext Runtime integration', () => {
 			},
 			{ requestAddress: peerAddress },
 		)
-		await host.start(AuthPlugin.nodeAddress(), {
+		await host.start(AuthPlugin, {
 			initialConfig: { mode: { type: 'password' } },
 		})
 
-		const initial = host.require(AuthPlugin.nodeAddress())
+		const initial = host.require(AuthPlugin)
 		expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toMatchObject({
 			provider: { method: 'password', ready: false },
 		})
@@ -164,8 +162,8 @@ describe('official authentication vNext Runtime integration', () => {
 			password: await hashPassword(PASSWORD),
 		})
 
-		await host.stop(AuthPlugin.nodeAddress())
-		await host.start(AuthPlugin.nodeAddress())
+		await host.stop(AuthPlugin)
+		await host.start(AuthPlugin)
 		expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toMatchObject({
 			provider: { method: 'password', ready: true },
 		})
@@ -220,7 +218,7 @@ describe('official authentication vNext Runtime integration', () => {
 			{ management: true },
 			{ requestAddress: peerAddress },
 		)
-		await host.start(AuthPlugin.nodeAddress(), {
+		await host.start(AuthPlugin, {
 			initialConfig: {
 				mode: {
 					type: 'oidc',
@@ -295,7 +293,7 @@ class AuthRuntimeSessionCarrierFixture implements AsyncDisposable {
 	}
 
 	async start(): Promise<void> {
-		const initial = await this.host.start(AuthPlugin.nodeAddress(), {
+		const initial = await this.host.start(AuthPlugin, {
 			initialConfig: { mode: { type: 'password' } },
 		})
 		const store = new CredentialStore(initial.ctx.vault)
@@ -306,8 +304,8 @@ class AuthRuntimeSessionCarrierFixture implements AsyncDisposable {
 			normalizedUsername: 'admin',
 			password: await hashPassword(PASSWORD),
 		})
-		await this.host.stop(AuthPlugin.nodeAddress())
-		await this.host.start(AuthPlugin.nodeAddress())
+		await this.host.stop(AuthPlugin)
+		await this.host.start(AuthPlugin)
 		this.server.listen(0, '127.0.0.1')
 		await once(this.server, 'listening')
 		this.listening = true

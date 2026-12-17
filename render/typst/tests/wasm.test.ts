@@ -27,7 +27,7 @@ it('runs WASM through Pluxel, recovers source errors, and restarts without nativ
 		return new Response(await readFile(path))
 	})
 	await using host = await createTestHost()
-	const typst = await host.start(TypstPlugin.nodeAddress(), {
+	const typst = await host.start(TypstPlugin, {
 		initialConfig: {
 			compilerWasmUrl: 'https://example.test/compiler.wasm',
 			rendererWasmUrl: 'https://example.test/renderer.wasm',
@@ -83,9 +83,9 @@ it('runs WASM through Pluxel, recovers source errors, and restarts without nativ
 		code: 'compile_failed',
 	})
 	expect(await typst.renderSvg(source)).toEqual(await rendering)
-	await host.stop(TypstPlugin.nodeAddress())
+	await host.stop(TypstPlugin)
 	await expect(typst.renderSvg(source)).rejects.toMatchObject({ code: 'closed' })
-	const restarted = await host.start(TypstPlugin.nodeAddress())
+	const restarted = await host.start(TypstPlugin)
 	expect(new TextDecoder().decode(await restarted.renderSvg(source))).toContain('<svg')
 	expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([...assets.keys(), ...assets.keys()])
 }, 30_000)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { plugin, createHost, defineHostApplication, type PluginHost } from '@pluxel/host'
+import { plugin, createHost, defineApplication, type PluginHost } from '@pluxel/host'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { PermissionsPlugin } from '@pluxel/plugin-permissions'
 import { commands, Commands } from '@pluxel/commands/pluxel'
@@ -10,7 +10,7 @@ import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Entrypoints, ProjectNotFound, reportCommands, Reports, ReportStore } from './business.ts'
 
-export default defineHostApplication(({ env }) => ({
+export default defineApplication(({ env }) => ({
 	plugins: [
 		plugin(PermissionsPlugin, { autoStart: true }),
 		plugin(ReportStore, { autoStart: true }),
@@ -18,7 +18,7 @@ export default defineHostApplication(({ env }) => ({
 		plugin(Entrypoints, { autoStart: true }),
 	],
 	services: [commands(), permissions(), sqlite(libsql({ directory: env.PROBE_STORAGE! }))],
-	document: false,
+	document: 'session',
 	async launch({ host }) {
 		const code = JSON.parse(await readFile(env.PROBE_CONTROL!, 'utf8'))
 		const result = await verify(host, code)
@@ -40,8 +40,8 @@ async function verify(host: PluginHost, code: ScriptCode) {
 				code,
 				input: {
 					operation,
-					definition: Reports.address(),
-					entrypointsDefinition: Entrypoints.address(),
+					definition: Reports.definitionAddress(),
+					entrypointsDefinition: Entrypoints.definitionAddress(),
 				},
 			},
 			'test-operator',
@@ -53,9 +53,9 @@ async function verify(host: PluginHost, code: ScriptCode) {
 
 	const granted = await manage('grant')
 	assert.equal(granted.allowed, true)
-	const { instance: store } = await entry.sdk.plugin(ReportStore.nodeAddress()).instance()
-	const { instance: reports } = await entry.sdk.plugin(Reports.nodeAddress()).instance()
-	const { instance: endpoints } = await entry.sdk.plugin(Entrypoints.nodeAddress()).instance()
+	const { instance: store } = await entry.sdk.plugin(ReportStore).instance()
+	const { instance: reports } = await entry.sdk.plugin(Reports).instance()
+	const { instance: endpoints } = await entry.sdk.plugin(Entrypoints).instance()
 	const catalog = host.ctx.service(Commands)
 	const session = 'session-user-42'
 	const report = reportCommands.export
@@ -132,16 +132,12 @@ async function verify(host: PluginHost, code: ScriptCode) {
 			plugin(Entrypoints, { autoStart: true }),
 		],
 		services: [commands(), permissions({ mode: 'allow-all' })],
-		document: false,
+		document: 'session',
 	})
 	await other.start()
 	await using foreignEntry = createScriptScope({ ctx: other.ctx })
-	const { instance: foreignEndpoints } = await foreignEntry.sdk
-		.plugin(Entrypoints.nodeAddress())
-		.instance()
-	const { instance: foreignReports } = await foreignEntry.sdk
-		.plugin(Reports.nodeAddress())
-		.instance()
+	const { instance: foreignEndpoints } = await foreignEntry.sdk.plugin(Entrypoints).instance()
+	const { instance: foreignReports } = await foreignEntry.sdk.plugin(Reports).instance()
 	const foreignContext = foreignEndpoints.contextForSession('session-user-99', 7n)
 	assert.equal(await exportFrom(reports.exportDetails('A', foreignContext)), 'ForbiddenError')
 	assert.deepEqual(await exportFrom(foreignReports.exportDetails('A', foreignContext)), [
@@ -158,7 +154,7 @@ async function verify(host: PluginHost, code: ScriptCode) {
 	assert.equal(revoked.allowed, false)
 	assert.equal(revoked.policyRevision, granted.policyRevision + 1)
 	assert.equal(await exportFrom(exportReport()), 'ForbiddenError')
-	await host.stopNode(PermissionsPlugin.nodeAddress())
+	await host.stopNode(PermissionsPlugin)
 	await assert.rejects(endpoints.fromDiscord(session, 7n), { reason: 'not_ready' })
 	const unavailable = await exportFrom(exportReport())
 	assert.equal(unavailable, 'DependencyError')

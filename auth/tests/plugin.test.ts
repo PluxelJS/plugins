@@ -12,7 +12,7 @@ describe('AuthPlugin lifecycle', () => {
 				management: true,
 			})
 
-			await host.start(AuthPlugin.nodeAddress(), {
+			await host.start(AuthPlugin, {
 				initialConfig: { mode: { type: 'password' } },
 			})
 			expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toEqual({
@@ -24,7 +24,7 @@ describe('AuthPlugin lifecycle', () => {
 					ready: false,
 				},
 			})
-			await host.stop(AuthPlugin.nodeAddress())
+			await host.stop(AuthPlugin)
 			expect(await host.ctx.service(ManagementAccessAuthority)?.describe()).toEqual({
 				policy: 'provider-or-local-recovery',
 				provider: null,
@@ -39,7 +39,7 @@ describe('AuthPlugin lifecycle', () => {
 				management: true,
 			})
 
-			await host.start(AuthPlugin.nodeAddress(), {
+			await host.start(AuthPlugin, {
 				initialConfig: {
 					mode: {
 						type: 'oidc',

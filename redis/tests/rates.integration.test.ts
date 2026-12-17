@@ -28,17 +28,17 @@ describe.skipIf(!redisUrl)('Redis 7 rates integration', () => {
 			await using host = await createTestHost()
 
 			await host.commit((change) => {
-				change.start(RedisPlugin.nodeAddress(), {
+				change.start(RedisPlugin, {
 					initialConfig: { connections: { default: { url: redisUrl! } } },
 				})
-				change.start(RedisRatesBackendPlugin.nodeAddress(), {
+				change.start(RedisRatesBackendPlugin, {
 					initialConfig: { keyPrefix: prefix },
 				})
-				change.start(RatesPlugin.nodeAddress())
-				change.start(IntegrationConsumer.nodeAddress())
+				change.start(RatesPlugin)
+				change.start(IntegrationConsumer)
 			})
-			const consumer = host.require(IntegrationConsumer.nodeAddress())
-			const provider = host.require(RedisPlugin.nodeAddress())
+			const consumer = host.require(IntegrationConsumer)
+			const provider = host.require(RedisPlugin)
 			const connection = await vi.waitFor(() => provider.connection(), { timeout: 10_000 })
 			const redis = connection.client as unknown as IntegrationRedisClient
 			try {
@@ -79,7 +79,7 @@ describe.skipIf(!redisUrl)('Redis 7 rates integration', () => {
 					remaining: 0,
 				})
 
-				const backend = host.require(RedisRatesBackendPlugin.nodeAddress())
+				const backend = host.require(RedisRatesBackendPlugin)
 				const partialPolicy = Object.freeze({
 					algorithm: 'sliding-window-log',
 					limit: 5,

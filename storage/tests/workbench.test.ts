@@ -1,13 +1,11 @@
 import { createTestHost } from '@pluxel/test'
-import { elysia } from '@pluxel/services/elysia'
 import { expect, it } from 'vitest'
 import { S3Plugin } from '../src/index.ts'
 import { S3Workbench } from '../src/workbench.ts'
 
 it('projects isolated bucket health and retries an unavailable bucket through the operations tab', async () => {
-	await using host = await createTestHost({ workbench: true, services: [elysia()] })
-	const owner = S3Plugin.nodeAddress()
-	await host.start(owner, {
+	await using host = await createTestHost({ workbench: true })
+	await host.start(S3Plugin, {
 		initialConfig: {
 			buckets: {
 				assets: {
@@ -21,7 +19,7 @@ it('projects isolated bucket health and retries an unavailable bucket through th
 		},
 	})
 	using opened = await host.workbench.open({
-		target: owner,
+		target: S3Plugin,
 		entry: S3Workbench.buckets,
 		principal: { provider: 'local', subject: 'operator' },
 		location: '/storage/s3',
@@ -34,7 +32,7 @@ it('projects isolated bucket health and retries an unavailable bucket through th
 		action: { ok: false },
 	})
 	await expect(
-		host.config.patch(owner, {
+		host.config.patch(S3Plugin, {
 			set: {
 				buckets: {
 					assets: {

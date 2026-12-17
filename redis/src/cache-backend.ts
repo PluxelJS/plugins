@@ -1,7 +1,6 @@
 import { deserialize, serialize } from 'node:v8'
 import { CacheBackend, type CacheValue } from '@pluxel/plugin-cache'
-import { Plugin } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import * as v from 'valibot'
 import { Redis, type RedisConnection } from './client.ts'
 import { defineRedisScript } from './scripts.ts'
@@ -56,10 +55,10 @@ export const RedisCacheBackendConfig = v.object({
 export type RedisCacheBackendPluginConfig = v.InferOutput<typeof RedisCacheBackendConfig>
 
 /** CacheBackend adapter shipped with @pluxel/plugin-redis. */
-@Plugin(CacheBackend, { displayName: 'Redis Cache Backend' })
+@Plugin({ provides: CacheBackend, displayName: 'Redis Cache Backend' })
 export class RedisCacheBackendPlugin extends CacheBackend {
-	declare static readonly [CONFIG_SCHEMA]: typeof RedisCacheBackendConfig
-	private readonly config = this.configs.use(RedisCacheBackendConfig)
+	static readonly [PLUXEL_SPEC] = { config: RedisCacheBackendConfig }
+	private readonly config = this.$use.config(RedisCacheBackendConfig)
 	private connectionHandle?: RedisConnection
 
 	constructor(private readonly redis: Redis) {

@@ -171,7 +171,7 @@ export const candidatesQuery = managerScope.queryFamily(
 				? [formatPluginDefinitionReference(input.action.definition), input.action.action]
 				: null,
 			input.scopes?.map(({ definition, key, value }) => [
-				formatPermissionScopeId(definition, key),
+				formatPermissionScopeId({ definition, key }),
 				value,
 			]) ?? [],
 		],

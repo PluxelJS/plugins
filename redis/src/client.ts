@@ -6,10 +6,11 @@ import {
 	type KeyedItemContext,
 	formatPluginNodeReference,
 	Plugin,
-	type Context,
+	PLUXEL_SPEC,
+	type PluginContext,
+	type PluginInit,
 	defineServiceRef,
 } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import {
@@ -143,16 +144,16 @@ type RedisConnectionState = {
 
 type RedisOwnerState = {
 	active: boolean
-	readonly context: Context
+	readonly context: PluginContext
 	readonly handles: Map<string, RedisConnection>
 }
 
 /** Standalone provider for a bounded catalog of named Redis connections. */
-@Plugin(Redis, { displayName: 'Redis' })
+@Plugin({ provides: Redis, displayName: 'Redis' })
 export class RedisPlugin extends Redis {
-	declare static readonly [CONFIG_SCHEMA]: typeof RedisConfig
-	private readonly config = this.configs.use(RedisConfig)
-	private readonly owners = new WeakMap<Context, RedisOwnerState>()
+	static readonly [PLUXEL_SPEC] = { config: RedisConfig }
+	private readonly config = this.$use.config(RedisConfig)
+	private readonly owners = new WeakMap<PluginContext, RedisOwnerState>()
 	private readonly activeOwners = new Set<RedisOwnerState>()
 	private active = false
 	private readonly connections = createKeyedReconciler<
@@ -183,23 +184,14 @@ export class RedisPlugin extends Redis {
 		return this.connections.ids()
 	}
 
-	protected override async init(signal: AbortSignal): Promise<void> {
+	protected override async init(init: PluginInit): Promise<void> {
 		this.active = true
 		this.ctx.effects.defer(() => this.deactivate(), {
 			tag: 'RedisConnectionCatalog',
 			phase: 'shutdown',
 		})
-		const cancel = () => {
-			void this.connections.reconcile({})
-		}
-		signal.addEventListener('abort', cancel, { once: true })
-		try {
-			await this.connections.reconcile(this.config.connections)
-			signal.throwIfAborted()
-		} finally {
-			signal.removeEventListener('abort', cancel)
-		}
-		this.configs.onUpdate(this.config, async ({ desired }) => {
+		await this.connections.reconcile(this.config.connections, { signal: init.signal })
+		init.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.connections.reconcile(desired.connections)
 		})
 		this.ctx.service(WorkbenchRef)?.publish(RedisWorkbench, {
@@ -211,7 +203,7 @@ export class RedisPlugin extends Redis {
 					retry: async ({ connectionId }) => {
 						if (contentSignal.aborted || !this.active)
 							return { ok: false, message: 'The Redis provider is no longer running.' }
-						const result = await this.connections.retry(connectionId)
+						const result = await this.connections.retry(connectionId, { signal: contentSignal })
 						return result?.state === 'ready'
 							? { ok: true, message: 'The Redis connection is ready.' }
 							: {

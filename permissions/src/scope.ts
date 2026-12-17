@@ -47,7 +47,7 @@ export function compileSelector(
 ): readonly ScopeTerm[] | undefined {
 	const terms: ScopeTerm[] = []
 	for (const { definition, key, values } of input) {
-		const scope = scopes.scope(formatPermissionScopeId(definition, key))
+		const scope = scopes.scope(formatPermissionScopeId({ definition, key }))
 		if (!scope) return undefined
 		const decoded = values.map(scope.codec.decodeText)
 		terms.push({
@@ -82,7 +82,7 @@ export function storedSelector(json: string): PermissionScopeSelectorDto {
 				throw new TypeError('Stored scope definition must be a string')
 			definition = parsePluginDefinitionReference(term.definition)
 		}
-		const scopeId = formatPermissionScopeId(definition, key)
+		const scopeId = formatPermissionScopeId({ definition, key })
 		if (previous !== undefined && previous >= scopeId)
 			throw new TypeError('Stored scope keys must be sorted and unique')
 		previous = scopeId

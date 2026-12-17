@@ -1,14 +1,14 @@
 import {
-	type Context,
 	encodePluginNodeAddressBytes,
 	parsePluginNodeAddress,
 	pluginNodeAddressEqual,
 	pluginMethodDecorator,
+	type PluginContext,
 	type PluginNodeAddress,
 	BasePlugin,
 	Plugin,
+	PLUXEL_SPEC,
 } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { deserialize, serialize } from 'node:v8'
@@ -195,57 +195,50 @@ export interface CachedOptions<Args extends unknown[] = unknown[]>
 export function Cached<Args extends unknown[] = unknown[]>(
 	options: CachedOptions<Args> = {},
 ): MethodDecorator {
-	const handles = new WeakMap<object, CacheScope>()
-
-	return pluginMethodDecorator(Cache, async function (original, provider, method, ...args) {
-		const owner = this as object
-		let handle = handles.get(owner)
-		if (!handle) {
-			handle = provider.scope(methodScopeName(method, options.name), namespaceOptions(options))
-			handles.set(owner, handle)
-		}
-		const key = options.key ? options.key(...(args as Args)) : defaultMethodKey(args)
-		return handle.getOrLoad(
-			key,
-			() => {
-				const value = original.apply(this, args)
-				if (!isPromiseLike(value)) {
-					throw new TypeError('@Cached requires a Promise-returning method; use @Memoized.')
-				}
-				return Promise.resolve(value)
-			},
-			loadOptions(options),
-		)
+	return pluginMethodDecorator(Cache, {
+		setup(provider, _ownerCtx, method) {
+			return provider.scope(methodScopeName(method, options.name), namespaceOptions(options))
+		},
+		async invoke(original, handle, _provider, _method, ...args) {
+			const key = options.key ? options.key(...(args as Args)) : defaultMethodKey(args)
+			return handle.getOrLoad(
+				key,
+				() => {
+					const value = original.apply(this, args)
+					if (!isPromiseLike(value)) {
+						throw new TypeError('@Cached requires a Promise-returning method; use @Memoized.')
+					}
+					return Promise.resolve(value)
+				},
+				loadOptions(options),
+			)
+		},
 	})
 }
 
 export function Memoized<Args extends unknown[] = unknown[]>(
 	options: MemoizedOptions<Args> = {},
 ): MethodDecorator {
-	const handles = new WeakMap<object, LocalCache>()
-
-	return pluginMethodDecorator(Cache, function (original, provider, method, ...args) {
-		const owner = this as object
-		let handle = handles.get(owner)
-		if (!handle) {
-			handle = provider.scope(
-				methodScopeName(method, options.name),
-				namespaceOptions(options),
-			).local
-			handles.set(owner, handle)
-		}
-		const key = options.key ? options.key(...(args as Args)) : defaultMethodKey(args)
-		return handle.getOrCompute(
-			key,
-			() => {
-				const value = original.apply(this, args)
-				if (isPromiseLike(value)) {
-					throw new TypeError('@Memoized cannot decorate a Promise-returning method; use @Cached.')
-				}
-				return value
-			},
-			setOptions(options),
-		)
+	return pluginMethodDecorator(Cache, {
+		setup(provider, _ownerCtx, method) {
+			return provider.scope(methodScopeName(method, options.name), namespaceOptions(options)).local
+		},
+		invoke(original, handle, _provider, _method, ...args) {
+			const key = options.key ? options.key(...(args as Args)) : defaultMethodKey(args)
+			return handle.getOrCompute(
+				key,
+				() => {
+					const value = original.apply(this, args)
+					if (isPromiseLike(value)) {
+						throw new TypeError(
+							'@Memoized cannot decorate a Promise-returning method; use @Cached.',
+						)
+					}
+					return value
+				},
+				setOptions(options),
+			)
+		},
 	})
 }
 
@@ -291,16 +284,9 @@ type Resolved = {
 	bucket: Bucket
 }
 
-type OwnerContext = Pick<Context, 'effects'> & {
-	readonly pluginInfo: {
-		readonly nodeSlot: object
-		readonly nodeAddress: PluginNodeAddress
-	}
-}
-
 type CacheOwnerState = {
 	active: boolean
-	readonly context: OwnerContext
+	readonly context: PluginContext
 	readonly handles: Map<string, { readonly view: CacheScope; readonly policy: InternalNamespace }>
 	readonly registrations: Set<CacheRegistration>
 }
@@ -631,10 +617,10 @@ export abstract class Cache extends BasePlugin implements CacheScope {
 /**
  * Caller-aware coordinator with synchronous local caching and a polymorphic async backend.
  */
-@Plugin(Cache, { displayName: 'Cache' })
+@Plugin({ provides: Cache, displayName: 'Cache' })
 export class CachePlugin extends Cache {
-	declare static readonly [CONFIG_SCHEMA]: typeof CacheConfig
-	protected readonly config = this.configs.use(CacheConfig)
+	static readonly [PLUXEL_SPEC] = { config: CacheConfig }
+	protected readonly config = this.$use.config(CacheConfig)
 	private readonly runtime: CacheRuntime = {
 		active: false,
 		owners: new WeakMap(),
@@ -710,7 +696,7 @@ export class CachePlugin extends Cache {
 
 	private owner(): CacheOwnerState {
 		this.assertActive()
-		const context = (this.ctx.caller ?? this.ctx) as unknown as OwnerContext
+		const context = this.ctx.caller ?? this.ctx
 		let owner = this.runtime.owners.get(context)
 		if (owner) {
 			this.assertOwnerActive(owner)
@@ -862,10 +848,10 @@ export class CachePlugin extends Cache {
 	}
 }
 
-@Plugin(CacheBackend, { displayName: 'Memory Cache Backend' })
+@Plugin({ provides: CacheBackend, displayName: 'Memory Cache Backend' })
 export class MemoryCacheBackendPlugin extends CacheBackend {
-	declare static readonly [CONFIG_SCHEMA]: typeof MemoryCacheBackendConfig
-	private readonly config = this.configs.use(MemoryCacheBackendConfig)
+	static readonly [PLUXEL_SPEC] = { config: MemoryCacheBackendConfig }
+	private readonly config = this.$use.config(MemoryCacheBackendConfig)
 	/** Caller-bound dependency views inherit this reference, so all mutations stay provider-owned. */
 	private readonly holder: MemoryCacheBackendRuntime = {
 		persistenceMode: 'off',

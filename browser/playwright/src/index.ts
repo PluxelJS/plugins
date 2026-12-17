@@ -1,5 +1,4 @@
-import { BasePlugin, type Context, Plugin } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, PLUXEL_SPEC, type PluginContext, type PluginInit } from '@pluxel/core'
 import {
 	chromium,
 	type Browser,
@@ -33,12 +32,12 @@ type Owner = {
 export abstract class Playwright extends BasePlugin {
 	private browser: Browser | undefined = undefined
 	private active = false
-	private readonly owners = new WeakMap<Context, Owner>()
+	private readonly owners = new WeakMap<PluginContext, Owner>()
 	private readonly activeOwners = new Set<Owner>()
 
-	protected override async init(signal: AbortSignal): Promise<void> {
-		signal.throwIfAborted()
-		const browser = await this.connect(signal)
+	protected override async init(init: PluginInit): Promise<void> {
+		init.signal.throwIfAborted()
+		const browser = await this.connect(init.signal)
 		this.browser = browser
 		const disconnected = () => {
 			this.active = false
@@ -99,7 +98,7 @@ export abstract class Playwright extends BasePlugin {
 				)
 			throw cause
 		}
-		signal.throwIfAborted()
+		init.signal.throwIfAborted()
 		if (!browser.isConnected()) throw new PlaywrightStoppedError()
 		this.active = true
 	}
@@ -201,10 +200,10 @@ export abstract class Playwright extends BasePlugin {
 }
 
 /** Connects to an externally managed browser using a serializable endpoint or Vault preset. */
-@Plugin(Playwright, { displayName: 'Playwright' })
+@Plugin({ provides: Playwright, displayName: 'Playwright' })
 export class PlaywrightPlugin extends Playwright {
-	declare static readonly [CONFIG_SCHEMA]: typeof PlaywrightConfig
-	private readonly config = this.configs.use(PlaywrightConfig)
+	static readonly [PLUXEL_SPEC] = { config: PlaywrightConfig }
+	private readonly config = this.$use.config(PlaywrightConfig)
 
 	protected override async connect(signal: AbortSignal): Promise<Browser> {
 		let connection: v.InferOutput<typeof PlaywrightConnectionSchema>

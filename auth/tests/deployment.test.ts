@@ -1,7 +1,7 @@
 import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { defineServiceRef } from '@pluxel/core'
-import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
-import { createResolvedHost } from '@pluxel/host/internal'
+import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { ManagementAccessAuthority, managementAccess } from '@pluxel/services/management/access'
 import { describe, expect, it } from 'vitest'
 import { AuthPlugin } from '../src/index.ts'
@@ -13,7 +13,7 @@ describe('Auth headless deployment', () => {
 		'starts ready with %s credentials from a Vault binding and no Workbench',
 		async (mode) => {
 			const recordKey = mode === 'password' ? 'management-account-v1' : 'oidc-client-secret-v1'
-			const application = defineHostApplication(() => ({
+			const application = defineApplication(() => ({
 				plugins: [
 					plugin(AuthPlugin, {
 						autoStart: true,
@@ -54,7 +54,7 @@ describe('Auth headless deployment', () => {
 			try {
 				await host.start()
 				expect(host.ctx.service(WorkbenchHostRef)).toBeUndefined()
-				const config = await host.config.get(AuthPlugin.nodeAddress())
+				const config = await host.config.get(AuthPlugin)
 				expect(config).toMatchObject({ ok: true, config: { mode: modeConfig } })
 				expect(JSON.stringify(config)).not.toContain('deployment-client-secret')
 				expect(JSON.stringify(config)).not.toContain('"password":')

@@ -47,7 +47,8 @@ for (const delivery of ['modules', 'standalone']) {
 }`,
 		'native.mjs': `import { runHostApplication } from '@pluxel/host'
 import { serviceSharedPackages } from '@pluxel/services/sources'
-await using host = await runHostApplication('native/app.mjs', {
+await using host = await runHostApplication({
+	entry: 'native/app.mjs',
 	startup: { root: process.cwd(), mode: 'production', bindings: {},
 		env: { PROBE_STORAGE: process.env.PROBE_STORAGE, PROBE_CONTROL: process.env.PROBE_CONTROL } },
 	sharedPackages: serviceSharedPackages,

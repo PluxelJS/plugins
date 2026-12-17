@@ -17,9 +17,9 @@ await using host = await createTestHost({
 })
 await host.commit((change) => {
 	change.catalog.add([TakumiPlugin])
-	change.start(TakumiPlugin.nodeAddress())
+	change.start(TakumiPlugin)
 })
-const takumi = host.require(TakumiPlugin.nodeAddress())
+const takumi = host.require(TakumiPlugin)
 async function prepareRenderer(fonts) {
 	const start = performance.now()
 	const cpu = process.threadCpuUsage()

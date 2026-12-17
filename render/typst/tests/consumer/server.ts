@@ -173,10 +173,10 @@ export function consumerCompiler(options: Readonly<{ publicOrigin?: string }> = 
 					],
 				})
 				// This is an isolated browser acceptance host, accessed only through public test APIs.
-				await host.start(FontsPlugin.nodeAddress(), {
+				await host.start(FontsPlugin, {
 					initialConfig: { files, maxFontBytes: 32 * 1024 * 1024 },
 				})
-				typst = await host.start(TypstPlugin.nodeAddress(), {
+				typst = await host.start(TypstPlugin, {
 					initialConfig: { maxSessions: maxClients },
 				})
 				documents = createDocumentService({

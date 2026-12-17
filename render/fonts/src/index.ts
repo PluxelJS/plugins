@@ -2,8 +2,14 @@ import type { Workbench } from '@pluxel/workbench'
 import { open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { GlobalFonts, type FontKey } from '@napi-rs/canvas'
-import { type Context, BasePlugin, Plugin, type StateService, defineServiceRef } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import {
+	type Context,
+	BasePlugin,
+	Plugin,
+	PLUXEL_SPEC,
+	type StateService,
+	defineServiceRef,
+} from '@pluxel/core'
 
 import { writeFileAtomic, type FsPromises } from '@pluxel/core/fs'
 import type { Store } from '@pluxel/core/store'
@@ -212,8 +218,8 @@ type DefaultFontState = {
 
 @Plugin({ displayName: 'Fonts' })
 export class FontsPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof FontsConfig
-	private readonly config = this.configs.use(FontsConfig)
+	static readonly [PLUXEL_SPEC] = { config: FontsConfig }
+	private readonly config = this.$use.config(FontsConfig)
 	private readonly registrations = new Set<OwnedRegistration>()
 	private readonly registrationsByOwner = new WeakMap<Context, Set<OwnedRegistration>>()
 	private readonly leases = new Set<FontsOwnerLease>()
@@ -1033,7 +1039,7 @@ class FontsManagerRpc extends RpcTarget implements FontsManagerApi {
 	async snapshotDto(): Promise<FontsManagerSnapshot> {
 		const snapshot = await this.read()
 		const workbench: typeof import('@pluxel/workbench') = await import('@pluxel/workbench')
-		workbench.assertWorkbenchPortableValue(snapshot)
+		workbench.validateWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 
@@ -1061,7 +1067,7 @@ class FontSelectionRpc extends RpcTarget implements FontSelectionApi {
 	async snapshotDto(): Promise<FontSelectionSnapshot> {
 		const snapshot = await this.read()
 		const workbench: typeof import('@pluxel/workbench') = await import('@pluxel/workbench')
-		workbench.assertWorkbenchPortableValue(snapshot)
+		workbench.validateWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 

@@ -11,7 +11,7 @@ consumer -> S3 token -> S3Plugin -> bounded named bucket catalog
                                                    ├─ anonymous
                                                    └─ accessKey
 
-exceptional platform lifecycle -> custom @Plugin(S3, ...)
+exceptional platform lifecycle -> custom @Plugin({ provides: S3, ... })
 ```
 
 官方 `S3Plugin` 以单一节点拥有具名 bucket 目录。消费者通过 `S3.bucket(id)` 和 `bucketIds()` 访问共享能力，`S3Bucket.client` 保留原生 s3mini 方法。local 和 remote backends 共用 ID、资源所有权与配置采用流程。

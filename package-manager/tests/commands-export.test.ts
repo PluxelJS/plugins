@@ -35,8 +35,18 @@ describe('@pluxel/plugin-package-manager/commands', () => {
 			expect(subpathCommands[key]).toBe(rootCommands[key])
 		}
 
-		const dts = await readFile(resolve(packageDir, 'dist/commands.d.mts'), 'utf8')
-		expect(dts).toContain('export declare const packageManagerCommands')
+		const dtsEntry = await readFile(resolve(packageDir, 'dist/commands.d.mts'), 'utf8')
+		const chunkRefs = [...dtsEntry.matchAll(/from\s+"(\.\/commands-[^"]+)\.mjs"/gu)].map((match) =>
+			resolve(packageDir, 'dist', `${match[1]}.d.mts`),
+		)
+		const dts = [
+			dtsEntry,
+			...(await Promise.all(chunkRefs.map((file) => readFile(file, 'utf8')))),
+		].join('\n')
+		expect(dtsEntry).toMatch(
+			/export\s+(?:declare const packageManagerCommands|\{[^}]*\bpackageManagerCommands\b[^}]*\})/u,
+		)
+		expect(dts).toContain('declare const packageManagerCommands')
 		for (const key of ['prepare', 'confirm', 'install', 'remove']) {
 			expect(dts).toContain(`readonly ${key}:`)
 		}
@@ -189,7 +199,7 @@ console.log(JSON.stringify({
 				}),
 			],
 			services: [commands()],
-			document: false,
+			document: 'session',
 		})
 		installPluginSources(host.ctx, {
 			root,
@@ -220,7 +230,7 @@ console.log(JSON.stringify({
 			withdrawn: [],
 		})
 
-		await host.restartNode(PackageManagerPlugin.nodeAddress())
+		await host.restartNode(PackageManagerPlugin)
 		expect(selected.current).toBe(false)
 
 		const afterRestart = await selected.execute({ planId: 'expired-plan' })

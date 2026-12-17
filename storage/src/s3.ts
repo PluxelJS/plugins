@@ -1,6 +1,13 @@
 import { resolve } from 'node:path'
-import { createKeyedReconciler, defineServiceRef, Plugin, secret, type Context } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import {
+	createKeyedReconciler,
+	defineServiceRef,
+	Plugin,
+	PLUXEL_SPEC,
+	secret,
+	type PluginContext,
+	type PluginInit,
+} from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
@@ -180,16 +187,16 @@ type Backend = S3OperationsStatus['buckets'][number]['backend']
 
 type S3OwnerState = {
 	active: boolean
-	readonly context: Context
+	readonly context: PluginContext
 	readonly handles: Map<string, S3Bucket>
 }
 
 /** Official bounded S3 bucket catalog with local and remote backends. */
-@Plugin(S3, { displayName: 'S3 Storage' })
+@Plugin({ provides: S3, displayName: 'S3 Storage' })
 export class S3Plugin extends S3 {
-	declare static readonly [CONFIG_SCHEMA]: typeof S3Config
-	private readonly config = this.configs.use(S3Config)
-	private readonly owners = new WeakMap<Context, S3OwnerState>()
+	static readonly [PLUXEL_SPEC] = { config: S3Config }
+	private readonly config = this.$use.config(S3Config)
+	private readonly owners = new WeakMap<PluginContext, S3OwnerState>()
 	private readonly activeOwners = new Set<S3OwnerState>()
 	private active = false
 	private readonly buckets = createKeyedReconciler<S3BucketConfig, S3Client, NonNullable<Backend>>(
@@ -258,20 +265,11 @@ export class S3Plugin extends S3 {
 		return this.buckets.ids()
 	}
 
-	protected override async init(signal: AbortSignal): Promise<void> {
+	protected override async init(init: PluginInit): Promise<void> {
 		this.active = true
 		this.ctx.effects.defer(() => this.deactivate(), { tag: 'S3BucketCatalog', phase: 'shutdown' })
-		const cancel = () => {
-			void this.buckets.reconcile({})
-		}
-		signal.addEventListener('abort', cancel, { once: true })
-		try {
-			await this.buckets.reconcile(this.config.buckets)
-			signal.throwIfAborted()
-		} finally {
-			signal.removeEventListener('abort', cancel)
-		}
-		this.configs.onUpdate(this.config, async ({ desired }) => {
+		await this.buckets.reconcile(this.config.buckets, { signal: init.signal })
+		init.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.buckets.reconcile(desired.buckets)
 		})
 		this.ctx.service(WorkbenchRef)?.publish(S3Workbench, {
@@ -282,7 +280,7 @@ export class S3Plugin extends S3 {
 					retry: async ({ bucketId }) => {
 						if (contentSignal.aborted || !this.active)
 							return { ok: false, message: 'The S3 provider is no longer running.' }
-						const result = await this.buckets.retry(bucketId)
+						const result = await this.buckets.retry(bucketId, { signal: contentSignal })
 						return result?.state === 'ready'
 							? { ok: true, message: 'The bucket client is ready.' }
 							: {

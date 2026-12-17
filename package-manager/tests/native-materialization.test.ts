@@ -109,7 +109,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 				}),
 			],
 			services: [commands()],
-			document: false,
+			document: 'session',
 		})
 		installPluginSources(host.ctx, {
 			root,
@@ -118,9 +118,7 @@ it('materializes successive in-memory manifests and preserves publication on nat
 		})
 		await host.start()
 		await using scope = createScriptScope({ ctx: host.ctx })
-		const { instance: store } = await scope.sdk
-			.plugin(PackageManagerPlugin.nodeAddress())
-			.instance()
+		const { instance: store } = await scope.sdk.plugin(PackageManagerPlugin).instance()
 		const catalog = scope.sdk.ctx.service(Commands)
 		const gateway = await createCommandGateway(appApi)
 		using rpc = createCommandClient<typeof appApi>(

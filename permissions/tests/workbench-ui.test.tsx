@@ -19,8 +19,8 @@ const reportDef = parsePluginDefinitionReference('package:@acme/reports::Reports
 const chatDef = parsePluginDefinitionReference('package:@acme/chat::Chat')
 const botDef = parsePluginDefinitionReference('package:@acme/bot::Bot')
 
-const guildScopeId = formatPermissionScopeId(chatDef, 'guild')
-const channelScopeId = formatPermissionScopeId(chatDef, 'channel')
+const guildScopeId = formatPermissionScopeId({ definition: chatDef, key: 'guild' })
+const channelScopeId = formatPermissionScopeId({ definition: chatDef, key: 'channel' })
 
 const scopes = [
 	{
@@ -888,11 +888,11 @@ describe('Workbench Master-Detail UI SSR', () => {
 	})
 
 	it('groups ScopeInput options by owning plugin (root first) when >6 scopes, disambiguates duplicate local keys, and shows recentContexts presets + lazy ContextChipsEditor', () => {
-		const rootRegionScopeId = formatPermissionScopeId(undefined, 'region')
-		const chatThreadScopeId = formatPermissionScopeId(chatDef, 'thread')
-		const botChannelScopeId = formatPermissionScopeId(botDef, 'channel')
-		const reportProjectScopeId = formatPermissionScopeId(reportDef, 'project')
-		const reportEnvScopeId = formatPermissionScopeId(reportDef, 'env')
+		const rootRegionScopeId = formatPermissionScopeId({ key: 'region' })
+		const chatThreadScopeId = formatPermissionScopeId({ definition: chatDef, key: 'thread' })
+		const botChannelScopeId = formatPermissionScopeId({ definition: botDef, key: 'channel' })
+		const reportProjectScopeId = formatPermissionScopeId({ definition: reportDef, key: 'project' })
+		const reportEnvScopeId = formatPermissionScopeId({ definition: reportDef, key: 'env' })
 
 		const manyScopes: readonly PermissionScope[] = [
 			{

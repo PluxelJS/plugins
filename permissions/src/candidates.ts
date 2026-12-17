@@ -78,7 +78,7 @@ function candidateQuery(
 		throw new RangeError(`Permission candidate limit exceeds ${maxCandidates}`)
 	const action = input.action
 	if (action !== undefined) fields(action, ' definition action ', 'permission candidate action')
-	if (input.scopes !== undefined) scopes.contextFromDto('workbench', input.scopes)
+	if (input.scopes !== undefined) scopes.contextFromDto('workbench', { scopes: input.scopes })
 	const locale = input.locale === undefined ? undefined : textKey(input.locale, 'locale')
 	const options = {
 		query: query.trim(),

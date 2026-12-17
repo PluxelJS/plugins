@@ -31,13 +31,13 @@ async function setup(initialConfig: { timeoutMs?: number; maxConcurrent?: number
 	try {
 		await host.commit((change) => {
 			change.catalog.add([PlaywrightPlugin, InvoicePlugin, Consumer])
-			change.start(PlaywrightPlugin.nodeAddress(), {
+			change.start(PlaywrightPlugin, {
 				initialConfig: { endpoint: 'http://127.0.0.1:9222' },
 			})
-			change.start(InvoicePlugin.nodeAddress(), { initialConfig })
-			change.start(Consumer.nodeAddress())
+			change.start(InvoicePlugin, { initialConfig })
+			change.start(Consumer)
 		})
-		return { host, browser, consumer: host.require(Consumer.nodeAddress()) }
+		return { host, browser, consumer: host.require(Consumer) }
 	} catch (error) {
 		await host.close()
 		throw error
@@ -250,7 +250,7 @@ describe('InvoicePlugin through real host and DOM-backed external browser fixtur
 		await entered.promise
 		await expect(consumer.verify()).rejects.toMatchObject({ code: 'busy' })
 		await expect(
-			host.require(InvoicePlugin.nodeAddress()).verify({
+			host.require(InvoicePlugin).verify({
 				kind: 'digital-tax',
 				number: '12345678901234567890',
 				issueDate: '2026-10-14',
@@ -302,7 +302,7 @@ describe('InvoicePlugin through real host and DOM-backed external browser fixtur
 				(error: unknown) => ({ error }),
 			)
 			await entered.promise
-			await host.stop(stopped.nodeAddress())
+			await host.stop(stopped)
 			expect(await outcome).toMatchObject({ error: { code: 'stopped' } })
 			expect(browser.contexts[0].closed).toBe(true)
 		},

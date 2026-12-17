@@ -157,7 +157,7 @@ try {
 						bindings: [
 							{
 								consumer: a,
-								requirement: removed.address,
+								token: removed.address,
 								previous: { definition: removed.address, variant: 'default' },
 								selected: null,
 							},
@@ -338,11 +338,21 @@ try {
 				assert.equal(current(b).workerValue, '3.0.0')
 				assert.ok(current(manager))
 				const { WorkbenchHost } = await import('@pluxel/workbench/server')
-				const compiledView = globalThis.__productionHost.ctx
+				const wbSession = globalThis.__productionHost.ctx
 					.service(WorkbenchHost)
-					.artifacts.getCurrent(manager.definition)
-				assert.ok(compiledView)
-				assert.ok(compiledView.entries.length > 0)
+					.createSession({ provider: 'smoke', subject: 'verifier' }, () => {})
+				try {
+					const layout = wbSession.target.layoutDto({ target: null })
+					const compiledEntries = layout.entries.filter(
+						(entry) =>
+							entry.target.node.definition.entry.kind === 'package-root' &&
+							entry.target.node.definition.entry.packageName === '@pluxel/plugin-package-manager' &&
+							'federatedViewRef' in entry,
+					)
+					assert.ok(compiledEntries.length > 0)
+				} finally {
+					wbSession.dispose()
+				}
 				const html = await new Promise((resolve, reject) => {
 					get(
 						`${url}/admin/`,

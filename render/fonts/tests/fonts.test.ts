@@ -1,8 +1,7 @@
 import type { Workbench } from '@pluxel/workbench'
 import { InMemory, Passthrough, writeFileAtomic } from '@pluxel/core/fs'
-import { BasePlugin, Plugin, parsePluginNodeAddress, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { createTestHost } from '@pluxel/test'
-import { elysia } from '@pluxel/services/elysia'
 import * as nativeFs from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,7 +14,7 @@ import { registerBrandFont } from './fixtures/result-consumer.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 @Plugin()
-class FontsTestConsumer extends BasePlugin {
+export class FontsTestConsumer extends BasePlugin {
 	constructor(readonly fonts: FontsPlugin) {
 		super()
 	}
@@ -45,8 +44,8 @@ afterEach(async () => {
 describe('FontsPlugin', () => {
 	it('demonstrates invalid font data as a Result while cancellation and withdrawal still reject', async () => {
 		await using host = await createTestHost()
-		await host.start([FontsPlugin.nodeAddress(), FontsLazyConsumer.nodeAddress()])
-		const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
+		await host.start([FontsPlugin, FontsLazyConsumer])
+		const fonts = host.require(FontsLazyConsumer).fonts
 		const input = { data: new Uint8Array([1, 2, 3]) }
 		const invalid = await registerBrandFont(fonts, input)
 		expect(invalid.isErr()).toBe(true)
@@ -60,7 +59,7 @@ describe('FontsPlugin', () => {
 		await expect(
 			registerBrandFont(fonts, { ...input, signal: AbortSignal.abort(aborted) }),
 		).rejects.toBe(aborted)
-		await host.stop(FontsLazyConsumer.nodeAddress())
+		await host.stop(FontsLazyConsumer)
 		await expect(registerBrandFont(fonts, input)).rejects.toThrow(Error)
 	})
 
@@ -68,8 +67,8 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start([FontsPlugin.nodeAddress(), FontsLazyConsumer.nodeAddress()])
-			const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
+			await host.start([FontsPlugin, FontsLazyConsumer])
+			const fonts = host.require(FontsLazyConsumer).fonts
 
 			expect(fonts.families.every(({ source }) => source === 'system')).toBe(true)
 			expect(fonts.defaultFont.cssFamily).toBeTruthy()
@@ -78,7 +77,7 @@ describe('FontsPlugin', () => {
 				fonts.defaultFont.source !== 'system' ||
 					fonts.families.some(({ family }) => family === fonts.defaultFont.family),
 			).toBe(true)
-			expect(host.isRunning(FontsPlugin.nodeAddress())).toBe(true)
+			expect(host.isRunning(FontsPlugin)).toBe(true)
 			expect(fonts.ctx.service(WorkbenchRef)).toBeUndefined()
 		}
 	})
@@ -93,10 +92,10 @@ describe('FontsPlugin', () => {
 					coreConfig: { zenfs: backend },
 				})
 
-				await host.start(FontsPlugin.nodeAddress())
-				await host.start(FontsTestConsumer.nodeAddress())
+				await host.start(FontsPlugin)
+				await host.start(FontsTestConsumer)
 
-				let fonts = host.require(FontsTestConsumer.nodeAddress()).fonts
+				let fonts = host.require(FontsTestConsumer).fonts
 				const selected = await fonts.setPreferredFamily(discoveredFamily!)
 				expect(selected).toMatchObject({
 					family: discoveredFamily,
@@ -104,20 +103,20 @@ describe('FontsPlugin', () => {
 					source: 'preference',
 				})
 
-				await host.restart(FontsPlugin.nodeAddress())
-				fonts = host.require(FontsTestConsumer.nodeAddress()).fonts
+				await host.restart(FontsPlugin)
+				fonts = host.require(FontsTestConsumer).fonts
 				expect(fonts.defaultFont).toMatchObject({
 					family: discoveredFamily,
 					preferredFamily: discoveredFamily,
 					source: 'preference',
 				})
 
-				const patched = await host.config.patch(FontsPlugin.nodeAddress(), {
+				const patched = await host.config.patch(FontsPlugin, {
 					set: { defaultFamily: 'serif' },
 				})
 				expect(patched.ok).toBe(true)
-				await host.restart(FontsPlugin.nodeAddress())
-				fonts = host.require(FontsTestConsumer.nodeAddress()).fonts
+				await host.restart(FontsPlugin)
+				fonts = host.require(FontsTestConsumer).fonts
 				expect(fonts.defaultFont).toMatchObject({
 					family: 'serif',
 					source: 'config',
@@ -142,10 +141,7 @@ describe('FontsPlugin', () => {
 		'shares one portable resource until its last caller registration is released',
 		async () => {
 			await using host = await createTestHost()
-			const [provider, consumer] = await host.start([
-				FontsPlugin.nodeAddress(),
-				FontsLazyConsumer.nodeAddress(),
-			])
+			const [provider, consumer] = await host.start([FontsPlugin, FontsLazyConsumer])
 			const { fonts } = consumer
 			const family = `Pluxel Lifecycle ${crypto.randomUUID()}`
 			const fromPath = await fonts.registerFromPath({ path: fontPath!, family })
@@ -168,7 +164,7 @@ describe('FontsPlugin', () => {
 
 			fromPath.dispose()
 			expect(fonts.portableFonts).toBe(attached)
-			await host.stop(FontsLazyConsumer.nodeAddress())
+			await host.stop(FontsLazyConsumer)
 			expect(fromBytes.active).toBe(false)
 			expect(GlobalFonts.has(family)).toBe(false)
 			expect(provider.portableFonts.fonts).toEqual([])
@@ -181,11 +177,11 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start(FontsPlugin.nodeAddress(), {
+			await host.start(FontsPlugin, {
 				initialConfig: { maxNativeRegistrations: 1 },
 			})
-			await host.start(FontsLazyConsumer.nodeAddress())
-			const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
+			await host.start(FontsLazyConsumer)
+			const fonts = host.require(FontsLazyConsumer).fonts
 			const first = await fonts.registerFromPath({
 				path: fontPath!,
 				family: `Pluxel Native Limit ${crypto.randomUUID()}`,
@@ -214,11 +210,11 @@ describe('FontsPlugin', () => {
 			{
 				await using host = await createTestHost()
 
-				await host.start(FontsPlugin.nodeAddress(), {
+				await host.start(FontsPlugin, {
 					initialConfig: { maxTotalFontBytes: byteLength },
 				})
-				await host.start(FontsLazyConsumer.nodeAddress())
-				const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
+				await host.start(FontsLazyConsumer)
+				const fonts = host.require(FontsLazyConsumer).fonts
 				const first = await fonts.registerFromPath({
 					path: fontPath!,
 					family: `Pluxel Byte Limit ${crypto.randomUUID()}`,
@@ -256,11 +252,10 @@ describe('FontsPlugin', () => {
 			{
 				await using host = await createTestHost({
 					workbench: true,
-					services: [elysia()],
 					coreConfig: { zenfs: backend },
 				})
 
-				await host.start([FontsPlugin.nodeAddress(), FontsTestConsumer.nodeAddress()])
+				await host.start([FontsPlugin, FontsTestConsumer])
 
 				using manager = await openFontsManager(host)
 				const installed = await Promise.all([
@@ -273,10 +268,10 @@ describe('FontsPlugin', () => {
 				expect(GlobalFonts.has(family)).toBe(true)
 				id = first.managedFonts[0]!.id
 
-				await host.stop(FontsTestConsumer.nodeAddress())
+				await host.stop(FontsTestConsumer)
 				expect(GlobalFonts.has(family)).toBe(true)
 
-				await host.start(FontsTestConsumer.nodeAddress())
+				await host.start(FontsTestConsumer)
 				using restoredManager = await openFontsManager(host)
 				const restored = await restoredManager.api.snapshotDto()
 				expect(restored.managedFonts).toEqual([
@@ -284,7 +279,7 @@ describe('FontsPlugin', () => {
 				])
 				expect(GlobalFonts.has(family)).toBe(true)
 
-				await host.restart(FontsPlugin.nodeAddress())
+				await host.restart(FontsPlugin)
 				using reloadedManager = await openFontsManager(host)
 				const reloaded = await reloadedManager.api.snapshotDto()
 				expect(reloaded.managedFonts).toEqual([
@@ -296,10 +291,9 @@ describe('FontsPlugin', () => {
 			{
 				await using host = await createTestHost({
 					workbench: true,
-					services: [elysia()],
 					coreConfig: { zenfs: backend },
 				})
-				await host.start([FontsPlugin.nodeAddress(), FontsTestConsumer.nodeAddress()])
+				await host.start([FontsPlugin, FontsTestConsumer])
 				using reopenedManager = await openFontsManager(host)
 				const reopened = await reopenedManager.api.snapshotDto()
 				expect(reopened.managedFonts).toEqual([
@@ -318,9 +312,9 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start(FontsPlugin.nodeAddress(), { initialConfig: { maxFontBytes: 4 } })
-			await host.start(FontsLazyConsumer.nodeAddress())
-			const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
+			await host.start(FontsPlugin, { initialConfig: { maxFontBytes: 4 } })
+			await host.start(FontsLazyConsumer)
+			const fonts = host.require(FontsLazyConsumer).fonts
 
 			await expect(fonts.register({ data: new Uint8Array([1, 2, 3]) })).rejects.toMatchObject({
 				code: 'invalid_font',
@@ -335,9 +329,9 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start([FontsPlugin.nodeAddress(), FontsLazyConsumer.nodeAddress()])
+			await host.start([FontsPlugin, FontsLazyConsumer])
 			const controller = new AbortController()
-			const registration = host.require(FontsLazyConsumer.nodeAddress()).fonts.register({
+			const registration = host.require(FontsLazyConsumer).fonts.register({
 				data: new Uint8Array(2 * 1024 * 1024),
 				signal: controller.signal,
 			})
@@ -350,16 +344,15 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost({
 				workbench: true,
-				services: [elysia()],
 			})
 
-			await host.start(FontsPlugin.nodeAddress(), {
+			await host.start(FontsPlugin, {
 				initialConfig: {
 					maxFontBytes: 2 * 1024 * 1024,
 					maxPendingManagedTasks: 1,
 				},
 			})
-			await host.start(FontsTestConsumer.nodeAddress())
+			await host.start(FontsTestConsumer)
 			using manager = await openFontsManager(host)
 			const active = manager.api.install({
 				fileName: 'invalid.ttf',
@@ -375,8 +368,8 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start([FontsPlugin.nodeAddress(), FontsLazyConsumer.nodeAddress()])
-			const registration = host.require(FontsLazyConsumer.nodeAddress()).fonts.register({
+			await host.start([FontsPlugin, FontsLazyConsumer])
+			const registration = host.require(FontsLazyConsumer).fonts.register({
 				data: new Uint8Array(2 * 1024 * 1024),
 			})
 			const result = registration.then(
@@ -384,7 +377,7 @@ describe('FontsPlugin', () => {
 				(error: unknown) => Object.freeze({ status: 'rejected' as const, error }),
 			)
 
-			await host.stop(FontsLazyConsumer.nodeAddress())
+			await host.stop(FontsLazyConsumer)
 			await expect(result).resolves.toMatchObject({
 				status: 'rejected',
 				error: { code: 'stopped' },
@@ -396,9 +389,9 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start(FontsPlugin.nodeAddress(), { initialConfig: { maxFontBytes: 4 } })
-			await host.start(FontsLazyConsumer.nodeAddress())
-			const fonts = host.require(FontsLazyConsumer.nodeAddress()).fonts
+			await host.start(FontsPlugin, { initialConfig: { maxFontBytes: 4 } })
+			await host.start(FontsLazyConsumer)
+			const fonts = host.require(FontsLazyConsumer).fonts
 
 			await expect(fonts.registerFromPath({ path: fontPath! })).rejects.toMatchObject({
 				code: 'font_too_large',
@@ -412,41 +405,41 @@ describe('FontsPlugin', () => {
 		] as const) {
 			{
 				await using host = await createTestHost()
-				await host.start(FontsPlugin.nodeAddress())
-				const storage = await host.require(FontsPlugin.nodeAddress()).ctx.fs()
-				await host.stop(FontsPlugin.nodeAddress())
+				await host.start(FontsPlugin)
+				const storage = await host.require(FontsPlugin).ctx.fs()
+				await host.stop(FontsPlugin)
 				await writeFileAtomic(storage, key, value)
 
 				const failure = await host.commitExpectFail((change) => {
 					change.catalog.add([FontsPlugin, FontsLazyConsumer])
-					change.start(FontsPlugin.nodeAddress())
-					change.start(FontsLazyConsumer.nodeAddress())
+					change.start(FontsPlugin)
+					change.start(FontsLazyConsumer)
 				})
 				expect(failure.lifecycleReport.issues).toContainEqual(
 					expect.objectContaining({
-						plugin: parsePluginNodeAddress(FontsPlugin.nodeAddress()),
+						plugin: FontsPlugin.nodeAddress(),
 						kind: 'start_failed',
 						message: expect.stringContaining(message),
 					}),
 				)
-				expect(host.isRunning(FontsPlugin.nodeAddress())).toBe(false)
-				expect(host.isRunning(FontsLazyConsumer.nodeAddress())).toBe(false)
+				expect(host.isRunning(FontsPlugin)).toBe(false)
+				expect(host.isRunning(FontsLazyConsumer)).toBe(false)
 			}
 		}
 	})
 
 	it('rejects malformed restored default preferences without rewriting them', async () => {
 		await using host = await createTestHost()
-		await host.start(FontsPlugin.nodeAddress())
-		const state = host.require(FontsPlugin.nodeAddress()).ctx.state
+		await host.start(FontsPlugin)
+		const state = host.require(FontsPlugin).ctx.state
 		const store = await state.open({ defaultFamily: true })
 		store.setState(() => ({ defaultFamily: true }))
 		await state.flush()
-		await host.stop(FontsPlugin.nodeAddress())
-		const failure = await host.commitExpectFail((change) => change.start(FontsPlugin.nodeAddress()))
+		await host.stop(FontsPlugin)
+		const failure = await host.commitExpectFail((change) => change.start(FontsPlugin))
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
-				plugin: parsePluginNodeAddress(FontsPlugin.nodeAddress()),
+				plugin: FontsPlugin.nodeAddress(),
 				kind: 'start_failed',
 				message: expect.stringContaining('Default font preference is corrupt'),
 			}),
@@ -456,17 +449,17 @@ describe('FontsPlugin', () => {
 
 	it('stores the default in the provider Store and persists reset across generations', async () => {
 		await using host = await createTestHost()
-		await host.start(FontsPlugin.nodeAddress())
-		let fonts = host.require(FontsPlugin.nodeAddress())
+		await host.start(FontsPlugin)
+		let fonts = host.require(FontsPlugin)
 		await fonts.setPreferredFamily('monospace')
 		const store = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
 		expect(store.state.defaultFamily).toBe('monospace')
-		await host.restart(FontsPlugin.nodeAddress())
-		fonts = host.require(FontsPlugin.nodeAddress())
+		await host.restart(FontsPlugin)
+		fonts = host.require(FontsPlugin)
 		expect(fonts.defaultFont).toMatchObject({ preferredFamily: 'monospace', source: 'preference' })
 		await fonts.setPreferredFamily(null)
-		await host.restart(FontsPlugin.nodeAddress())
-		fonts = host.require(FontsPlugin.nodeAddress())
+		await host.restart(FontsPlugin)
+		fonts = host.require(FontsPlugin)
 		expect(fonts.defaultFont.preferredFamily).toBeUndefined()
 		const restored = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
 		expect(restored.state.defaultFamily).toBeUndefined()
@@ -502,7 +495,7 @@ describe('FontsPlugin', () => {
 				},
 			},
 		})
-		const fonts = await host.start(FontsPlugin.nodeAddress())
+		const fonts = await host.start(FontsPlugin)
 		await fonts.setPreferredFamily('serif')
 		const store = await fonts.ctx.state.open<{ defaultFamily?: string }>({})
 		fail = true
@@ -520,13 +513,12 @@ describe('FontsPlugin', () => {
 		{
 			await using host = await createTestHost({
 				workbench: true,
-				services: [elysia()],
 			})
 
-			await host.start([FontsPlugin.nodeAddress(), FontsTestConsumer.nodeAddress()])
+			await host.start([FontsPlugin, FontsTestConsumer])
 
-			using selection = await openFontSelection(host, FontsTestConsumer.nodeAddress())
-			using secondSelection = await openFontSelection(host, FontsTestConsumer.nodeAddress())
+			using selection = await openFontSelection(host, FontsTestConsumer)
+			using secondSelection = await openFontSelection(host, FontsTestConsumer)
 			expect(secondSelection.provider).not.toBe(selection.provider)
 			expect(selection).toMatchObject({
 				kind: 'attachment',
@@ -555,14 +547,14 @@ describe('FontsPlugin', () => {
 		'appends configured fallbackFamilies and registered CJK fallbacks to defaultFont.cssFamily',
 		async () => {
 			await using host = await createTestHost()
-			await host.start(FontsPlugin.nodeAddress(), {
+			await host.start(FontsPlugin, {
 				initialConfig: {
 					defaultFamily: discoveredFamily!,
 					fallbackFamilies: ['monospace', 'Definitely Missing Fallback'],
 				},
 			})
-			await host.start(FontsLazyConsumer.nodeAddress())
-			const { fonts } = host.require(FontsLazyConsumer.nodeAddress())
+			await host.start(FontsLazyConsumer)
+			const { fonts } = host.require(FontsLazyConsumer)
 			expect(fonts.defaultFont.family).toBe(discoveredFamily)
 			expect(fonts.defaultFont.cssFamily).toContain(`"${discoveredFamily}", monospace`)
 			expect(fonts.defaultFont.cssFamily).not.toContain('Definitely Missing Fallback')

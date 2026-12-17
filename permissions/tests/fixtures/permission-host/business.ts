@@ -33,9 +33,12 @@ export class ReportStore extends BasePlugin {
 	}
 }
 
+const ReportsRef = definePluginRef<Reports>()
+const EntrypointsRef = definePluginRef<Entrypoints>()
+
 @Plugin()
 export class Reports extends BasePlugin {
-	static readonly perms = definePluginPermissions(Reports, {
+	static readonly perms = definePluginPermissions(ReportsRef, {
 		scopes: { project: { type: String } },
 		actions: {
 			export: {
@@ -74,8 +77,6 @@ export class Reports extends BasePlugin {
 	}
 }
 
-const ReportsRef = definePluginRef<Reports>()
-
 export const reportCommands = definePluginCommands(ReportsRef, {
 	export: defineCommandSpec({
 		description: 'Export the details for a project',
@@ -98,7 +99,7 @@ const jobSubject = 'discord:42'
 
 @Plugin()
 export class Entrypoints extends BasePlugin {
-	static readonly perms = definePluginPermissions(Entrypoints, {
+	static readonly perms = definePluginPermissions(EntrypointsRef, {
 		scopes: {
 			channel: { type: BigInt },
 			guild: { type: BigInt },

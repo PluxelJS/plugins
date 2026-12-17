@@ -2,8 +2,7 @@ import type { Workbench } from '@pluxel/workbench'
 import { Workers, defineWorkerTask, WorkerTaskError } from '@pluxel/services/workers'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type DefaultFontSnapshot } from '@pluxel/plugin-fonts'
-import { BasePlugin, Plugin, type Context, defineServiceRef } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, PLUXEL_SPEC, type Context, defineServiceRef } from '@pluxel/core'
 
 import type { EChartsOption, SetOptionOpts } from 'echarts'
 import echartsPackage from 'echarts/package.json' with { type: 'json' }
@@ -24,10 +23,10 @@ const MAX_THEME_NAME_LENGTH = 128
 const BUILTIN_THEMES = new Set(['default', 'dark'])
 const EMPTY_THEME: EChartsTheme = Object.freeze({})
 
-const renderTask = defineWorkerTask<EChartsWorkerInput, EChartsWorkerOutput>(
-	import.meta.url,
-	'./worker.ts',
-)
+const renderTask = defineWorkerTask<EChartsWorkerInput, EChartsWorkerOutput>({
+	moduleUrl: import.meta.url,
+	entry: './worker.ts',
+})
 
 export type EChartsThemeValue =
 	| null
@@ -134,8 +133,8 @@ type NormalizedRenderInput = Readonly<{
 
 @Plugin()
 export class EChartsPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof EChartsConfig
-	private readonly config = this.configs.use(EChartsConfig)
+	static readonly [PLUXEL_SPEC] = { config: EChartsConfig }
+	private readonly config = this.$use.config(EChartsConfig)
 	private readonly themeFontCache = new WeakMap<
 		EChartsTheme,
 		Readonly<{ cssFamily: string; value: EChartsTheme }>

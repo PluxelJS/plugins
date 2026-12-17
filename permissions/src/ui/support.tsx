@@ -123,7 +123,7 @@ export function termScopeId(term: {
 	readonly definition?: PluginDefinitionAddress
 	readonly key: string
 }): string {
-	return formatPermissionScopeId(term.definition, term.key)
+	return formatPermissionScopeId({ definition: term.definition, key: term.key })
 }
 
 export function scopeOwnerLabel(

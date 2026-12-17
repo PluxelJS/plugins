@@ -1,5 +1,11 @@
-import type { Workbench } from '@pluxel/workbench'
-import { BasePlugin, formatPluginNodeReference, Plugin, defineServiceRef } from '@pluxel/core'
+import { workbench, type Workbench } from '@pluxel/workbench'
+import {
+	BasePlugin,
+	definePluginRef,
+	formatPluginNodeReference,
+	Plugin,
+	defineServiceRef,
+} from '@pluxel/core'
 import { elysia, ElysiaApp } from '@pluxel/services/elysia'
 import { createTestHost } from '@pluxel/test'
 import { SeverityNumber } from '@opentelemetry/api'
@@ -27,10 +33,53 @@ import {
 } from '@opentelemetry/sdk-trace'
 import { describe, expect, it, vi } from 'vitest'
 import { Otel, OtelPlugin, type OtelProviders } from '../src/index.ts'
-import { OtelWorkbench } from '@pluxel/plugin-otel/workbench'
+import { OtelWorkbenchStatusSchema } from '@pluxel/plugin-otel/workbench'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
-@Plugin(Otel)
+const NativeOtelRef = definePluginRef<NativeOtel>()
+const TracesOnlyRef = definePluginRef<TracesOnly>()
+
+const NativeOtelWorkbench = workbench.define({
+	owner: NativeOtelRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		operations: workbench.content({
+			document: '../src/workbench-guide.md',
+			slots: {
+				status: workbench.data(OtelWorkbenchStatusSchema),
+				flush: workbench.action({ label: '立即导出待处理 telemetry' }),
+			},
+			placement: {
+				kind: 'tab',
+				label: '运维说明',
+				icon: 'text-recognition',
+				order: 80,
+			},
+		}),
+	},
+})
+
+const TracesOnlyWorkbench = workbench.define({
+	owner: TracesOnlyRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		operations: workbench.content({
+			document: '../src/workbench-guide.md',
+			slots: {
+				status: workbench.data(OtelWorkbenchStatusSchema),
+				flush: workbench.action({ label: '立即导出待处理 telemetry' }),
+			},
+			placement: {
+				kind: 'tab',
+				label: '运维说明',
+				icon: 'text-recognition',
+				order: 80,
+			},
+		}),
+	},
+})
+
+@Plugin({ provides: Otel })
 class NativeOtel extends Otel {
 	readonly metrics = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE)
 	readonly spans = new InMemorySpanExporter()
@@ -41,7 +90,7 @@ class NativeOtel extends Otel {
 
 	protected override async init(): Promise<void> {
 		await super.init()
-		this.ctx.service(WorkbenchRef)?.publish(OtelWorkbench, {
+		this.ctx.service(WorkbenchRef)?.publish(NativeOtelWorkbench, {
 			operations: () => this.workbenchOperations(),
 		})
 	}
@@ -103,11 +152,11 @@ class NativeOtel extends Otel {
 	}
 }
 
-@Plugin(Otel)
+@Plugin({ provides: Otel })
 class TracesOnly extends Otel {
 	protected override async init(): Promise<void> {
 		await super.init()
-		this.ctx.service(WorkbenchRef)?.publish(OtelWorkbench, {
+		this.ctx.service(WorkbenchRef)?.publish(TracesOnlyWorkbench, {
 			operations: () => this.workbenchOperations(),
 		})
 	}
@@ -117,7 +166,7 @@ class TracesOnly extends Otel {
 	}
 }
 
-@Plugin(Otel)
+@Plugin({ provides: Otel })
 class EmptyOtel extends Otel {
 	protected override async createProviders(): Promise<OtelProviders> {
 		return {}
@@ -126,7 +175,7 @@ class EmptyOtel extends Otel {
 
 const failedInitClosed: string[] = []
 
-@Plugin(Otel)
+@Plugin({ provides: Otel })
 class InitFailureOtel extends NativeOtel {
 	protected override async createProviders(): Promise<OtelProviders> {
 		const providers = await super.createProviders()
@@ -178,13 +227,12 @@ class NativeConsumer extends BasePlugin {
 describe('native OpenTelemetry providers', () => {
 	it('uses the same abstract dependency for the native provider and default preset', async () => {
 		await using host = await createTestHost({
-			services: [elysia()],
 			workbench: true,
 		})
-		await host.start(NativeOtel.nodeAddress(), { catalog: [NativeConsumer] })
-		await host.start(NativeConsumer.nodeAddress())
-		const otel = host.require(NativeOtel.nodeAddress())
-		const consumer = host.require(NativeConsumer.nodeAddress())
+		await host.start(NativeOtel, { catalog: [NativeConsumer] })
+		await host.start(NativeConsumer)
+		const otel = host.require(NativeOtel)
+		const consumer = host.require(NativeConsumer)
 		const scope = formatPluginNodeReference(consumer.ctx.pluginInfo.nodeAddress)
 		expect(consumer.otel instanceof NativeOtel).toBe(true)
 		expect(consumer.otel.meter).toBe(consumer.otel.meter)
@@ -192,8 +240,8 @@ describe('native OpenTelemetry providers', () => {
 		await consumer.record()
 
 		using opened = await host.workbench.open({
-			target: NativeOtel.nodeAddress(),
-			entry: OtelWorkbench.operations,
+			target: NativeOtel,
+			entry: NativeOtelWorkbench.operations,
 			principal: { provider: 'local', subject: 'local' },
 		})
 		await expect(opened.root.subscribeDto(() => undefined)).resolves.toMatchObject({
@@ -242,32 +290,31 @@ describe('native OpenTelemetry providers', () => {
 			vi.spyOn(exporter, 'shutdown'),
 		)
 		opened[Symbol.dispose]()
-		await host.stop(NativeOtel.nodeAddress())
+		await host.stop(NativeOtel)
 		for (const shutdown of shutdowns) expect(shutdown).toHaveBeenCalledTimes(1)
 		expect(() => consumer.otel.meter).toThrow('stopped')
 
 		await using defaultHost = await createTestHost({
 			services: [elysia()],
 		})
-		await defaultHost.start(OtelPlugin.nodeAddress(), {
+		await defaultHost.start(OtelPlugin, {
 			catalog: [NativeConsumer],
 			initialConfig: { otlp: [], prometheus: {} },
 		})
-		await defaultHost.start(NativeConsumer.nodeAddress())
-		expect(defaultHost.require(NativeConsumer.nodeAddress()).otel instanceof OtelPlugin).toBe(true)
+		await defaultHost.start(NativeConsumer)
+		expect(defaultHost.require(NativeConsumer).otel instanceof OtelPlugin).toBe(true)
 	})
 
 	it('reports actual provider presence without inferring outputs from a saved preset', async () => {
 		await using host = await createTestHost({
-			services: [elysia()],
 			workbench: true,
 		})
-		await host.start(TracesOnly.nodeAddress())
-		expect(() => host.require(TracesOnly.nodeAddress()).meter).toThrow('metrics signal is disabled')
-		expect(() => host.require(TracesOnly.nodeAddress()).logger).toThrow('logs signal is disabled')
+		await host.start(TracesOnly)
+		expect(() => host.require(TracesOnly).meter).toThrow('metrics signal is disabled')
+		expect(() => host.require(TracesOnly).logger).toThrow('logs signal is disabled')
 		using opened = await host.workbench.open({
-			target: TracesOnly.nodeAddress(),
-			entry: OtelWorkbench.operations,
+			target: TracesOnly,
+			entry: TracesOnlyWorkbench.operations,
 			principal: { provider: 'local', subject: 'local' },
 		})
 		await expect(opened.root.subscribeDto(() => undefined)).resolves.toMatchObject({
@@ -285,18 +332,17 @@ describe('native OpenTelemetry providers', () => {
 
 	it('reports native flush and shutdown failures while attempting the other providers', async () => {
 		await using host = await createTestHost({
-			services: [elysia()],
 			workbench: true,
 		})
-		await host.start(NativeOtel.nodeAddress())
-		const providers = host.require(NativeOtel.nodeAddress()).providers
+		await host.start(NativeOtel)
+		const providers = host.require(NativeOtel).providers
 		const flushFailure = new Error('native trace flush failed')
 		vi.spyOn(providers.tracerProvider!, 'forceFlush').mockRejectedValueOnce(flushFailure)
 		const metricFlush = vi.spyOn(providers.meterProvider!, 'forceFlush')
 		const logFlush = vi.spyOn(providers.loggerProvider!, 'forceFlush')
 		using opened = await host.workbench.open({
-			target: NativeOtel.nodeAddress(),
-			entry: OtelWorkbench.operations,
+			target: NativeOtel,
+			entry: NativeOtelWorkbench.operations,
 			principal: { provider: 'local', subject: 'local' },
 		})
 		await opened.root.subscribeDto(() => undefined)
@@ -310,7 +356,7 @@ describe('native OpenTelemetry providers', () => {
 		})
 		const metricShutdown = vi.spyOn(providers.meterProvider!, 'shutdown')
 		const logShutdown = vi.spyOn(providers.loggerProvider!, 'shutdown')
-		const failed = await host.commitExpectFail((change) => change.stop(NativeOtel.nodeAddress()))
+		const failed = await host.commitExpectFail((change) => change.stop(NativeOtel))
 		expect(failed.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				phase: 'drain',
@@ -324,7 +370,7 @@ describe('native OpenTelemetry providers', () => {
 
 	it('rejects an empty native provider result', async () => {
 		await using host = await createTestHost()
-		const failure = await host.commitExpectFail((change) => change.start(EmptyOtel.nodeAddress()))
+		const failure = await host.commitExpectFail((change) => change.start(EmptyOtel))
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({ message: expect.stringContaining('at least one native provider') }),
 		)
@@ -332,9 +378,7 @@ describe('native OpenTelemetry providers', () => {
 
 	it('closes handed-off native providers when later generation initialization fails', async () => {
 		await using host = await createTestHost()
-		const failure = await host.commitExpectFail((change) =>
-			change.start(InitFailureOtel.nodeAddress()),
-		)
+		const failure = await host.commitExpectFail((change) => change.start(InitFailureOtel))
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				message: 'application init failed after provider handoff',
@@ -354,8 +398,8 @@ describe('native OpenTelemetry providers', () => {
 		try {
 			await using host = await createTestHost()
 			const failure = await host.commitExpectFail((change) => {
-				change.config.seed(OtelPlugin.nodeAddress(), { otlp: [], prometheus: {} })
-				change.start(OtelPlugin.nodeAddress())
+				change.config.seed(OtelPlugin, { otlp: [], prometheus: {} })
+				change.start(OtelPlugin)
 			})
 			const start = failure.lifecycleReport.issues.find((issue) => issue.phase === 'start')
 			expect(start?.error?.name).toBe('AggregateError')

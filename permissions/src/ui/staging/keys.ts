@@ -41,7 +41,7 @@ export function normalizeSelector(
 	for (const term of selector) {
 		const key = term.key.trim()
 		if (!key) continue
-		const scopeId = formatPermissionScopeId(term.definition, key)
+		const scopeId = formatPermissionScopeId({ definition: term.definition, key })
 		let entry = map.get(scopeId)
 		for (const raw of term.values) {
 			const val = raw.trim()
@@ -77,7 +77,7 @@ export function normalizeSelector(
 export function selectorKey(selector: PermissionScopeSelectorDto): string {
 	return JSON.stringify(
 		normalizeSelector(selector).map((term) => [
-			formatPermissionScopeId(term.definition, term.key),
+			formatPermissionScopeId({ definition: term.definition, key: term.key }),
 			term.values,
 		]),
 	)

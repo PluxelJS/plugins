@@ -1,13 +1,13 @@
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { EChartsPlugin } from '../../../src/index.ts'
 import { EChartsDynamicProbePlugin } from './probe.ts'
 
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	name: 'render-fixture',
 	plugins: [
 		plugin(FontsPlugin, { autoStart: true }),
@@ -16,5 +16,5 @@ export default defineHostApplication(() => ({
 		plugin(EChartsDynamicProbePlugin, { autoStart: true }),
 	],
 	services: [elysia(), nodeModules(), workers()],
-	document: false,
+	document: 'session',
 }))

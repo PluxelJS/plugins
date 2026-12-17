@@ -18,6 +18,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createServer as createPortServer } from 'node:net'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
+import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { expect, it, onTestFinished } from 'vitest'
 import { ManagedPackageStore } from '../src/store.ts'
 import { loadPnpmEngine } from '../src/pnpm-engine.ts'
@@ -372,7 +373,7 @@ export const resource = () => import('node:fs/promises').then(fs => fs.readFile(
 			})
 			await writeFile(
 				resolve(root, 'app.mjs'),
-				`import {defineHostApplication,plugin} from '@pluxel/host'; import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers'; import {value} from './fixed.mjs'; import {PackageManagerPlugin} from '@pluxel/plugin-package-manager'; export default defineHostApplication(() => ({plugins: [plugin(PackageManagerPlugin,{autoStart:true,config:{rootDir:${JSON.stringify(rootDir)},minimumReleaseAgeMinutes:0}})], pluginNodes:${JSON.stringify([node('fixture-a', 'A'), node('fixture-b', 'B')].map(({ definition }) => ({ definition, autoStart: true })))}, sources: [{directory:'./managed/entries',include:['*.mjs']}], services:[elysia(), commands(), nodeModules(), workers()], prepare({host,startup}) { startup.bindings.capture(host, value) }}))`,
+				`import {defineApplication,plugin} from '@pluxel/host'; import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers'; import {value} from './fixed.mjs'; import {PackageManagerPlugin} from '@pluxel/plugin-package-manager'; export default defineApplication(() => ({plugins: [plugin(PackageManagerPlugin,{autoStart:true,config:{rootDir:${JSON.stringify(rootDir)},minimumReleaseAgeMinutes:0}})], externalPlugins:${JSON.stringify([node('fixture-a', 'A'), node('fixture-b', 'B')].map(({ definition }) => ({ definition, autoStart: true })))}, sources: [{directory:'./managed/entries',include:['*.mjs']}], services:[elysia(), commands(), nodeModules(), workers()], prepare({host,startup}) { startup.bindings.capture(host, value) }}))`,
 			)
 			await writeFile(
 				resolve(root, 'vite.config.mjs'),
@@ -545,13 +546,13 @@ function compiledPlugin(name: string, version: string, dependsOnP: boolean): str
 		: dependsOnP
 			? 'constructor(provider){super();this.provider=provider}'
 			: ''
-	return `import {BasePlugin,Plugin} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain';
- ${name === 'fixture-p' ? '' : `${dependsOnP ? "import {P} from 'fixture-p'; export {P};" : ''} ${name === 'fixture-a' ? "import {value as plain} from 'fixture-plain';" : "const plain = 'unrelated-b';"} import {ElysiaApp} from '@pluxel/services/elysia'; import {websocket} from 'elysia/websocket'; import {Workers,defineWorkerTask} from '@pluxel/services/workers'; const task=defineWorkerTask(import.meta.url,'./removed-source.ts','node-aaaaaaaaaaaaaaaa');`}
- ${previousProvider ? `export class PreviousProvider extends BasePlugin { version='1.0.0' }; Plugin({forkable:true})(PreviousProvider); __setPluginDefinition(PreviousProvider,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(previousProvider)}});` : ''}
+	return `import {BasePlugin,Plugin,PLUXEL_SPEC} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain';
+ ${name === 'fixture-p' ? '' : `${dependsOnP ? "import {P} from 'fixture-p'; export {P};" : ''} ${name === 'fixture-a' ? "import {value as plain} from 'fixture-plain';" : "const plain = 'unrelated-b';"} import {ElysiaApp} from '@pluxel/services/elysia'; import {websocket} from 'elysia/websocket'; import {Workers,defineWorkerTask} from '@pluxel/services/workers'; const task=defineWorkerTask({moduleUrl:import.meta.url,entry:'./removed-source.ts'},'node-aaaaaaaaaaaaaaaa');`}
+ ${previousProvider ? `export class PreviousProvider extends BasePlugin { static [PLUXEL_SPEC] = { forkable: true }; version='1.0.0' }; Plugin()(PreviousProvider); __setPluginDefinition(PreviousProvider,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',forkable:true,definition:${JSON.stringify(previousProvider)}});` : ''}
  class ${exportName} extends BasePlugin {
  version='${version}';
  late(){ return late() }
  resource(){ return resource() }
  ${name === 'fixture-p' ? '' : `${constructor} plain=plain; async init(){ this.workerValue=await this.ctx.service(Workers).run(task,null); this.ctx.service(ElysiaApp).use(websocket()).get('/${exportName.toLowerCase()}',()=>this.version).ws('/${exportName.toLowerCase()}/socket',{open:socket=>socket.send(this.version)}) }`}
- }; Plugin()(${exportName}); __setPluginDefinition(${exportName},{abiVersion:3,kind:'plugin',definition:${JSON.stringify(definition)},constructorRequires:${JSON.stringify(required)}}); export {${exportName}};`
+ }; Plugin()(${exportName}); __setPluginDefinition(${exportName},{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition:${JSON.stringify(definition)},constructorRequires:${JSON.stringify(required)}}); export {${exportName}};`
 }

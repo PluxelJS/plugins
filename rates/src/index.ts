@@ -1,13 +1,13 @@
 import {
-	type Context,
 	BasePlugin,
 	encodePluginNodeAddressBytes,
 	parsePluginNodeAddress,
 	Plugin,
 	pluginNodeAddressEqual,
+	PLUXEL_SPEC,
+	type PluginContext,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import * as v from 'valibot'
@@ -79,16 +79,9 @@ export abstract class Rates extends BasePlugin implements RatesScope {
 	abstract use(name: string, policy: RatePolicy): RateLimiter
 }
 
-type OwnerContext = Pick<Context, 'effects'> & {
-	readonly pluginInfo: {
-		readonly nodeSlot: object
-		readonly nodeAddress: PluginNodeAddress
-	}
-}
-
 type OwnerState = {
 	active: boolean
-	readonly context: OwnerContext
+	readonly context: PluginContext
 	readonly handles: Map<string, RateLimiterHandle>
 	readonly registrations: Set<Registration>
 }
@@ -108,9 +101,8 @@ type RatesRuntime = {
 }
 
 /** Validating caller-aware coordinator over a polymorphic atomic backend. */
-@Plugin(Rates, { displayName: 'Rates' })
+@Plugin({ provides: Rates, displayName: 'Rates' })
 export class RatesPlugin extends Rates {
-	declare static readonly [CONFIG_SCHEMA]: never
 	private readonly runtime: RatesRuntime = {
 		active: false,
 		owners: new WeakMap(),
@@ -154,7 +146,7 @@ export class RatesPlugin extends Rates {
 	}
 
 	private owner(): OwnerState {
-		const context = (this.ctx.caller ?? this.ctx) as unknown as OwnerContext
+		const context = this.ctx.caller ?? this.ctx
 		let owner = this.runtime.owners.get(context)
 		if (owner) {
 			if (!owner.active) throw new RatesStoppedError()
@@ -314,10 +306,10 @@ type MemoryRuntime = {
 }
 
 /** Single-process backend for all built-in algorithms. Active identities are never evicted. */
-@Plugin(RatesBackend, { displayName: 'Memory Rates Backend' })
+@Plugin({ provides: RatesBackend, displayName: 'Memory Rates Backend' })
 export class MemoryRatesBackendPlugin extends RatesBackend {
-	declare static readonly [CONFIG_SCHEMA]: typeof MemoryRatesBackendConfig
-	private readonly config = this.configs.use(MemoryRatesBackendConfig)
+	static readonly [PLUXEL_SPEC] = { config: MemoryRatesBackendConfig }
+	private readonly config = this.$use.config(MemoryRatesBackendConfig)
 	private readonly runtime: MemoryRuntime = {
 		active: false,
 		states: new Map(),

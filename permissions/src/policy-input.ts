@@ -75,7 +75,9 @@ export function storeSelector(
 	return {
 		selectorJson,
 		selectorHash: terms.length > 0 ? sha256(selectorJson) : '',
-		primaryScopeKey: single ? formatPermissionScopeId(single.definition, single.key) : null,
+		primaryScopeKey: single
+			? formatPermissionScopeId({ definition: single.definition, key: single.key })
+			: null,
 		primaryScopeVal: single?.values[0] ?? null,
 	}
 }

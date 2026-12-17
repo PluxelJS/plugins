@@ -39,7 +39,7 @@ async function createHost() {
 	})
 	await host.commit((change) => {
 		change.catalog.add([TakumiPlugin, HeroUiConsumer])
-		change.start(HeroUiConsumer.nodeAddress())
+		change.start(HeroUiConsumer)
 	})
 	return host
 }
@@ -127,7 +127,7 @@ describe('@pluxel/plugin-takumi/jsx-runtime & heroui', () => {
 
 	it('renders custom zero-React TSX cards directly in the shared Worker via renderHeroUi', async () => {
 		await using host = await createHost()
-		const { takumi } = host.require(HeroUiConsumer.nodeAddress())
+		const { takumi } = host.require(HeroUiConsumer)
 
 		const customPng = await renderHeroUi(
 			takumi,
@@ -175,7 +175,7 @@ describe('@pluxel/plugin-takumi/jsx-runtime & heroui', () => {
 
 	it('renders post, media, and record presets in shared Workers with offline image sources', async () => {
 		await using host = await createHost()
-		const { takumi } = host.require(HeroUiConsumer.nodeAddress())
+		const { takumi } = host.require(HeroUiConsumer)
 		const [sampleBlue, samplePink] = await Promise.all([
 			makeSamplePng(takumi, '#3b82f6'),
 			makeSamplePng(takumi, '#fb7299'),

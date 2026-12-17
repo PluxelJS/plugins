@@ -21,7 +21,7 @@ caller 的停止等待它完成；不为单个 caller 杀死共享 transport。�
 
 ## 配置与凭据
 
-默认 `@Plugin(Playwright)` provider `PlaywrightPlugin` 通过普通字段调用 `configs.use(PlaywrightConfig)`；公开 schema 与默认 provider 使用同一校验；互斥 endpoint / connectionKey 在 schema 校验。
+默认 `@Plugin({ provides: Playwright })` provider `PlaywrightPlugin` 通过 `static readonly [PLUXEL_SPEC] = { config: PlaywrightConfig }` 与 `this.$use.config(PlaywrightConfig)` 声明配置；公开 schema 与默认 provider 使用同一校验；互斥 endpoint / connectionKey 在 schema 校验。
 `protocol` 默认 `cdp`，通过 `chromium.connectOverCDP` 连接；显式 `playwright` 使用 `chromium.connect`。同一 context API 与 lifecycle 沿用不变。
 CDP 接受 HTTP(S)/WS(S)，原生协议仅接受 WS(S)；普通配置在 schema 校验，Vault 记录在启动解析后复核所选协议。
 协议由部署方声明，不通过失败重试猜测；原生协议连接要求服务端与客户端 major.minor 匹配，依赖版本升级由宿主工作区管理。
@@ -31,7 +31,7 @@ SDK 连接错误可能包含 endpoint / headers，初始化统一抛安全消息
 
 ## 原生连接扩展
 
-抽象 `Playwright` 统一持有连接、caller contexts 与清理逻辑，`protected connect(signal): Promise<Browser>` 是获取扩展点。默认 `PlaywrightPlugin` 仅拥有可保存 preset 与 Vault 读取；自定义 `@Plugin(Playwright)` 可直接使用 SDK 原生连接参数，不继承 preset schema。hook 返回连接归本 generation，中止后才到达的结果也须关闭。借用 Browser 不属于该扩展点；hook 失败前负责未交付资源及安全错误投影。
+抽象 `Playwright` 统一持有连接、caller contexts 与清理逻辑，`protected connect(signal): Promise<Browser>` 是获取扩展点。默认 `PlaywrightPlugin` 仅拥有可保存 preset 与 Vault 读取；自定义 `@Plugin({ provides: Playwright })` 可直接使用 SDK 原生连接参数，不继承 preset schema。hook 返回连接归本 generation，中止后才到达的结果也须关闭。借用 Browser 不属于该扩展点；hook 失败前负责未交付资源及安全错误投影。
 
 ## 证据
 

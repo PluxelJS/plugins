@@ -28,7 +28,7 @@ export class PageTitlePlugin extends BasePlugin {
 }
 ```
 
-`Playwright` 是消费端的抽象能力；应用注册默认 `PlaywrightPlugin`，或以 `@Plugin(Playwright)` 实现 `protected connect(signal): Promise<Browser>`。自定义 hook 直接使用原生 `ConnectOptions` / `ConnectOverCDPOptions`；返回连接归本 generation，基类负责回滚、晚到资源和关闭，不能返回借用连接。完整原生 provider 示例见[浏览器插件指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/browser.md#使用原生连接参数)。
+`Playwright` 是消费端的抽象能力；应用注册默认 `PlaywrightPlugin`，或以 `@Plugin({ provides: Playwright })` 实现 `protected connect(signal): Promise<Browser>`。自定义 hook 直接使用原生 `ConnectOptions` / `ConnectOverCDPOptions`；返回连接归本 generation，基类负责回滚、晚到资源和关闭，不能返回借用连接。完整原生 provider 示例见[浏览器插件指南](https://github.com/PluxelJS/pluxel/blob/main/docs/plugins/browser.md#使用原生连接参数)。
 
 `newContext()` 保留 Playwright 的原生 `BrowserContextOptions`、`BrowserContext` 和 SDK 异常。
 每次调用创建隔离 context；调用者应在 `finally` 关闭。插件和调用方停止时兜底关闭各自 context。

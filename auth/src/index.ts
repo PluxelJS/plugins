@@ -8,8 +8,7 @@ import type {
 	ManagementAuthenticationProviderSession,
 	ManagementAuthenticationProviderStep,
 } from '@pluxel/services/management/access'
-import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, PLUXEL_SPEC, defineServiceRef } from '@pluxel/core'
 import {
 	authenticatedSession,
 	FixedAuthenticationSession,
@@ -61,8 +60,8 @@ function redirect(path: string, cookies: readonly string[]): Response {
 
 @Plugin({ displayName: 'Authentication' })
 export class AuthPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof AuthConfig
-	private readonly config = this.configs.use(AuthConfig)
+	static readonly [PLUXEL_SPEC] = { config: AuthConfig }
+	private readonly config = this.$use.config(AuthConfig)
 	private readonly sessions = new SessionStore()
 	private authorization = new AbortController()
 	private readonly loginFailures = new LoginFailureLimiter()

@@ -1,5 +1,4 @@
 import { type PluginConstructor, BasePlugin, Plugin } from '@pluxel/core'
-import { elysia } from '@pluxel/services/elysia'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { createTestHost, type TestHost, type PluginTestRawConfig } from '@pluxel/test'
@@ -37,9 +36,8 @@ async function startEChartsFixture(
 	]
 	await host.commit((change) => {
 		change.catalog.add(plugins)
-		if (options.config !== undefined)
-			change.config.seed(EChartsPlugin.nodeAddress(), options.config)
-		change.start(plugins.map((plugin) => plugin.nodeAddress()))
+		if (options.config !== undefined) change.config.seed(EChartsPlugin, options.config)
+		change.start(plugins)
 	})
 }
 
@@ -53,7 +51,7 @@ describe('EChartsPlugin', () => {
 			],
 		})
 		await startEChartsFixture(host)
-		const charts = host.require(EChartsTestConsumer.nodeAddress()).echarts
+		const charts = host.require(EChartsTestConsumer).echarts
 		const input = { option: {}, width: 32, height: 32 }
 		const first = renderChart(charts, input)
 		const controller = new AbortController()
@@ -80,7 +78,7 @@ describe('EChartsPlugin', () => {
 		await expect(
 			renderChart(charts, { ...input, signal: AbortSignal.abort(aborted) }),
 		).rejects.toBe(aborted)
-		await host.stop(EChartsTestConsumer.nodeAddress())
+		await host.stop(EChartsTestConsumer)
 		await expect(renderChart(charts, input)).rejects.toThrow(Error)
 	}, 30_000)
 
@@ -88,7 +86,7 @@ describe('EChartsPlugin', () => {
 		await using host = await createTestHost()
 
 		await startEChartsFixture(host, { config: { maxThemeNodes: 2 } })
-		const echarts = host.require(EChartsTestConsumer.nodeAddress()).echarts
+		const echarts = host.require(EChartsTestConsumer).echarts
 		expect(() =>
 			echarts.registerTheme({ name: 'too-many-values', theme: { color: ['red'] } }),
 		).toThrow(expect.objectContaining({ code: 'theme_too_large' }))
@@ -113,8 +111,8 @@ describe('EChartsPlugin', () => {
 			config: { maxTotalThemes: 1 },
 			otherConsumer: true,
 		})
-		const first = host.require(EChartsTestConsumer.nodeAddress()).echarts
-		const second = host.require(EChartsOtherConsumer.nodeAddress()).echarts
+		const first = host.require(EChartsTestConsumer).echarts
+		const second = host.require(EChartsOtherConsumer).echarts
 		const registration = first.registerTheme({ name: 'first', theme: {} })
 
 		expect(() => second.registerTheme({ name: 'second', theme: {} })).toThrow(
@@ -132,8 +130,8 @@ describe('EChartsPlugin', () => {
 			config: { maxTotalThemes: 2, maxTotalThemeBytes: 20 },
 			otherConsumer: true,
 		})
-		const first = host.require(EChartsTestConsumer.nodeAddress()).echarts
-		const second = host.require(EChartsOtherConsumer.nodeAddress()).echarts
+		const first = host.require(EChartsTestConsumer).echarts
+		const second = host.require(EChartsOtherConsumer).echarts
 		const registration = first.registerTheme({
 			name: 'first',
 			theme: { a: '1234567890' },
@@ -142,7 +140,7 @@ describe('EChartsPlugin', () => {
 		expect(() => second.registerTheme({ name: 'second', theme: { a: '1234567890' } })).toThrow(
 			expect.objectContaining({ code: 'theme_limit_exceeded' }),
 		)
-		await host.stop(EChartsTestConsumer.nodeAddress())
+		await host.stop(EChartsTestConsumer)
 		expect(registration.active).toBe(false)
 		const replacement = second.registerTheme({
 			name: 'second',
@@ -155,8 +153,8 @@ describe('EChartsPlugin', () => {
 		await using host = await createTestHost()
 
 		await startEChartsFixture(host, { otherConsumer: true })
-		const capability = host.require(EChartsTestConsumer.nodeAddress()).echarts
-		const other = host.require(EChartsOtherConsumer.nodeAddress()).echarts
+		const capability = host.require(EChartsTestConsumer).echarts
+		const other = host.require(EChartsOtherConsumer).echarts
 		const registration = capability.registerTheme({
 			name: 'reporting',
 			theme: { color: ['#2563eb'], textStyle: { fontWeight: 500 } },
@@ -178,7 +176,7 @@ describe('EChartsPlugin', () => {
 			name: 'ephemeral',
 			theme: { color: ['#16a34a'] },
 		})
-		await host.stop(EChartsTestConsumer.nodeAddress())
+		await host.stop(EChartsTestConsumer)
 
 		expect(ephemeral.active).toBe(false)
 		expect(() => capability.themes).toThrow('Plugin owner stopped')
@@ -188,17 +186,12 @@ describe('EChartsPlugin', () => {
 	it('places the provider-owned Fonts selection Attachment', async () => {
 		await using host = await createTestHost({
 			workbench: true,
-			services: [elysia()],
 		})
 
-		await host.start([
-			FontsPlugin.nodeAddress(),
-			CanvasPlugin.nodeAddress(),
-			EChartsPlugin.nodeAddress(),
-		])
+		await host.start([FontsPlugin, CanvasPlugin, EChartsPlugin])
 
 		using selection = await host.workbench.open({
-			target: EChartsPlugin.nodeAddress(),
+			target: EChartsPlugin,
 			entry: EChartsWorkbench.fonts,
 			principal: { provider: 'test', subject: 'echarts-tests' },
 		})
@@ -208,7 +201,7 @@ describe('EChartsPlugin', () => {
 			federatedViewRef: { expose: './views/selection' },
 		})
 		expect(await selection.provider.snapshotDto()).toMatchObject({
-			defaultFont: host.require(EChartsPlugin.nodeAddress()).defaultFont,
+			defaultFont: host.require(EChartsPlugin).defaultFont,
 			families: expect.any(Array),
 		})
 	})

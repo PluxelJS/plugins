@@ -5,10 +5,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import {
 	BasePlugin,
+	definePluginRef,
 	Plugin,
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
 } from '@pluxel/core'
+import { defineHostService, installScopeService } from '@pluxel/host/application'
+import { readDatabaseHistory } from '@pluxel/rolldown/database'
 import {
 	allOfScopes,
 	createPermContext,
@@ -16,7 +19,7 @@ import {
 	Perm,
 	permissions as installPermissions,
 } from '@pluxel/services/permissions'
-import { sqlite, Sqlite, type SqliteDriver } from '@pluxel/services/sqlite'
+import { sqlite, Sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { migrateD1 } from '@pluxel/services/sqlite/d1/migrate'
 import { libsql } from '@pluxel/services/sqlite/libsql'
@@ -40,8 +43,12 @@ import { CatalogFixture } from './catalog-fixture.ts'
 
 @Plugin()
 class DatabaseProbe extends BasePlugin {
+	handle() {
+		return this.ctx.service(Sqlite).use(PermissionsDatabase)
+	}
+
 	async open(beforeBatch?: (call: number) => Promise<void>) {
-		const handle = await this.ctx.service(Sqlite).use(PermissionsDatabase)
+		const handle = await this.handle()
 		let calls = 0
 		const store = new PolicyStore(
 			beforeBatch
@@ -90,7 +97,9 @@ class D1Consumer extends BasePlugin {
 	}
 }
 
-const d1Perms = definePluginPermissions(D1Consumer, {
+const D1ConsumerRef = definePluginRef<D1Consumer>()
+
+const d1Perms = definePluginPermissions(D1ConsumerRef, {
 	scopes: {
 		scope: { type: String },
 		domain: { type: BigInt },
@@ -224,18 +233,17 @@ it('boots the initial migration with base-role checks and confirms SQLite query 
 
 it('reuses the default SQLite owner and preserves legacy row identities across Host restarts', async () => {
 	await using directory = await createDiskFixture({})
-	const node = PermissionsPlugin.nodeAddress()
 	const services = () => [sqlite(libsql({ directory: directory.path })), installPermissions()]
 	{
 		await using host = await createTestHost({ services: services() })
-		await host.start(node)
+		await host.start(PermissionsPlugin)
 	}
 	const files = await readdir(directory.path)
 	const databaseFiles = files.filter((path) => path.endsWith('.sqlite'))
 	expect(databaseFiles).toHaveLength(1)
 	{
 		using db = new DatabaseSync(join(directory.path, databaseFiles[0]!))
-		const definition = formatPluginDefinitionReference(D1Consumer.address())
+		const definition = formatPluginDefinitionReference(D1Consumer.definitionAddress())
 		db.exec(`
 			update policy_state set revision = 19 where id = 1;
 			insert into permission_roles(role_id, name, rank) values (41, 'Legacy', 5);
@@ -269,13 +277,16 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 	}
 	{
 		await using host = await createTestHost({ services: services() })
-		const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+		const [permissions, consumer] = await host.start([PermissionsPlugin, D1Consumer])
 		expect(permissions.getStatus()).toMatchObject({ policyRevision: 19, enforce: true })
 		expect(await consumer.can('legacy:42', 'legacy-project')).toBe(true)
 		expect(await consumer.can('legacy:42', 'other-project')).toBe(false)
 		const { items } = await permissions.listGrants()
 		expect(items.map(({ grantId, selector }) => [grantId, selector])).toEqual([
-			[701, [{ definition: D1Consumer.address(), key: 'scope', values: ['legacy-project'] }]],
+			[
+				701,
+				[{ definition: D1Consumer.definitionAddress(), key: 'scope', values: ['legacy-project'] }],
+			],
 			[702, [{ key: 'offline.domain', values: ['old'] }]],
 		])
 		const membership = await permissions.listSubjectRoles({ subjectKey: 'legacy:42' })
@@ -283,7 +294,9 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 		expect(
 			await permissions.explain(d1Perms.actions['example.read'], {
 				subjectKey: 'legacy:42',
-				scopes: [{ definition: D1Consumer.address(), key: 'scope', value: 'legacy-project' }],
+				scopes: [
+					{ definition: D1Consumer.definitionAddress(), key: 'scope', value: 'legacy-project' },
+				],
 			}),
 		).toMatchObject({
 			allowed: true,
@@ -323,28 +336,43 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 
 it('keeps the current SQLite writer after a duplicate official provider cannot reserve the slot', async () => {
 	await using directory = await createDiskFixture({})
-	const node = PermissionsPlugin.nodeAddress()
-	const currentOwner = formatPluginNodeReference(node)
-	const duplicate = DuplicatePermissions.nodeAddress()
-	const duplicateOwner = formatPluginNodeReference(duplicate)
+	await using backingHost = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path }))],
+	})
+	const probe = await backingHost.start(DatabaseProbe)
+	const sharedHandle = await probe.handle()
+	const currentOwner = formatPluginNodeReference(PermissionsPlugin.nodeAddress())
+	const duplicateOwner = formatPluginNodeReference(DuplicatePermissions.nodeAddress())
 	const routed: string[] = []
-	const open = libsql({ directory: directory.path })
-	const sameStore: SqliteDriver = (owner, database, artifact) => {
-		routed.push(owner)
-		return open(currentOwner, database, artifact)
-	}
-	await using host = await createTestHost({ services: [sqlite(sameStore), installPermissions()] })
-	const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+	const sharedSqlite = defineHostService({
+		name: 'Sqlite',
+		provides: [
+			installScopeService(Sqlite, {
+				create(owner) {
+					const ownerRef = formatPluginNodeReference(owner.pluginInfo!.nodeAddress)
+					return Object.freeze({
+						async use<Definition extends Sqlite.Definition>(definition: Definition) {
+							expect(definition).toBe(PermissionsDatabase)
+							routed.push(ownerRef)
+							return sharedHandle as unknown as Sqlite.Handle<Definition>
+						},
+					})
+				},
+			}),
+		],
+	})
+	await using host = await createTestHost({ services: [sharedSqlite, installPermissions()] })
+	const [permissions, consumer] = await host.start([PermissionsPlugin, D1Consumer])
 	const grant = {
 		owner: { kind: 'subject', subjectKey: 'existing:writer' },
-		target: { definition: D1Consumer.address(), pattern: 'example.read' },
+		target: { definition: D1Consumer.definitionAddress(), pattern: 'example.read' },
 		effect: 'allow',
 	} as const
 	const initial = await permissions.setGrant({ ...grant, expectedRevision: 0 })
 	expect(initial.isOk() && initial.value.policyRevision).toBe(1)
 	expect(await consumer.can('existing:writer', 'any')).toBe(true)
 	using activation = vi.spyOn(PolicyStore.prototype, 'activate')
-	const failed = await host.commitExpectFail((change) => change.start(duplicate))
+	const failed = await host.commitExpectFail((change) => change.start(DuplicatePermissions))
 	expect(failed.lifecycleReport.issues).toContainEqual(
 		expect.objectContaining({ kind: 'start_failed' }),
 	)
@@ -360,8 +388,11 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 	await using legacy = await createDiskFixture({})
 	const node = PermissionsPlugin.nodeAddress()
 	const defaultOwner = formatPluginNodeReference(node)
-	const library = libsql({ directory: legacy.path })
-	const diskFile = (owner: string, lineage: string) =>
+	const { lineage } = await readDatabaseHistory(
+		fileURLToPath(new URL('../drizzle', import.meta.url)),
+		'sqlite',
+	)
+	const diskFile = (owner: string) =>
 		createHash('sha256')
 			.update(JSON.stringify([owner, lineage]))
 			.digest('hex') + '.sqlite'
@@ -372,37 +403,30 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 			forkId,
 		})
 		const effect = forkId === 'east' ? 'allow' : 'deny'
-		let lineage!: string
-		const legacyOwner: SqliteDriver = (owner, database, artifact) => {
-			expect(owner).toBe(defaultOwner)
-			lineage = artifact.lineage
-			return library(oldOwner, database, artifact)
-		}
+		await using seed = await createDiskFixture({})
 		{
 			await using host = await createTestHost({
-				services: [sqlite(legacyOwner), installPermissions()],
+				services: [sqlite(libsql({ directory: seed.path })), installPermissions()],
 			})
-			const [permissions] = await host.start([node, D1Consumer.nodeAddress()])
+			const [permissions] = await host.start([PermissionsPlugin, D1Consumer])
 			const grant = await permissions.setGrant({
 				owner: { kind: 'role', roleId: BASE_ROLE_ID },
-				target: { definition: D1Consumer.address(), pattern: 'example.read' },
+				target: { definition: D1Consumer.definitionAddress(), pattern: 'example.read' },
 				effect,
 				expectedRevision: 0,
 			})
 			expect(grant.isOk() && grant.value.policyRevision).toBe(1)
 		}
+		await copyFile(join(seed.path, diskFile(defaultOwner)), join(legacy.path, diskFile(oldOwner)))
 		await using target = await createDiskFixture({})
-		await copyFile(
-			join(legacy.path, diskFile(oldOwner, lineage)),
-			join(target.path, diskFile(defaultOwner, lineage)),
-		)
+		await copyFile(join(legacy.path, diskFile(oldOwner)), join(target.path, diskFile(defaultOwner)))
 		await using host = await createTestHost({
 			services: [sqlite(libsql({ directory: target.path })), installPermissions()],
 		})
-		const permissions = await host.start(node, {
+		const permissions = await host.start(PermissionsPlugin, {
 			initialConfig: { superSubjects: [`legacy:${forkId}`] },
 		})
-		const consumer = await host.start(D1Consumer.nodeAddress())
+		const consumer = await host.start(D1Consumer)
 		expect(permissions.getStatus().policyRevision).toBe(1)
 		expect(await permissions.listGrants()).toMatchObject({
 			items: [{ grantId: 1, effect, selector: [] }],
@@ -428,7 +452,7 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 	await using secondHost = await createTestHost({ services: [install()] })
 	const reached = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
-	const probe = await firstHost.start(DatabaseProbe.nodeAddress())
+	const probe = await firstHost.start(DatabaseProbe)
 	const first = await probe.open(async (batch) => {
 		if (batch === 3) {
 			reached.resolve()
@@ -459,7 +483,7 @@ it('fences a delayed batch at the same revision after a new Host activates', asy
 	const pending = first.applyChanges(batch, 0)
 	try {
 		await reached.promise
-		const replacement = await secondHost.start(DatabaseProbe.nodeAddress())
+		const replacement = await secondHost.start(DatabaseProbe)
 		const second = await replacement.open()
 		expect(await second.listGrants({ owner, after: 0, limit: 25 })).toEqual({
 			revision: 0,
@@ -503,22 +527,23 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 	})
 	try {
 		const binding = await runtime.getD1Database('DB')
-		const node = PermissionsPlugin.nodeAddress()
-		const owner = formatPluginNodeReference(node)
 		await migrateD1(binding, {
-			owner,
+			owner: PermissionsPlugin,
 			migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
 		})
 		let now = Date.now()
 		using _mockClock = vi.spyOn(Date, 'now').mockImplementation(() => now)
 		await using host = await createTestHost({
-			services: [sqlite(d1({ [owner]: binding })), installPermissions()],
+			services: [
+				sqlite(d1([{ owner: PermissionsPlugin, database: binding }])),
+				installPermissions(),
+			],
 		})
-		const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+		const [permissions, consumer] = await host.start([PermissionsPlugin, D1Consumer])
 		const initial = await permissions.createRole({ name: 'Editor', rank: 7, expectedRevision: 0 })
 		if (initial.isErr()) throw new Error(initial.error.message)
 		const roleId = initial.value.roleId
-		const definition = D1Consumer.address()
+		const definition = D1Consumer.definitionAddress()
 		const { project, domain } = consumer
 		const expiry = Date.now() + 60_000
 		const result = await permissions.applyChanges({
@@ -808,13 +833,12 @@ it('publishes a role replacement only after commit and restores the same graph o
 	await using host = await createTestHost({
 		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const node = PermissionsPlugin.nodeAddress()
 	const child = { kind: 'new-role', ref: 'child' } as const
 	const oldParent = { kind: 'new-role', ref: 'old' } as const
 	const newParent = { kind: 'new-role', ref: 'next' } as const
-	const target = { definition: D1Consumer.address(), pattern: 'example.read' }
+	const target = { definition: D1Consumer.definitionAddress(), pattern: 'example.read' }
 	const subjectKey = 'member:reader'
-	const [permissions, consumer] = await host.start([node, D1Consumer.nodeAddress()])
+	const [permissions, consumer] = await host.start([PermissionsPlugin, D1Consumer])
 	const seed = await permissions.applyChanges({
 		expectedRevision: 0,
 		changes: [
@@ -880,8 +904,8 @@ it('publishes a role replacement only after commit and restores the same graph o
 	})
 	expect(unchanged.isOk() && unchanged.value.policyRevision).toBe(2)
 
-	await host.stop(node)
-	const restored = await host.start(node)
+	await host.stop(PermissionsPlugin)
+	const restored = await host.start(PermissionsPlugin)
 	expect(await restored.listRoles()).toEqual(after)
 	expect(await consumer.can(subjectKey, 'alpha')).toBe(false)
 	const next = await restored.createRole({ name: 'Next ID', expectedRevision: 2 })
@@ -893,7 +917,7 @@ it('rejects a deep forward-reference cycle as an atomic policy error', async () 
 	await using host = await createTestHost({
 		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress())
+	const permissions = await host.start(PermissionsPlugin)
 	// A long prefix leads into a two-node cycle. No transitive lists need to be materialized.
 	const count = 10_000
 	const result = await permissions.applyChanges({
@@ -917,11 +941,10 @@ it('rejects a deep forward-reference cycle as an atomic policy error', async () 
 
 it('rejects a persisted inheritance cycle when loading the policy', async () => {
 	await using directory = await createDiskFixture({})
-	const node = PermissionsPlugin.nodeAddress()
 	const services = () => [sqlite(libsql({ directory: directory.path })), installPermissions()]
 	{
 		await using host = await createTestHost({ services: services() })
-		await host.start(node)
+		await host.start(PermissionsPlugin)
 	}
 	const files = await readdir(directory.path)
 	const database = files.find((path) => path.endsWith('.sqlite'))!
@@ -934,7 +957,7 @@ it('rejects a persisted inheritance cycle when loading the policy', async () => 
 		`)
 	}
 	await using host = await createTestHost({ services: services() })
-	const failed = await host.commitExpectFail((change) => change.start(node))
+	const failed = await host.commitExpectFail((change) => change.start(PermissionsPlugin))
 	expect(failed.lifecycleReport.issues).toContainEqual(
 		expect.objectContaining({
 			kind: 'start_failed',
@@ -948,11 +971,8 @@ it('rejects DAG cycles, base-role inheritance, duplicate refs, and update key co
 	await using host = await createTestHost({
 		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const [permissions, consumer] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		D1Consumer.nodeAddress(),
-	])
-	const definition = D1Consumer.address()
+	const [permissions, consumer] = await host.start([PermissionsPlugin, D1Consumer])
+	const definition = D1Consumer.definitionAddress()
 
 	// Create A -> B -> C chain atomically.
 	const initial = await permissions.applyChanges({

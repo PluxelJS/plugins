@@ -97,7 +97,7 @@ export function ReadmeCode({
 				lang,
 				themes,
 				tokenizeMaxLineLength: 4000,
-				tokenizeTimeLimit: 35,
+				tokenizeTimeLimit: 250,
 			})
 			setHighlight({ code, grammar, nodes: renderTokens(code, lines) })
 		}

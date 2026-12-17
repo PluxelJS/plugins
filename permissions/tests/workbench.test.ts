@@ -1,5 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
-import { elysia } from '@pluxel/services/elysia'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import {
 	createPermContext,
 	definePluginPermissions,
@@ -45,7 +44,9 @@ class WorkbenchReports extends BasePlugin {
 	}
 }
 
-const workbenchReportPerms = definePluginPermissions(WorkbenchReports, {
+const WorkbenchReportsRef = definePluginRef<WorkbenchReports>()
+
+const workbenchReportPerms = definePluginPermissions(WorkbenchReportsRef, {
 	scopes: {
 		'discord.guild': { type: BigInt },
 		'discord.channel': { type: Number },
@@ -75,7 +76,9 @@ class AlphaRoomPlugin extends BasePlugin {
 	}
 }
 
-const alphaRoomPerms = definePluginPermissions(AlphaRoomPlugin, {
+const AlphaRoomPluginRef = definePluginRef<AlphaRoomPlugin>()
+
+const alphaRoomPerms = definePluginPermissions(AlphaRoomPluginRef, {
 	scopes: { room: { type: String, label: 'Alpha Room' } },
 	actions: {
 		'room.enter': {
@@ -94,7 +97,9 @@ class BetaRoomPlugin extends BasePlugin {
 	}
 }
 
-const betaRoomPerms = definePluginPermissions(BetaRoomPlugin, {
+const BetaRoomPluginRef = definePluginRef<BetaRoomPlugin>()
+
+const betaRoomPerms = definePluginPermissions(BetaRoomPluginRef, {
 	scopes: { room: { type: String, label: 'Beta Room' } },
 	actions: {
 		'room.enter': {
@@ -167,7 +172,9 @@ class BulkCatalogPlugin extends BasePlugin {
 	}
 }
 
-const bulkPerms = definePluginPermissions(BulkCatalogPlugin, {
+const BulkCatalogPluginRef = definePluginRef<BulkCatalogPlugin>()
+
+const bulkPerms = definePluginPermissions(BulkCatalogPluginRef, {
 	actions: Object.fromEntries(
 		Array.from({ length: 65 }, (_, i) => [
 			`bulk.act${String(i).padStart(2, '0')}`,
@@ -181,7 +188,7 @@ const bulkPerms = definePluginPermissions(BulkCatalogPlugin, {
 
 function openPermissions(host: TestHost<true>, principal: WorkbenchPrincipal = writer) {
 	return host.workbench.open({
-		target: PermissionsPlugin.nodeAddress(),
+		target: PermissionsPlugin,
 		entry: PermissionsWorkbench.manager,
 		principal,
 		location: '/permissions',
@@ -198,7 +205,7 @@ it('shares exact principal checks with other plugins without loading a Workbench
 	await using host = await createTestHost({
 		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { workbench: { readers: [reader, writer], writers: [writer] } },
 	})
 	expect(permissions.workbenchAccess(writer)).toBe('write')
@@ -211,20 +218,20 @@ it('searches authenticated candidates and applies their canonical subject and re
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { enforce: true, workbench: whitelist },
 	})
-	await host.start(WorkbenchReports.nodeAddress())
-	await host.start(WorkbenchCandidateSource.nodeAddress())
+	await host.start(WorkbenchReports)
+	await host.start(WorkbenchCandidateSource)
 	using reading = await openPermissions(host, reader)
 	using editing = await openPermissions(host)
 	await expect(openPermissions(host, { provider: 'auth', subject: 'other' })).rejects.toThrow(
 		/permission|access|denied|forbidden|session|unauthorized|workbench/i,
 	)
 	expect(await reading.api.accessDto()).toEqual({ writable: false, candidates: true })
-	const address = { definition: WorkbenchReports.nodeAddress().definition, action: 'report.export' }
+	const address = { definition: WorkbenchReports.definitionAddress(), action: 'report.export' }
 	const search = { kind: 'subject', query: ' Alice ', limit: 10, action: address } as const
 	await expect(reading.api.searchCandidatesDto({ ...search, limit: 41 })).rejects.toThrow(/limit/)
 	const found = await reading.api.searchCandidatesDto(search)
@@ -308,7 +315,7 @@ it('searches authenticated candidates and applies their canonical subject and re
 			scopes: [{ ...dimension, value: '88' }],
 		}),
 	).resolves.toMatchObject({ allowed: false })
-	await host.stop(WorkbenchCandidateSource.nodeAddress())
+	await host.stop(WorkbenchCandidateSource)
 	await expect(reading.api.searchCandidatesDto(search)).resolves.toEqual({ items: [] })
 })
 
@@ -316,12 +323,12 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { workbench: whitelist },
 	})
-	const reports = await host.start(WorkbenchReports.nodeAddress())
+	const reports = await host.start(WorkbenchReports)
 	using reading = await openPermissions(host, reader)
 	using editing = await openPermissions(host)
 
@@ -329,23 +336,23 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	const read = reading.api
 	expect(await api.accessDto()).toEqual({ writable: true })
 	expect(await read.accessDto()).toEqual({ writable: false })
-	const definition = WorkbenchReports.address()
+	const definition = WorkbenchReports.definitionAddress()
 	const overview = await read.workspaceOverviewDto()
 	expect(overview.scopes).toEqual([
 		{
-			scopeId: formatPermissionScopeId(definition, 'discord.channel'),
+			scopeId: formatPermissionScopeId({ definition, key: 'discord.channel' }),
 			definition,
 			key: 'discord.channel',
 			codec: 'integerId',
 		},
 		{
-			scopeId: formatPermissionScopeId(definition, 'discord.guild'),
+			scopeId: formatPermissionScopeId({ definition, key: 'discord.guild' }),
 			definition,
 			key: 'discord.guild',
 			codec: 'bigintId',
 		},
 		{
-			scopeId: formatPermissionScopeId(definition, 'scope'),
+			scopeId: formatPermissionScopeId({ definition, key: 'scope' }),
 			definition,
 			key: 'scope',
 			codec: 'stringId',
@@ -508,9 +515,9 @@ it('keeps local administration usable when Workbench denies every principal', as
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { workbench: {} },
 	})
 	expect(permissions.workbenchAccess(writer)).toBe('none')
@@ -522,17 +529,17 @@ it('shows actual preview access separately from a temporary policy denial over W
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { enforce: false, workbench: whitelist },
 	})
-	const reports = await host.start(WorkbenchReports.nodeAddress())
+	const reports = await host.start(WorkbenchReports)
 	using reading = await openPermissions(host, reader)
 	using editing = await openPermissions(host)
 	const { action, definition, subjectKey } = {
 		action: 'report.export',
-		definition: WorkbenchReports.address(),
+		definition: WorkbenchReports.definitionAddress(),
 		subjectKey: 'member:preview',
 	}
 	const firstExpiry = Date.now() + 30_000
@@ -593,15 +600,15 @@ it('publishes one policy revision per edit and explains inherited grants until t
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	await host.start(PermissionsPlugin.nodeAddress(), {
+	await host.start(PermissionsPlugin, {
 		initialConfig: { workbench: whitelist, superSubjects: ['member:root'] },
 	})
-	await host.start(WorkbenchReports.nodeAddress())
+	await host.start(WorkbenchReports)
 	using reading = await openPermissions(host, reader)
 	using editing = await openPermissions(host)
-	const definition = WorkbenchReports.address()
+	const definition = WorkbenchReports.definitionAddress()
 
 	const created = saved(
 		await editing.api.applyChangesDto({
@@ -717,12 +724,12 @@ it('supports optional limit (1..500) on listActions with cursor safety and defau
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { enforce: true, workbench: whitelist },
 	})
-	await host.start(BulkCatalogPlugin.nodeAddress())
+	await host.start(BulkCatalogPlugin)
 
 	// Default limit remains 50
 	const defaultPage1 = await permissions.listActions()
@@ -757,22 +764,24 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	await host.start(PermissionsPlugin.nodeAddress(), {
+	await host.start(PermissionsPlugin, {
 		initialConfig: { enforce: true, workbench: whitelist },
 	})
-	await host.start([
-		AlphaRoomPlugin.nodeAddress(),
-		BetaRoomPlugin.nodeAddress(),
-		WorkbenchCandidateSource.nodeAddress(),
-	])
+	await host.start([AlphaRoomPlugin, BetaRoomPlugin, WorkbenchCandidateSource])
 	using editing = await openPermissions(host)
 	const api = editing.api
 
 	// The canonical scope IDs distinguish the two plugins' local room keys.
-	const alphaScopeId = formatPermissionScopeId(AlphaRoomPlugin.address(), 'room')
-	const betaScopeId = formatPermissionScopeId(BetaRoomPlugin.address(), 'room')
+	const alphaScopeId = formatPermissionScopeId({
+		definition: AlphaRoomPlugin.definitionAddress(),
+		key: 'room',
+	})
+	const betaScopeId = formatPermissionScopeId({
+		definition: BetaRoomPlugin.definitionAddress(),
+		key: 'room',
+	})
 	const alphaById = await api.searchCandidatesDto({
 		kind: 'scope',
 		scopeId: alphaScopeId,
@@ -810,16 +819,20 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: 'user:1' },
-					target: { definition: AlphaRoomPlugin.address(), pattern: 'room.enter' },
+					target: { definition: AlphaRoomPlugin.definitionAddress(), pattern: 'room.enter' },
 					effect: 'allow',
-					selector: [{ definition: AlphaRoomPlugin.address(), key: 'room', values: ['a-1'] }],
+					selector: [
+						{ definition: AlphaRoomPlugin.definitionAddress(), key: 'room', values: ['a-1'] },
+					],
 				},
 				{
 					kind: 'set-grant',
 					owner: { kind: 'subject', subjectKey: 'user:1' },
-					target: { definition: BetaRoomPlugin.address(), pattern: 'room.enter' },
+					target: { definition: BetaRoomPlugin.definitionAddress(), pattern: 'room.enter' },
 					effect: 'allow',
-					selector: [{ definition: BetaRoomPlugin.address(), key: 'room', values: ['a-1'] }],
+					selector: [
+						{ definition: BetaRoomPlugin.definitionAddress(), key: 'room', values: ['a-1'] },
+					],
 				},
 			],
 		}),
@@ -833,11 +846,11 @@ it('separates candidates and scope RPC operations for two plugins sharing the sa
 	expect(betaScopeRows.items).toHaveLength(1)
 	expect(alphaScopeRows.items[0]).toMatchObject({
 		kind: 'grant',
-		grant: { definition: AlphaRoomPlugin.address() },
+		grant: { definition: AlphaRoomPlugin.definitionAddress() },
 	})
 	expect(betaScopeRows.items[0]).toMatchObject({
 		kind: 'grant',
-		grant: { definition: BetaRoomPlugin.address() },
+		grant: { definition: BetaRoomPlugin.definitionAddress() },
 	})
 
 	saved(
@@ -857,13 +870,9 @@ it('routes candidate queries only to matching handlers and supports Disposable c
 	await using directory = await createDiskFixture({})
 	await using host = await createTestHost({
 		workbench: true,
-		services: [elysia(), sqlite(libsql({ directory: directory.path })), installPermissions()],
+		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
-	const [permissions] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		AlphaRoomPlugin.nodeAddress(),
-		BetaRoomPlugin.nodeAddress(),
-	])
+	const [permissions] = await host.start([PermissionsPlugin, AlphaRoomPlugin, BetaRoomPlugin])
 	const calls: string[] = []
 	{
 		using _handle = permissions.registerCandidates({

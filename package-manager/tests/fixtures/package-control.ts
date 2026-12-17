@@ -23,6 +23,7 @@ export async function packageControlFiles(
 		exportName: definition.exportName,
 		module: 'index.mjs',
 		source: 'src/index.ts',
+		forkable: dependencies[definition.exportName]?.forkable ?? false,
 		contracts,
 	}))
 	const rows = addresses.flatMap((definition) => {
@@ -36,9 +37,9 @@ export async function packageControlFiles(
 		}),
 		'index.d.mts': declaration,
 		'index.mjs': renderPluginDescriptors(
-			definitions.map(({ definition, exportName }) => ({
+			definitions.map(({ definition, exportName, forkable }) => ({
 				exportName,
-				descriptor: { format: 2, definition, contracts },
+				descriptor: { format: 3, definition, forkable, contracts },
 			})),
 		),
 	}

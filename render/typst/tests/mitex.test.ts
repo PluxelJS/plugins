@@ -104,7 +104,7 @@ it('renders the same LaTeX and cross-file references in WASM using only explicit
 		return new Response(await readFile(path))
 	})
 	await using host = await createTestHost()
-	const typst = await host.start(TypstPlugin.nodeAddress(), {
+	const typst = await host.start(TypstPlugin, {
 		initialConfig: {
 			compilerWasmUrl: 'https://example.test/compiler.wasm',
 			rendererWasmUrl: 'https://example.test/renderer.wasm',

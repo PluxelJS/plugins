@@ -66,8 +66,8 @@ function membership(
 function fixture() {
 	const publication = { revision: 0 }
 	const source = new CatalogFixture()
-	source.addScope(fixtureScope('guild', Number))
-	source.addScope(fixtureScope('channel', BigInt))
+	source.addScope(fixtureScope({ key: 'guild', type: Number }))
+	source.addScope(fixtureScope({ key: 'channel', type: BigInt }))
 	const descriptors = Array.from({ length: 101 }, (_, index) => {
 		const name = index < 97 ? `p.deep.a${index}` : `q.a${index}`
 		const descriptor = source.addAction(report, name, index % 4 === 0 ? 'allow' : 'deny')
@@ -194,10 +194,9 @@ function bind(
 ) {
 	const { catalog } = f
 	const scopes = catalog.scopes
-	const request = scopes.contextFromDto(
-		'account',
-		Object.entries(context).map(([key, value]) => ({ key, value })),
-	)
+	const request = scopes.contextFromDto('account', {
+		scopes: Object.entries(context).map(([key, value]) => ({ key, value })),
+	})
 	const values = scopes.contextValues(request)
 	const now = clock()
 	const subject = compileOwner(facts.direct, facts.members, catalog, now, roleAncestors)
@@ -275,7 +274,7 @@ it('hashes canonical UTF-8 selectors with synchronous SHA-256', () => {
 it('validates native and wire context inputs and rejects hidden fields at the provider boundary', () => {
 	const { catalog } = fixture()
 	const { scopes } = catalog
-	const context = scopes.contextFromDto('account', [{ key: 'guild', value: '7' }])
+	const context = scopes.contextFromDto('account', { scopes: [{ key: 'guild', value: '7' }] })
 	expect(subjectContextKeys(scopes, context).subjectKey).toBe('account')
 	const request = { subjectKey: 'account', scopes: [{ key: 'guild', value: '7' }] }
 	expect(subjectContextKeys(scopes, request).subjectKey).toBe('account')
@@ -289,10 +288,12 @@ it('merges overlapping memberships by latest expiry when many roles match', () =
 	const { catalog } = fixture()
 	const { scopes } = catalog
 	const context = scopes.contextValues(
-		scopes.contextFromDto('account', [
-			{ key: 'guild', value: '1' },
-			{ key: 'channel', value: '1' },
-		]),
+		scopes.contextFromDto('account', {
+			scopes: [
+				{ key: 'guild', value: '1' },
+				{ key: 'channel', value: '1' },
+			],
+		}),
 	)
 	const bindings = Array.from({ length: 12 }, (_, index) => membership(index + 2, G1, 100))
 	bindings.push(membership(2, C1, 200), membership(3, C1, 90), membership(5))
@@ -310,8 +311,9 @@ it('merges overlapping memberships by latest expiry when many roles match', () =
 
 it('checks the remaining dimensions of a guarded bucket at high scope ordinals', () => {
 	const { catalog, source, actions } = fixture()
-	for (let index = 0; index < 128; index++) source.addScope(fixtureScope(`extra-${index}`, Number))
-	source.addScope(fixtureScope('zone', Number))
+	for (let index = 0; index < 128; index++)
+		source.addScope(fixtureScope({ key: `extra-${index}`, type: Number }))
+	source.addScope(fixtureScope({ key: 'zone', type: Number }))
 	source.publish()
 	const { scopes } = catalog
 	const action = actions[0]!
@@ -328,10 +330,12 @@ it('checks the remaining dimensions of a guarded bucket at high scope ordinals',
 	)
 	const effectOf = (value: number, selected: ActionSlot, now = 90) => {
 		const context = scopes.contextValues(
-			scopes.contextFromDto('account', [
-				{ key: 'guild', value: '1' },
-				{ key: 'zone', value: String(value) },
-			]),
+			scopes.contextFromDto('account', {
+				scopes: [
+					{ key: 'guild', value: '1' },
+					{ key: 'zone', value: String(value) },
+				],
+			}),
 		)
 		return ownerEffect(compiled, context, now, selected.word, selected.bit)
 	}
@@ -361,10 +365,10 @@ it('keeps plugin-owned scopes with the same local key isolated in compiled selec
 		100,
 	)
 	const reportCtx = scopes.contextValues(
-		scopes.contextFromDto('account', [{ definition: report, key: 'room', value: '1' }]),
+		scopes.contextFromDto('account', { scopes: [{ definition: report, key: 'room', value: '1' }] }),
 	)
 	const musicCtx = scopes.contextValues(
-		scopes.contextFromDto('account', [{ definition: music, key: 'room', value: '1' }]),
+		scopes.contextFromDto('account', { scopes: [{ definition: music, key: 'room', value: '1' }] }),
 	)
 	expect(ownerEffect(compiled, reportCtx, 100, action.word, action.bit)).toBe(1)
 	expect(ownerEffect(compiled, musicCtx, 100, action.word, action.bit)).toBe(-1)

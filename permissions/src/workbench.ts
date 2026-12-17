@@ -1,6 +1,7 @@
-import type { PluginDefinitionAddress } from '@pluxel/core'
+import { definePluginRef, type PluginDefinitionAddress } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import type { RpcTarget } from 'capnweb'
+import type { PermissionsPlugin } from './index.ts'
 import type {
 	PermissionCatalogAction,
 	PermissionActionQuery,
@@ -99,15 +100,21 @@ export interface PermissionsWorkbenchApi extends RpcTarget {
 	pruneExpiredDto(input?: { readonly expectedRevision?: number }): Promise<PermissionWriteDto>
 }
 
-export const PermissionsWorkbench = workbench.define(import.meta.url, {
-	manager: workbench.view<PermissionsWorkbenchApi>({
-		renderer: './ui/manager.tsx',
-		placement: {
-			kind: 'route',
-			path: '/permissions',
-			title: '权限',
-			icon: 'shield-lock',
-			navigation: { label: '权限' },
-		},
-	}),
+const PermissionsRef = definePluginRef<PermissionsPlugin>()
+
+export const PermissionsWorkbench = workbench.define({
+	owner: PermissionsRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		manager: workbench.view<PermissionsWorkbenchApi>({
+			renderer: './ui/manager.tsx',
+			placement: {
+				kind: 'route',
+				path: '/permissions',
+				title: '权限',
+				icon: 'shield-lock',
+				navigation: { label: '权限' },
+			},
+		}),
+	},
 })

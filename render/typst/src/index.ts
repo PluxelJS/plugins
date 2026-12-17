@@ -1,5 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { NodeModules, defineNodeModule } from '@pluxel/services/node'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
@@ -14,11 +13,11 @@ import type { TypstSvgOptions } from './svg.ts'
 import type { TypstSvgWorkerInput, TypstSvgWorkerOutput } from './svg-worker.ts'
 import { assertSourceBytes } from './resources.ts'
 
-const compilerModule = defineNodeModule(import.meta.url, './worker.ts')
-const svgTask = defineWorkerTask<TypstSvgWorkerInput, TypstSvgWorkerOutput>(
-	import.meta.url,
-	'./svg-worker.ts',
-)
+const compilerModule = defineNodeModule({ moduleUrl: import.meta.url, entry: './worker.ts' })
+const svgTask = defineWorkerTask<TypstSvgWorkerInput, TypstSvgWorkerOutput>({
+	moduleUrl: import.meta.url,
+	entry: './svg-worker.ts',
+})
 
 type CompilerArtifact = { url: URL; active: boolean }
 type Generation = {
@@ -31,8 +30,8 @@ type Generation = {
 
 @Plugin()
 export class TypstPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof TypstConfig
-	private readonly config = this.configs.use(TypstConfig)
+	static readonly [PLUXEL_SPEC] = { config: TypstConfig }
+	private readonly config = this.$use.config(TypstConfig)
 	private generation?: Generation
 
 	constructor(private readonly fonts: FontsPlugin) {

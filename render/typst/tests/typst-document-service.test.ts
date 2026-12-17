@@ -12,8 +12,8 @@ import type { DocumentSource, DocumentView } from './consumer/document-contract'
 
 it('retains real Typst files across leases and rejects a stale concurrent save', async () => {
 	await using host = await createTestHost({ services: [nodeModules()] })
-	await host.start(FontsPlugin.nodeAddress())
-	const typst = await host.start(TypstPlugin.nodeAddress())
+	await host.start(FontsPlugin)
+	const typst = await host.start(TypstPlugin)
 	const directory = await mkdtemp(join(tmpdir(), 'typst-chapter-store-'))
 	const options = {
 		typst,

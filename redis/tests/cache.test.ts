@@ -73,7 +73,7 @@ function literalPrefix(pattern: string): string {
 	return withoutWildcard.replaceAll(/\\(.)/g, '$1')
 }
 
-@Plugin(Redis)
+@Plugin({ provides: Redis })
 class FakeRedisPlugin extends Redis {
 	readonly fake = new FakeRedisClient()
 	readonly selectedIds: string[] = []
@@ -106,13 +106,13 @@ describe('@pluxel/plugin-redis cache backend', () => {
 			await using host = await createTestHost()
 
 			await host.commit((change) => {
-				change.start(FakeRedisPlugin.nodeAddress())
-				change.start(RedisCacheBackendPlugin.nodeAddress(), {
+				change.start(FakeRedisPlugin)
+				change.start(RedisCacheBackendPlugin, {
 					initialConfig: { connectionId: 'cache' },
 				})
 			})
-			const backend = host.require(RedisCacheBackendPlugin.nodeAddress())
-			const redis = host.require(FakeRedisPlugin.nodeAddress()).fake
+			const backend = host.require(RedisCacheBackendPlugin)
+			const redis = host.require(FakeRedisPlugin).fake
 			const value = {
 				big: 9_007_199_254_740_993n,
 				date: new Date('2026-07-18T00:00:00.000Z'),
@@ -133,9 +133,7 @@ describe('@pluxel/plugin-redis cache backend', () => {
 			await backend.set('forever', value, { ttlMs: 0 })
 			expect(redis.ttls.has('pluxel:cache:forever')).toBe(false)
 			expect(await backend.get<typeof value>('forever')).toEqual({ value, ttlMs: 0 })
-			expect(
-				host.require(FakeRedisPlugin.nodeAddress()).selectedIds.every((id) => id === 'cache'),
-			).toBe(true)
+			expect(host.require(FakeRedisPlugin).selectedIds.every((id) => id === 'cache')).toBe(true)
 		}
 	})
 
@@ -144,8 +142,8 @@ describe('@pluxel/plugin-redis cache backend', () => {
 			await using host = await createTestHost()
 
 			await host.commit((change) => {
-				change.start(FakeRedisPlugin.nodeAddress())
-				change.start(RedisCacheBackendPlugin.nodeAddress(), {
+				change.start(FakeRedisPlugin)
+				change.start(RedisCacheBackendPlugin, {
 					initialConfig: {
 						keyPrefix: 'pluxel[prod]:cache:',
 						scanCount: 3,
@@ -153,8 +151,8 @@ describe('@pluxel/plugin-redis cache backend', () => {
 					},
 				})
 			})
-			const backend = host.require(RedisCacheBackendPlugin.nodeAddress())
-			const redis = host.require(FakeRedisPlugin.nodeAddress()).fake
+			const backend = host.require(RedisCacheBackendPlugin)
+			const redis = host.require(FakeRedisPlugin).fake
 			for (const key of ['scope:a', 'scope:b', 'scope:c', 'scope:d', 'other:a']) {
 				redis.values.set(`pluxel[prod]:cache:${key}`, 'opaque')
 			}

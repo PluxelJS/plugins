@@ -1,5 +1,5 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { fromSecret, plugin } from '@pluxel/host'
+import { inlineSecret, plugin } from '@pluxel/host'
 import { createTestHost } from '@pluxel/test'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -54,8 +54,8 @@ beforeEach(() => {
 describe('S3Plugin remote backend', () => {
 	it('demonstrates object absence as a Result without swallowing IO or permission failures', async () => {
 		await using host = await createTestHost()
-		await host.start(S3Plugin.nodeAddress(), { initialConfig: remoteConfig({ type: 'anonymous' }) })
-		const documents = await host.start(DocumentsPlugin.nodeAddress())
+		await host.start(S3Plugin, { initialConfig: remoteConfig({ type: 'anonymous' }) })
+		const documents = await host.start(DocumentsPlugin)
 		const client = s3Mock.clients.at(-1)!
 		client.getObject.mockResolvedValueOnce('').mockResolvedValueOnce(null)
 		const empty = await documents.read('empty')
@@ -67,7 +67,7 @@ describe('S3Plugin remote backend', () => {
 		const denied = new Error('AccessDenied')
 		client.getObject.mockRejectedValueOnce(denied)
 		await expect(documents.read('private')).rejects.toBe(denied)
-		await host.stop(S3Plugin.nodeAddress())
+		await host.stop(S3Plugin)
 		await expect(documents.read('stopped')).rejects.toThrow(Error)
 	})
 
@@ -99,8 +99,8 @@ describe('S3Plugin remote backend', () => {
 							default: remoteBucket(
 								{
 									type: 'accessKey',
-									accessKeyId: fromSecret('access-id'),
-									secretAccessKey: fromSecret('secret-value'),
+									accessKeyId: inlineSecret('access-id'),
+									secretAccessKey: inlineSecret('secret-value'),
 								},
 								'https://bucket.s3.example.com',
 							),
@@ -109,15 +109,15 @@ describe('S3Plugin remote backend', () => {
 				}),
 			],
 		})
-		await host.start([S3Plugin.nodeAddress(), S3Consumer.nodeAddress()])
-		const handle = host.require(S3Consumer.nodeAddress()).s3.bucket()
+		await host.start([S3Plugin, S3Consumer])
+		const handle = host.require(S3Consumer).s3.bucket()
 		const previous = handle.client
 		expect(s3Mock.configs.at(-1)).toMatchObject({
 			accessKeyId: 'access-id',
 			secretAccessKey: 'secret-value',
 		})
 		await expect(
-			host.config.patch(S3Plugin.nodeAddress(), {
+			host.config.patch(S3Plugin, {
 				set: {
 					buckets: {
 						default: {
@@ -137,7 +137,7 @@ describe('S3Plugin remote backend', () => {
 			accessKeyId: 'rotated-id',
 			secretAccessKey: 'rotated-secret',
 		})
-		await host.config.patch(S3Plugin.nodeAddress(), {
+		await host.config.patch(S3Plugin, {
 			remove: [
 				['buckets', 'default', 'backend', 'credentials', 'accessKeyId'],
 				['buckets', 'default', 'backend', 'credentials', 'secretAccessKey'],
@@ -153,7 +153,7 @@ describe('S3Plugin remote backend', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start(S3Plugin.nodeAddress(), {
+			await host.start(S3Plugin, {
 				initialConfig: {
 					buckets: {
 						east: remoteBucket({ type: 'anonymous' }, 'https://east-bucket.s3.example.com'),
@@ -161,21 +161,21 @@ describe('S3Plugin remote backend', () => {
 					},
 				},
 			})
-			await host.start([S3ConsumerA.nodeAddress(), S3ConsumerB.nodeAddress()])
-			const eastCapability = host.require(S3ConsumerA.nodeAddress()).s3.bucket('east')
-			const westCapability = host.require(S3ConsumerB.nodeAddress()).s3.bucket('west')
+			await host.start([S3ConsumerA, S3ConsumerB])
+			const eastCapability = host.require(S3ConsumerA).s3.bucket('east')
+			const westCapability = host.require(S3ConsumerB).s3.bucket('west')
 			const eastClient = eastCapability.client
 			const westClient = westCapability.client
 			expect(eastClient).not.toBe(westClient)
-			expect(host.require(S3ConsumerA.nodeAddress()).s3.bucketIds()).toEqual(['east', 'west'])
-			expect(() => host.require(S3ConsumerA.nodeAddress()).s3.bucket('missing')).toThrowError(
+			expect(host.require(S3ConsumerA).s3.bucketIds()).toEqual(['east', 'west'])
+			expect(() => host.require(S3ConsumerA).s3.bucket('missing')).toThrowError(
 				expect.objectContaining({ code: 's3_bucket_not_found' }),
 			)
 			expect(s3Mock.configs.map((config) => config.endpoint).sort()).toEqual([
 				'https://east-bucket.s3.example.com',
 				'https://west-bucket.s3.example.com',
 			])
-			await host.stop(S3ConsumerA.nodeAddress())
+			await host.stop(S3ConsumerA)
 			expect(() => eastCapability.client).toThrow('Plugin owner stopped')
 			expect(westCapability.client).toBe(westClient)
 		}
@@ -183,7 +183,7 @@ describe('S3Plugin remote backend', () => {
 
 	it('isolates a bucket with missing credentials from a healthy bucket', async () => {
 		await using host = await createTestHost()
-		await host.start(S3Plugin.nodeAddress(), {
+		await host.start(S3Plugin, {
 			initialConfig: {
 				buckets: {
 					broken: remoteBucket({ type: 'accessKey' }, 'https://broken.example'),
@@ -191,7 +191,7 @@ describe('S3Plugin remote backend', () => {
 				},
 			},
 		})
-		const consumer = await host.start(S3Consumer.nodeAddress())
+		const consumer = await host.start(S3Consumer)
 		expect(consumer.s3.bucketIds()).toEqual(['broken', 'healthy'])
 		expect(() => consumer.s3.bucket('broken')).toThrow(expect.objectContaining({ code: 'error' }))
 		expect(consumer.s3.bucket('healthy').client).toBe(s3Mock.clients.at(-1))
@@ -211,11 +211,11 @@ describe('S3Plugin remote backend', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start(S3Plugin.nodeAddress(), {
+			await host.start(S3Plugin, {
 				initialConfig: remoteConfig({ type: 'anonymous' }),
 			})
-			await host.start(S3Consumer.nodeAddress())
-			const capability = host.require(S3Consumer.nodeAddress()).s3
+			await host.start(S3Consumer)
+			const capability = host.require(S3Consumer).s3
 			const client = s3Mock.clients.at(-1)!
 			const config = s3Mock.configs.at(-1)!
 			client.getObject.mockImplementation(() => config.fetch('https://bucket/key', {}))
@@ -223,7 +223,7 @@ describe('S3Plugin remote backend', () => {
 			const pending = bucket.client.getObject('key')
 			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
 
-			await host.stop(S3Plugin.nodeAddress())
+			await host.stop(S3Plugin)
 			await expect(pending).rejects.toBeInstanceOf(S3StoppedError)
 			expect(() => bucket.client).toThrow('Plugin owner stopped')
 		}
@@ -259,14 +259,10 @@ async function withRemoteS3(
 	{
 		await using host = await createTestHost()
 
-		await host.start(S3Plugin.nodeAddress(), {
+		await host.start(S3Plugin, {
 			initialConfig: remoteConfig({ type: 'anonymous' }),
 		})
-		await host.start(S3Consumer.nodeAddress())
-		await run(
-			host.require(S3Consumer.nodeAddress()).s3,
-			s3Mock.clients.at(-1)!,
-			s3Mock.configs.at(-1)!,
-		)
+		await host.start(S3Consumer)
+		await run(host.require(S3Consumer).s3, s3Mock.clients.at(-1)!, s3Mock.configs.at(-1)!)
 	}
 }

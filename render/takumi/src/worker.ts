@@ -56,7 +56,7 @@ async function content(input: RenderInput, options?: ContentOptions) {
 				: await fromJsx(input as Parameters<typeof fromJsx>[0], options?.jsx)
 	return {
 		node:
-			options?.emoji === 'from-font'
+			options?.emoji === false || options?.emoji === 'from-font'
 				? result.node
 				: extractEmojis(result.node, options?.emoji ?? 'twemoji'),
 		css: result.css,

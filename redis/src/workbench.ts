@@ -1,7 +1,11 @@
+import { definePluginRef } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { workbench } from '@pluxel/workbench'
+import type { RedisPlugin } from './client.ts'
 import { isRedisConnectionId } from './validation.ts'
+
+const RedisRef = definePluginRef<RedisPlugin>()
 
 const MAX_CONNECTIONS = 64
 
@@ -58,19 +62,23 @@ const RetryConnectionInput = v.pick(PingInput, ['connectionId'])
 
 export type RedisWorkbenchStatus = v.InferOutput<typeof RedisStatus>
 
-export const RedisWorkbench = workbench.define(import.meta.url, {
-	connections: workbench.content({
-		document: './workbench-guide.md',
-		slots: {
-			status: workbench.data(RedisStatus),
-			ping: workbench.action({ label: 'Send PING', input: PingInput }),
-			retry: workbench.action({ label: 'Retry connection', input: RetryConnectionInput }),
-		},
-		placement: {
-			kind: 'tab',
-			label: 'Connections',
-			icon: 'plug-connected',
-			order: 80,
-		},
-	}),
+export const RedisWorkbench = workbench.define({
+	owner: RedisRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		connections: workbench.content({
+			document: './workbench-guide.md',
+			slots: {
+				status: workbench.data(RedisStatus),
+				ping: workbench.action({ label: 'Send PING', input: PingInput }),
+				retry: workbench.action({ label: 'Retry connection', input: RetryConnectionInput }),
+			},
+			placement: {
+				kind: 'tab',
+				label: 'Connections',
+				icon: 'plug-connected',
+				order: 80,
+			},
+		}),
+	},
 })

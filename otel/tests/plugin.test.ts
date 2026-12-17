@@ -45,7 +45,7 @@ afterEach(() => vi.unstubAllEnvs())
 describe('OtelPlugin', () => {
 	it('starts OTLP tracing without Elysia when Prometheus is disabled', async () => {
 		await using host = await createTestHost({ services: [] })
-		const node = OtelPlugin.nodeAddress()
+		const node = OtelPlugin
 		const otel = await host.start(node, {
 			initialConfig: { otlp: ['traces'], prometheus: false },
 		})
@@ -60,13 +60,13 @@ describe('OtelPlugin', () => {
 			await using host = await createTestHost({
 				services: [elysia()],
 			})
-			await host.start(OtelPlugin.nodeAddress(), {
+			await host.start(OtelPlugin, {
 				catalog: [Consumer],
 				initialConfig: { otlp: [], prometheus: { path: '/metrics' } },
 			})
-			await host.start(Consumer.nodeAddress())
+			await host.start(Consumer)
 
-			const consumer = host.require(Consumer.nodeAddress())
+			const consumer = host.require(Consumer)
 			expect(consumer.meters[0]).toBe(consumer.meters[1])
 			consumer.record()
 

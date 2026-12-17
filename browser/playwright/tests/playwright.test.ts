@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { plugin, defineHostApplication, fromEnv, resolveHostApplication } from '@pluxel/host'
-import { createResolvedHost } from '@pluxel/host/internal'
+import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { createTestHost } from '@pluxel/test'
 import type {
 	Browser,
@@ -65,21 +65,21 @@ const nativeOptions: ConnectOptions = {
 }
 let nativeAcquire: (signal: AbortSignal) => Promise<Browser>
 
-@Plugin(Playwright)
+@Plugin({ provides: Playwright })
 class NativeConnector extends Playwright {
 	protected override async connect(signal: AbortSignal): Promise<Browser> {
 		return await nativeAcquire(signal)
 	}
 }
 
-@Plugin(Playwright, { startTimeoutMs: 25 })
+@Plugin({ provides: Playwright, startTimeoutMs: 25 })
 class SlowNativeConnector extends Playwright {
 	protected override async connect(signal: AbortSignal): Promise<Browser> {
 		return await nativeAcquire(signal)
 	}
 }
 
-@Plugin(Playwright)
+@Plugin({ provides: Playwright })
 class DisposedConnector extends Playwright {
 	protected override async connect(signal: AbortSignal): Promise<Browser> {
 		await this.ctx.effects.dispose()
@@ -101,16 +101,16 @@ const initialConfig = { endpoint: 'ws://127.0.0.1:9222' }
 
 it('accepts native connection options through an inherited provider without a placeholder endpoint', async () => {
 	await using host = await createTestHost()
-	await host.start(NativeConnector.nodeAddress())
-	const consumer = await host.start(Consumer.nodeAddress())
+	await host.start(NativeConnector)
+	const consumer = await host.start(Consumer)
 	const context = await consumer.open()
 	expect(sdk.nativeConnect).toHaveBeenCalledWith('wss://native.invalid/browser', nativeOptions)
 	expect(sdk.connect).not.toHaveBeenCalled()
 	expect(browser.newContext).toHaveBeenCalledWith({ locale: 'zh-CN' })
-	await host.stop(Consumer.nodeAddress())
+	await host.stop(Consumer)
 	expect(context.close).toHaveBeenCalledOnce()
 	expect(browser.close).not.toHaveBeenCalled()
-	await host.stop(NativeConnector.nodeAddress())
+	await host.stop(NativeConnector)
 	expect(browser.close).toHaveBeenCalledOnce()
 	expect(browser.defaultContext.close).not.toHaveBeenCalled()
 	expect(browser.listenerCount('disconnected')).toBe(0)
@@ -121,11 +121,9 @@ it('reports a custom connection failure without trying the default preset', asyn
 	nativeAcquire = async () => {
 		throw new Error('Custom native connection failed')
 	}
-	const report = await host.commitExpectFail((change) =>
-		change.start(NativeConnector.nodeAddress()),
-	)
+	const report = await host.commitExpectFail((change) => change.start(NativeConnector))
 	expect(JSON.stringify(report.lifecycleReport)).toContain('Custom native connection failed')
-	expect(host.isRunning(NativeConnector.nodeAddress())).toBe(false)
+	expect(host.isRunning(NativeConnector)).toBe(false)
 	expect(sdk.connect).not.toHaveBeenCalled()
 	expect(sdk.nativeConnect).not.toHaveBeenCalled()
 	expect(browser.close).not.toHaveBeenCalled()
@@ -139,15 +137,13 @@ it('releases its native connection after partial listener registration fails', a
 		add(event, listener)
 		throw failure
 	})
-	const report = await host.commitExpectFail((change) =>
-		change.start(NativeConnector.nodeAddress()),
-	)
+	const report = await host.commitExpectFail((change) => change.start(NativeConnector))
 	expect(report.lifecycleReport).toMatchObject({
 		issues: [{ error: { name: 'Error', message: failure.message } }],
 	})
 	expect(browser.close).toHaveBeenCalledOnce()
 	expect(browser.listenerCount('disconnected')).toBe(0)
-	expect(host.isRunning(NativeConnector.nodeAddress())).toBe(false)
+	expect(host.isRunning(NativeConnector)).toBe(false)
 })
 
 it('attempts every setup rollback and preserves listener registration and cleanup failures', async () => {
@@ -160,9 +156,7 @@ it('attempts every setup rollback and preserves listener registration and cleanu
 		throw new Error('Listener removal failed')
 	})
 	browser.close.mockRejectedValueOnce(new Error('Browser close failed'))
-	const report = await host.commitExpectFail((change) =>
-		change.start(NativeConnector.nodeAddress()),
-	)
+	const report = await host.commitExpectFail((change) => change.start(NativeConnector))
 	expect(report.lifecycleReport).toMatchObject({
 		issues: [{ error: { name: 'AggregateError', cause: failure.message } }],
 	})
@@ -172,35 +166,31 @@ it('attempts every setup rollback and preserves listener registration and cleanu
 	expect(message).toContain('Browser close failed')
 	expect(detach).toHaveBeenCalledOnce()
 	expect(browser.close).toHaveBeenCalledOnce()
-	expect(host.isRunning(NativeConnector.nodeAddress())).toBe(false)
+	expect(host.isRunning(NativeConnector)).toBe(false)
 })
 
 it('preserves effects registration failure if closing its acquired native connection also fails', async () => {
 	await using host = await createTestHost()
 	browser.close.mockRejectedValueOnce(new Error('Browser close failed'))
-	const report = await host.commitExpectFail((change) =>
-		change.start(DisposedConnector.nodeAddress()),
-	)
+	const report = await host.commitExpectFail((change) => change.start(DisposedConnector))
 	expect(report.lifecycleReport).toMatchObject({
 		issues: [{ error: { name: 'AggregateError', cause: 'Effects service is disposed' } }],
 	})
 	expect(report.lifecycleReport.issues[0]?.message).toContain('Browser close failed')
 	expect(browser.close).toHaveBeenCalledOnce()
 	expect(browser.listenerCount('disconnected')).toBe(0)
-	expect(host.isRunning(DisposedConnector.nodeAddress())).toBe(false)
+	expect(host.isRunning(DisposedConnector)).toBe(false)
 })
 
 it('closes a native connection that arrives after its generation timed out', async () => {
-	await using host = await createTestHost({ policy: { execution: { drainTimeoutMs: 20 } } })
+	await using host = await createTestHost({ policy: { drainTimeoutMs: 20 } })
 	const entered = Promise.withResolvers<AbortSignal>()
 	const connected = Promise.withResolvers<Browser>()
 	nativeAcquire = (signal) => {
 		entered.resolve(signal)
 		return connected.promise
 	}
-	const starting = host.commitExpectFail((change) =>
-		change.start(SlowNativeConnector.nodeAddress()),
-	)
+	const starting = host.commitExpectFail((change) => change.start(SlowNativeConnector))
 	try {
 		const signal = await entered.promise
 		const report = await starting
@@ -208,7 +198,7 @@ it('closes a native connection that arrives after its generation timed out', asy
 		expect(signal.aborted).toBe(true)
 		connected.resolve(browser.native())
 		await vi.waitFor(() => expect(browser.close).toHaveBeenCalledOnce())
-		expect(host.isRunning(SlowNativeConnector.nodeAddress())).toBe(false)
+		expect(host.isRunning(SlowNativeConnector)).toBe(false)
 		expect(browser.listenerCount('disconnected')).toBe(0)
 	} finally {
 		connected.resolve(browser.native())
@@ -218,9 +208,7 @@ it('closes a native connection that arrives after its generation timed out', asy
 
 it('requires a connection source before the default preset calls the SDK', async () => {
 	await using host = await createTestHost()
-	const report = await host.commitExpectFail((change) =>
-		change.start(PlaywrightPlugin.nodeAddress()),
-	)
+	const report = await host.commitExpectFail((change) => change.start(PlaywrightPlugin))
 	expect(report.lifecycleReport).toMatchObject({
 		issues: [{ phase: 'config', kind: 'config_failed' }],
 	})
@@ -232,10 +220,10 @@ it.each(['cdp', 'playwright'] as const)(
 	'connects via %s and closes only owned contexts on caller stop',
 	async (protocol) => {
 		await using host = await createTestHost()
-		await host.start(PlaywrightPlugin.nodeAddress(), {
+		await host.start(PlaywrightPlugin, {
 			initialConfig: { ...initialConfig, protocol },
 		})
-		const consumer = await host.start(Consumer.nodeAddress())
+		const consumer = await host.start(Consumer)
 		const context = await consumer.open()
 		const selected = protocol === 'cdp' ? sdk.connect : sdk.nativeConnect
 		const other = protocol === 'cdp' ? sdk.nativeConnect : sdk.connect
@@ -247,11 +235,11 @@ it.each(['cdp', 'playwright'] as const)(
 		expect(other).not.toHaveBeenCalled()
 		expect(browser.newContext).toHaveBeenCalledWith({ locale: 'zh-CN' })
 		expect(context).toBeInstanceOf(TestContext)
-		await host.stop(Consumer.nodeAddress())
+		await host.stop(Consumer)
 		expect(context.close).toHaveBeenCalledOnce()
 		expect(browser.close).not.toHaveBeenCalled()
 		expect(browser.defaultContext.close).not.toHaveBeenCalled()
-		await host.stop(PlaywrightPlugin.nodeAddress())
+		await host.stop(PlaywrightPlugin)
 		expect(browser.close).toHaveBeenCalledOnce()
 		expect(browser.defaultContext.close).not.toHaveBeenCalled()
 	},
@@ -259,16 +247,16 @@ it.each(['cdp', 'playwright'] as const)(
 
 it('releases manually closed contexts without closing them again', async () => {
 	await using host = await createTestHost()
-	const connector = await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
+	const connector = await host.start(PlaywrightPlugin, { initialConfig })
 	const context = await connector.newContext()
 	await context.close()
-	await host.stop(PlaywrightPlugin.nodeAddress())
+	await host.stop(PlaywrightPlugin)
 	expect(context.close).toHaveBeenCalledOnce()
 })
 
 it('preserves unknown SDK acquisition errors', async () => {
 	await using host = await createTestHost()
-	const connector = await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
+	const connector = await host.start(PlaywrightPlugin, { initialConfig })
 	const failure = new Error('native SDK defect')
 	browser.newContext.mockRejectedValueOnce(failure)
 	await expect(connector.newContext()).rejects.toBe(failure)
@@ -276,7 +264,7 @@ it('preserves unknown SDK acquisition errors', async () => {
 
 it('rejects after disconnection and requires explicit restart', async () => {
 	await using host = await createTestHost()
-	const connector = await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
+	const connector = await host.start(PlaywrightPlugin, { initialConfig })
 	browser.connected = false
 	browser.emit('disconnected')
 	await expect(connector.newContext()).rejects.toBeInstanceOf(PlaywrightStoppedError)
@@ -286,7 +274,7 @@ it('rejects after disconnection and requires explicit restart', async () => {
 
 it('rejects aborted acquisition promptly and closes the late native context', async () => {
 	await using host = await createTestHost()
-	const connector = await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
+	const connector = await host.start(PlaywrightPlugin, { initialConfig })
 	const deferred = Promise.withResolvers<BrowserContext>()
 	browser.newContext.mockReturnValueOnce(deferred.promise)
 	const abort = new AbortController()
@@ -301,8 +289,8 @@ it('rejects aborted acquisition promptly and closes the late native context', as
 
 it('drains a late acquisition when the consumer stops', async () => {
 	await using host = await createTestHost()
-	await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
-	const consumer = await host.start(Consumer.nodeAddress())
+	await host.start(PlaywrightPlugin, { initialConfig })
+	const consumer = await host.start(Consumer)
 	const deferred = Promise.withResolvers<BrowserContext>()
 	browser.newContext.mockReturnValueOnce(deferred.promise)
 	const pending = consumer.open()
@@ -310,7 +298,7 @@ it('drains a late acquisition when the consumer stops', async () => {
 		(): undefined => undefined,
 		(error: unknown) => error,
 	)
-	const stopping = host.stop(Consumer.nodeAddress())
+	const stopping = host.stop(Consumer)
 	expect(await rejection).toBeInstanceOf(PlaywrightStoppedError)
 	const late = new TestContext()
 	deferred.resolve(late.native())
@@ -321,7 +309,7 @@ it('drains a late acquisition when the consumer stops', async () => {
 
 it('disconnects before draining provider-owned pending SDK requests', async () => {
 	await using host = await createTestHost()
-	const connector = await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
+	const connector = await host.start(PlaywrightPlugin, { initialConfig })
 	const deferred = Promise.withResolvers<BrowserContext>()
 	browser.newContext.mockReturnValueOnce(deferred.promise)
 	browser.close.mockImplementationOnce(async () => {
@@ -334,7 +322,7 @@ it('disconnects before draining provider-owned pending SDK requests', async () =
 		(): undefined => undefined,
 		(error: unknown) => error,
 	)
-	await host.stop(PlaywrightPlugin.nodeAddress())
+	await host.stop(PlaywrightPlugin)
 	expect(await rejection).toBeInstanceOf(PlaywrightStoppedError)
 	expect(browser.close).toHaveBeenCalledOnce()
 })
@@ -343,12 +331,12 @@ it('reports initialization failure without the endpoint from the native error', 
 	await using host = await createTestHost()
 	sdk.connect.mockRejectedValueOnce(new Error('ws://internal.invalid/?token=super-secret'))
 	const failure = await host.commitExpectFail((change) =>
-		change.start(PlaywrightPlugin.nodeAddress(), { initialConfig }),
+		change.start(PlaywrightPlugin, { initialConfig }),
 	)
 	expect(failure.lifecycleReport.issues).toContainEqual(
 		expect.objectContaining({ kind: 'start_failed' }),
 	)
-	expect(host.isRunning(PlaywrightPlugin.nodeAddress())).toBe(false)
+	expect(host.isRunning(PlaywrightPlugin)).toBe(false)
 	expect(browser.newContext).not.toHaveBeenCalled()
 })
 
@@ -376,7 +364,7 @@ it('rolls back an acquired but disconnected browser during initialization', asyn
 	await using host = await createTestHost()
 	browser.connected = false
 	const failure = await host.commitExpectFail((change) =>
-		change.start(PlaywrightPlugin.nodeAddress(), { initialConfig }),
+		change.start(PlaywrightPlugin, { initialConfig }),
 	)
 	expect(failure.lifecycleReport.issues).toContainEqual(
 		expect.objectContaining({ kind: 'start_failed' }),
@@ -388,7 +376,7 @@ it('rolls back an acquired but disconnected browser during initialization', asyn
 it.each(['cdp', 'playwright'] as const)(
 	'loads a %s connection through real Vault env bindings without Workbench',
 	async (protocol) => {
-		const application = defineHostApplication(() => ({
+		const application = defineApplication(() => ({
 			plugins: [
 				plugin(PlaywrightPlugin, {
 					autoStart: true,
@@ -424,7 +412,7 @@ it.each(['cdp', 'playwright'] as const)(
 it('fails safely when Vault is configured but the selected connection record is absent', async () => {
 	await using host = await createTestHost({ coreConfig: { vault: { backend: 'bindings' } } })
 	const result = await host.commitExpectFail((change) => {
-		change.start(PlaywrightPlugin.nodeAddress(), { initialConfig: { connectionKey: 'missing' } })
+		change.start(PlaywrightPlugin, { initialConfig: { connectionKey: 'missing' } })
 	})
 	expect(JSON.stringify(result.lifecycleReport)).toContain('missing or invalid')
 	expect(sdk.connect).not.toHaveBeenCalled()
@@ -436,7 +424,7 @@ it('does not retain connection secrets in lifecycle diagnostics', async () => {
 		new Error('Failed ws://remote/?token=super-secret with Authorization=secret-header'),
 	)
 	const result = await host.commitExpectFail((change) => {
-		change.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
+		change.start(PlaywrightPlugin, { initialConfig })
 	})
 	const report = JSON.stringify(result.lifecycleReport)
 	expect(report).toContain('CDP connection failed')
@@ -446,8 +434,8 @@ it('does not retain connection secrets in lifecycle diagnostics', async () => {
 
 it('reports late cleanup failure after cancellation instead of silently losing the resource', async () => {
 	await using host = await createTestHost()
-	await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
-	const consumer = await host.start(Consumer.nodeAddress())
+	await host.start(PlaywrightPlugin, { initialConfig })
+	const consumer = await host.start(Consumer)
 	const deferred = Promise.withResolvers<BrowserContext>()
 	browser.newContext.mockReturnValueOnce(deferred.promise)
 	const abort = new AbortController()
@@ -458,14 +446,14 @@ it('reports late cleanup failure after cancellation instead of silently losing t
 	late.close.mockRejectedValueOnce(new Error('remote context disposal failed'))
 	deferred.resolve(late.native())
 	await vi.waitFor(() => expect(late.close).toHaveBeenCalledOnce())
-	const report = await host.commitExpectFail((change) => change.stop(Consumer.nodeAddress()))
+	const report = await host.commitExpectFail((change) => change.stop(Consumer))
 	expect(JSON.stringify(report.lifecycleReport)).toContain('Playwright context cleanup failed')
 })
 
 it('still drains pending acquisitions when an existing context fails to close', async () => {
 	await using host = await createTestHost()
-	await host.start(PlaywrightPlugin.nodeAddress(), { initialConfig })
-	const consumer = await host.start(Consumer.nodeAddress())
+	await host.start(PlaywrightPlugin, { initialConfig })
+	const consumer = await host.start(Consumer)
 	const context = (await consumer.open()) as unknown as TestContext
 	context.close.mockRejectedValueOnce(new Error('existing close failed'))
 	const deferred = Promise.withResolvers<BrowserContext>()
@@ -475,7 +463,7 @@ it('still drains pending acquisitions when an existing context fails to close', 
 		(): undefined => undefined,
 		(error: unknown) => error,
 	)
-	const stopping = host.commitExpectFail((change) => change.stop(Consumer.nodeAddress()))
+	const stopping = host.commitExpectFail((change) => change.stop(Consumer))
 	expect(await rejected).toBeInstanceOf(PlaywrightStoppedError)
 	const late = new TestContext()
 	deferred.resolve(late.native())
@@ -499,7 +487,7 @@ it('reports native protocol failure safely without retrying CDP', async () => {
 	await using host = await createTestHost()
 	sdk.nativeConnect.mockRejectedValueOnce(new Error('428 ws://remote/?token=secret-version-token'))
 	const result = await host.commitExpectFail((change) => {
-		change.start(PlaywrightPlugin.nodeAddress(), {
+		change.start(PlaywrightPlugin, {
 			initialConfig: { ...initialConfig, protocol: 'playwright' },
 		})
 	})
@@ -510,7 +498,7 @@ it('reports native protocol failure safely without retrying CDP', async () => {
 })
 
 it('validates a Vault endpoint against the selected native protocol before connecting', async () => {
-	const application = defineHostApplication(() => ({
+	const application = defineApplication(() => ({
 		plugins: [
 			plugin(PlaywrightPlugin, {
 				autoStart: true,

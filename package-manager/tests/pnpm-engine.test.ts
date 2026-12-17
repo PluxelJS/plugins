@@ -152,7 +152,7 @@ export { Dynamic }
 		// Missing definitions are accepted; an installed Plugin must still start successfully.
 		await writeFile(
 			resolve(root, 'app.mjs'),
-			`export default () => ({sources:[{directory:${JSON.stringify(store.entriesDir)},include:['*.mjs']}],pluginNodes:${JSON.stringify(names.map((name) => ({ definition: address(name).definition, autoStart: true })))},acceptStartup:({status})=>status.statuses.every(node=>node.desiredState!=='running'||node.availability==='unavailable'||node.lifecycleState==='running')})`,
+			`export default () => ({sources:[{directory:${JSON.stringify(store.entriesDir)},include:['*.mjs']}],externalPlugins:${JSON.stringify(names.map((name) => ({ definition: address(name).definition, autoStart: true })))},acceptStartup:({status})=>status.statuses.every(node=>node.desiredState!=='running'||node.availability==='unavailable'||node.lifecycleState==='running')})`,
 		)
 		await writeFile(
 			script,
@@ -160,7 +160,7 @@ export { Dynamic }
 import { runHostApplication } from ${JSON.stringify(new URL('dist/index.mjs', hostManifest).href)}
 import { requirePluginService } from ${JSON.stringify(new URL('dist/internal.mjs', coreManifest).href)}
 const addresses = ${JSON.stringify(names.map(address))}
-const host = await runHostApplication('app.mjs', { startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} } })
+const host = await runHostApplication({ entry: 'app.mjs', startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} } })
 const service = requirePluginService(host.ctx)
 const errors = []
 host.ctx.logger.error = (message, properties) => errors.push([message, String(properties?.error)])

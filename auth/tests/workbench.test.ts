@@ -1,5 +1,4 @@
 import { createTestHost, type TestHost } from '@pluxel/test'
-import { elysia } from '@pluxel/services/elysia'
 import { type WorkbenchPrincipal } from '@pluxel/workbench'
 import { describe, expect, it } from 'vitest'
 import { AuthPlugin } from '../src/index.ts'
@@ -11,7 +10,7 @@ const LOCAL_RECOVERY = Object.freeze({ provider: 'local', subject: 'local' })
 
 function openSetup(host: TestHost<true>, principal: WorkbenchPrincipal = LOCAL_RECOVERY) {
 	return host.workbench.open({
-		target: AuthPlugin.nodeAddress(),
+		target: AuthPlugin,
 		entry: AuthWorkbench.setup,
 		principal,
 		location: '/auth/setup',
@@ -20,8 +19,8 @@ function openSetup(host: TestHost<true>, principal: WorkbenchPrincipal = LOCAL_R
 
 describe('Auth Workbench credential setup', () => {
 	it('allows loopback recovery to provision the first password and refuses rotation', async () => {
-		await using host = await createTestHost({ workbench: true, services: [elysia()] })
-		await host.start(AuthPlugin.nodeAddress(), {
+		await using host = await createTestHost({ workbench: true })
+		await host.start(AuthPlugin, {
 			initialConfig: { mode: { type: 'password' } },
 		})
 		const credentials = {
@@ -65,10 +64,9 @@ describe('Auth Workbench credential setup', () => {
 		{
 			await using host = await createTestHost({
 				workbench: true,
-				services: [elysia()],
 			})
 
-			await host.start(AuthPlugin.nodeAddress(), {
+			await host.start(AuthPlugin, {
 				initialConfig: { mode: { type: 'password-totp' } },
 			})
 
@@ -99,10 +97,9 @@ describe('Auth Workbench credential setup', () => {
 		{
 			await using host = await createTestHost({
 				workbench: true,
-				services: [elysia()],
 			})
 
-			await host.start(AuthPlugin.nodeAddress(), {
+			await host.start(AuthPlugin, {
 				initialConfig: {
 					mode: {
 						type: 'oidc',
@@ -132,10 +129,9 @@ describe('Auth Workbench credential setup', () => {
 		{
 			await using host = await createTestHost({
 				workbench: true,
-				services: [elysia()],
 			})
 
-			await host.start(AuthPlugin.nodeAddress(), {
+			await host.start(AuthPlugin, {
 				initialConfig: {
 					mode: {
 						type: 'oidc',

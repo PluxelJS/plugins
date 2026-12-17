@@ -1,5 +1,4 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import type { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { render, renderAnimation, renderSvg } from 'takumi-js'
 import { encodeFonts, encodePreparedFonts, type WorkerFontSet } from './fonts.ts'
@@ -14,16 +13,14 @@ import type {
 
 export { prepareWorkerFonts, type WorkerFontSet } from './fonts.ts'
 
-const renderTask = defineWorkerTask<RenderWorkerRequest, RenderWorkerResult>(
-	import.meta.url,
-	'./render-worker.ts',
-)
+const renderTask = defineWorkerTask<RenderWorkerRequest, RenderWorkerResult>({
+	moduleUrl: import.meta.url,
+	entry: './render-worker.ts',
+})
 
 /** Takumi's native API, available through the Pluxel dependency graph. */
 @Plugin({ displayName: 'Takumi' })
 export class TakumiPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: never
-
 	render(...args: Parameters<typeof render>): ReturnType<typeof render> {
 		return render(...args)
 	}

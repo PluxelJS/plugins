@@ -1,17 +1,42 @@
-import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
+import {
+	formatPluginDefinitionReference,
+	resolvePluginDefinitionAddress,
+	type PluginDefinitionAddress,
+} from '@pluxel/core'
+import { __definePluginRef, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import type { PermissionEngine } from '@pluxel/services/permissions'
 import {
 	CommittedScopeCatalog,
 	type CommittedScope,
 } from '../../../packages/services/src/permissions/scope.ts'
 import { scopeIdentity } from '../../../packages/services/src/permissions/definition.ts'
+import {
+	definePluginPermissions,
+	defineRootPermissionScope,
+} from '../../../packages/services/src/permissions/define.mts'
 import type { Perm } from '../../../packages/services/src/permissions/token.ts'
 
-export {
-	defineRootPermissionScope as fixtureScope,
-	definePluginPermissions as fixturePluginPermissions,
-} from '../../../packages/services/src/permissions/define.mts'
+export { defineRootPermissionScope as fixtureScope }
 export { createPermContext } from '../../../packages/services/src/permissions/context.ts'
+
+export function fixturePluginPermissions<
+	const Scopes extends Perm.ScopeTypes = Record<never, never>,
+	const Actions extends string | number = never,
+>(
+	definition: PluginDefinitionAddress,
+	spec: {
+		readonly scopes?: Perm.ScopeTableInput<Scopes>
+		readonly actions?: Perm.PluginActionTableInput<
+			Actions,
+			NoInfer<Perm.PermissionName<keyof Scopes>>
+		>
+	},
+): Perm.PluginDeclaration<Scopes, Actions> {
+	return definePluginPermissions(
+		__definePluginRef({ abiVersion: PLUGIN_LOWERING_ABI_VERSION, definition }),
+		spec,
+	)
+}
 
 /** Supplies committed snapshots to the isolated policy engine and benchmark. */
 export class CatalogFixture {
@@ -69,10 +94,15 @@ export class CatalogFixture {
 			catalogRevision,
 			// The fixture runs source modules directly. Both declarations describe the same facade.
 			scopes: new CommittedScopeCatalog(this.#scopes) as unknown as PermissionEngine.ScopeCatalog,
-			action: (definition, action) =>
-				all.find((item) => item.action === action && keyOf(item) === definition),
-			actions: (definition) =>
-				definition === undefined ? all : all.filter((item) => keyOf(item) === definition),
+			action: (definition, action) => {
+				const target = formatPluginDefinitionReference(resolvePluginDefinitionAddress(definition))
+				return all.find((item) => item.action === action && keyOf(item) === target)
+			},
+			actions: (definition) => {
+				if (definition === undefined) return all
+				const target = formatPluginDefinitionReference(resolvePluginDefinitionAddress(definition))
+				return all.filter((item) => keyOf(item) === target)
+			},
 		})
 	}
 }

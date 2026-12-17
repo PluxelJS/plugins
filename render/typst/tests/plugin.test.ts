@@ -7,15 +7,8 @@ import { installOwnerViewService } from '@pluxel/core/host'
 import { requirePluginService } from '@pluxel/core/internal'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { createTestHost, PluginLifecycleAssertionError } from '@pluxel/test'
-import {
-	plugin,
-	defineHostApplication,
-	defineHostService,
-	fromEnv,
-	fromFile,
-	resolveHostApplication,
-} from '@pluxel/host'
-import { createResolvedHost } from '@pluxel/host/internal'
+import { plugin, defineApplication, defineHostService, fromEnv, fromFile } from '@pluxel/host'
+import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import {
 	NodeModules,
 	nodeModules,
@@ -62,11 +55,7 @@ async function fixture() {
 	try {
 		await host.commit((change) => {
 			change.catalog.add([FontsPlugin, TypstPlugin, TypstConsumer])
-			change.start([
-				FontsPlugin.nodeAddress(),
-				TypstPlugin.nodeAddress(),
-				TypstConsumer.nodeAddress(),
-			])
+			change.start([FontsPlugin, TypstPlugin, TypstConsumer])
 		})
 		return host
 	} catch (cause) {
@@ -93,7 +82,7 @@ describe('TypstPlugin real host and worker', () => {
 				join(source.root, 'typst.json'),
 				JSON.stringify({ maxSessions: 2, maxInputBytes: 1024 }),
 			)
-			const application = defineHostApplication(() => ({
+			const application = defineApplication(() => ({
 				plugins: [
 					plugin(FontsPlugin, {
 						config: { files: fromEnv('FONT_FILES') },
@@ -140,7 +129,7 @@ describe('TypstPlugin real host and worker', () => {
 					},
 				}),
 			).rejects.toMatchObject({ code: 'limit_exceeded' })
-			const patched = await host.config.patch(TypstPlugin.nodeAddress(), {
+			const patched = await host.config.patch(TypstPlugin, {
 				set: { maxSessions: 3 },
 			})
 			expect(patched).toMatchObject({
@@ -159,7 +148,7 @@ describe('TypstPlugin real host and worker', () => {
 		const source = await template()
 		const disk = join(source.root, 'value.json')
 		await writeFile(disk, '{"n":2}')
-		await using session = await host.require(TypstConsumer.nodeAddress()).typst.open(source)
+		await using session = await host.require(TypstConsumer).typst.open(source)
 		const first = await session.update({
 			files: { ...files, '/inputs/b.json': { kind: 'file', path: disk } },
 		})
@@ -189,9 +178,7 @@ describe('TypstPlugin real host and worker', () => {
 
 	it('serializes updates while an accepted PDF export retains its revision', async () => {
 		await using host = await fixture()
-		await using session = await host
-			.require(TypstConsumer.nodeAddress())
-			.typst.open(await template())
+		await using session = await host.require(TypstConsumer).typst.open(await template())
 		const first = await session.update({ files })
 		const expected = await session.exportPdf(first.revision)
 		const exporting = session.exportPdf(first.revision)
@@ -210,7 +197,7 @@ describe('TypstPlugin real host and worker', () => {
 #include "/inputs/chapters/background.typ"
 #pagebreak()
 #include "/inputs/chapters/approach.typ"`)
-		await using session = await host.require(TypstConsumer.nodeAddress()).typst.open(source)
+		await using session = await host.require(TypstConsumer).typst.open(source)
 		const chapters = {
 			'/inputs/chapters/background.typ': {
 				kind: 'text',
@@ -269,7 +256,7 @@ describe('TypstPlugin real host and worker', () => {
 
 	it('await using closes sessions, releases capacity, and rejects cached handles', async () => {
 		await using host = await fixture()
-		const typst = host.require(TypstConsumer.nodeAddress()).typst
+		const typst = host.require(TypstConsumer).typst
 		let cached!: TypstSession
 		{
 			await using session = await typst.open(await template())
@@ -287,11 +274,9 @@ describe('TypstPlugin real host and worker', () => {
 		'closes cached sessions when the %s stops',
 		async (owner) => {
 			await using host = await fixture()
-			const session = await host.require(TypstConsumer.nodeAddress()).typst.open(await template())
+			const session = await host.require(TypstConsumer).typst.open(await template())
 			await session.update({ files })
-			await host.stop(
-				owner === 'consumer' ? TypstConsumer.nodeAddress() : TypstPlugin.nodeAddress(),
-			)
+			await host.stop(owner === 'consumer' ? TypstConsumer : TypstPlugin)
 			await expect(session.update({ files })).rejects.toMatchObject({ code: 'closed' })
 			await session.dispose()
 		},
@@ -305,7 +290,7 @@ describe('TypstPlugin real host and worker', () => {
 		// Session resources must be checked independently of other files' concurrent workers.
 		for (const key of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(key, temporaryRoot)
 		try {
-			const session = await host.require(TypstConsumer.nodeAddress()).typst.open(await template())
+			const session = await host.require(TypstConsumer).typst.open(await template())
 			const first = session.update({ files })
 			const controller = new AbortController()
 			const reason = new Error('cancel queued document')
@@ -337,7 +322,7 @@ describe('TypstPlugin real host and worker', () => {
 			for (let i = 0; i < 64; i++) await file.write(chunk)
 			await file.write('"}')
 		}
-		await using session = await host.require(TypstConsumer.nodeAddress()).typst.open(
+		await using session = await host.require(TypstConsumer).typst.open(
 			await template(`
  #let data = json("/inputs/large.json")
  #assert(data.payload.len() == ${payloadBytes})
@@ -389,7 +374,7 @@ it('replaces template sources and removes deleted imports in the same native ses
 	await using host = await fixture()
 	const source = await template('#include "shared.typ"')
 	await writeFile(join(source.root, 'shared.typ'), 'Before')
-	await using session = await host.require(TypstConsumer.nodeAddress()).typst.open(source)
+	await using session = await host.require(TypstConsumer).typst.open(source)
 	const first = await session.update({ files: {} })
 	await writeFile(join(source.root, 'shared.typ'), 'After shared theme edit')
 	const changed = await session.update({ template: source, files: {} })
@@ -420,7 +405,7 @@ it('replaces template sources and removes deleted imports in the same native ses
 
 it('preserves timeout reason, closes the interrupted native session and can reopen', async () => {
 	await using host = await fixture()
-	const typst = host.require(TypstConsumer.nodeAddress()).typst
+	const typst = host.require(TypstConsumer).typst
 	await using interrupted = await typst.open(await template('#for i in range(100000) { [x] }'))
 	await expect(interrupted.update({ files: {}, timeoutMs: 50 })).rejects.toMatchObject({
 		name: 'TimeoutError',
@@ -456,9 +441,9 @@ it('keeps sessions admitted by a new compiler artifact when the previous artifac
 	})
 	await host.commit((change) => {
 		change.catalog.add([FontsPlugin, TypstPlugin])
-		change.start([FontsPlugin.nodeAddress(), TypstPlugin.nodeAddress()])
+		change.start([FontsPlugin, TypstPlugin])
 	})
-	const typst = host.require(TypstPlugin.nodeAddress())
+	const typst = host.require(TypstPlugin)
 	const source = await template('Report')
 	await using oldSession = await typst.open(source)
 	const previousCleanup = activeCleanup

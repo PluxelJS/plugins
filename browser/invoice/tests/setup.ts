@@ -1,4 +1,4 @@
-import { fromSecret, plugin } from '@pluxel/host'
+import { inlineSecret, plugin } from '@pluxel/host'
 import { EventEmitter } from 'node:events'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { PlaywrightPlugin } from '@pluxel/plugin-playwright'
@@ -79,18 +79,18 @@ export async function setup(
 	vi.spyOn(chromium, 'connectOverCDP').mockResolvedValue(browser)
 	const host = await createTestHost({
 		coreConfig: { vault: { backend: 'bindings' } },
-		plugins: [plugin(InvoicePlugin, { vault: { primary: fromSecret({ apiKey }) } })],
+		plugins: [plugin(InvoicePlugin, { vault: { primary: inlineSecret({ apiKey }) } })],
 	})
 	try {
 		await host.commit((change) => {
 			change.catalog.add([PlaywrightPlugin, InvoicePlugin, Consumer])
-			change.start(PlaywrightPlugin.nodeAddress(), {
+			change.start(PlaywrightPlugin, {
 				initialConfig: { endpoint: 'http://127.0.0.1:9222' },
 			})
-			change.start(InvoicePlugin.nodeAddress(), { initialConfig: config })
-			change.start(Consumer.nodeAddress())
+			change.start(InvoicePlugin, { initialConfig: config })
+			change.start(Consumer)
 		})
-		return { host, consumer: host.require(Consumer.nodeAddress()), newContext }
+		return { host, consumer: host.require(Consumer), newContext }
 	} catch (error) {
 		await host.close()
 		throw error

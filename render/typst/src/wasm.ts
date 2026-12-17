@@ -4,8 +4,7 @@ import initCompiler, {
 } from '@myriaddreamin/typst-ts-web-compiler'
 import initRenderer, { TypstRenderer } from '@myriaddreamin/typst-ts-renderer'
 import type { DiagnosticsData } from '@myriaddreamin/typst.ts/compiler'
-import { BasePlugin, Plugin } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import * as v from 'valibot'
 import { TypstError, TypstStoppedError } from './errors.ts'
 
@@ -46,8 +45,8 @@ async function fetchAsset(url: string): Promise<Uint8Array> {
 // WASM and font downloads must fit inside the plugin's startup budget, not Core's 1.5s default.
 @Plugin({ startTimeoutMs: 30_000 })
 export class TypstPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof TypstConfig
-	private readonly config = this.configs.use(TypstConfig)
+	static readonly [PLUXEL_SPEC] = { config: TypstConfig }
+	private readonly config = this.$use.config(TypstConfig)
 	private generation?: Generation
 
 	override async init(): Promise<void> {

@@ -3,17 +3,15 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
-import { BasePlugin, Plugin, parsePluginNodeAddress, defineServiceRef } from '@pluxel/core'
-import {
-	plugin,
-	createHost,
-	defineHostApplication,
-	fromEnv,
-	resolveHostApplication,
-} from '@pluxel/host'
+import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { plugin, createHost, defineApplication, fromEnv } from '@pluxel/host'
 import { commands } from '@pluxel/commands/pluxel'
 
-import { createResolvedHost, installPluginSources } from '@pluxel/host/internal'
+import {
+	createResolvedHost,
+	installPluginSources,
+	resolveHostApplication,
+} from '@pluxel/host/internal'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { afterEach, describe, expect, it } from 'vitest'
 import { extractFormFields } from 'valibot-form'
@@ -60,20 +58,22 @@ afterEach(async () => {
 
 describe('PackageManagerPlugin', () => {
 	it('round-trips a shadowed false and restores ignoreScripts inheritance', async () => {
-		const owner = PackageManagerPlugin.nodeAddress()
 		const fields = extractFormFields(PackageManagerConfig)
 		const independent = { minimumReleaseAgeMinutes: 90 }
 		await using host = await createHost({
 			plugins: [plugin(PackageManagerPlugin, { config: { ignoreScripts: true } })],
 			config: { mode: 'declared-first' },
-			document: false,
+			document: 'session',
 		})
-		await expect(host.config.patch(owner, { set: independent })).resolves.toMatchObject({
+		await host.start()
+		await expect(
+			host.config.patch(PackageManagerPlugin, { set: independent }),
+		).resolves.toMatchObject({
 			ok: true,
 		})
 
 		async function verify(managed: Record<string, unknown>, shadowed: boolean) {
-			const result = await host.config.get(owner)
+			const result = await host.config.get(PackageManagerPlugin)
 			if (result.ok === false) throw new Error(result.message)
 			expect(result.managedInput).toEqual(managed)
 			expect(result.effectiveInput).toEqual({ ...independent, ignoreScripts: true })
@@ -95,7 +95,7 @@ describe('PackageManagerPlugin', () => {
 		)
 		expect(off).toEqual({ set: { ignoreScripts: false } })
 		await expect(
-			host.config.patch(owner, off, {
+			host.config.patch(PackageManagerPlugin, off, {
 				expectedManagedRevision: before.managedRevision,
 			}),
 		).resolves.toMatchObject({ ok: true })
@@ -107,7 +107,7 @@ describe('PackageManagerPlugin', () => {
 		)
 		expect(inherit).toEqual({ remove: [['ignoreScripts']] })
 		await expect(
-			host.config.patch(owner, inherit, {
+			host.config.patch(PackageManagerPlugin, inherit, {
 				expectedManagedRevision: saved.managedRevision,
 			}),
 		).resolves.toMatchObject({ ok: true })
@@ -117,7 +117,7 @@ describe('PackageManagerPlugin', () => {
 		const root = await mkdtemp(resolve(tmpdir(), 'pluxel-package-manager-headless-'))
 		roots.push(root)
 		headlessRoot = resolve(root, 'managed')
-		const application = defineHostApplication(() => ({
+		const application = defineApplication(() => ({
 			plugins: [
 				plugin(PackageManagerPlugin, {
 					config: {
@@ -173,7 +173,7 @@ describe('PackageManagerPlugin', () => {
 				})
 
 			const failure = await host.commitExpectFail((change) => {
-				change.start(PackageManagerPlugin.nodeAddress(), {
+				change.start(PackageManagerPlugin, {
 					initialConfig: {
 						rootDir: managedRoot,
 						ignoreScripts: true,
@@ -185,12 +185,12 @@ describe('PackageManagerPlugin', () => {
 
 			expect(failure.lifecycleReport.issues).toContainEqual(
 				expect.objectContaining({
-					plugin: parsePluginNodeAddress(PackageManagerPlugin.nodeAddress()),
+					plugin: PackageManagerPlugin.nodeAddress(),
 					kind: 'start_failed',
 					message: expect.stringMatching(/Plugin source|Plugin sources/),
 				}),
 			)
-			expect(host.isRunning(PackageManagerPlugin.nodeAddress())).toBe(false)
+			expect(host.isRunning(PackageManagerPlugin)).toBe(false)
 			expect(existsSync(managedRoot)).toBe(false)
 			expect(host.commands.snapshot().descriptors.some(({ name }) => name === 'install')).toBe(
 				false,
@@ -213,7 +213,7 @@ describe('PackageManagerPlugin', () => {
 				},
 			],
 		})
-		await host.start(PackageManagerPlugin.nodeAddress(), {
+		await host.start(PackageManagerPlugin, {
 			initialConfig: { rootDir: managedRoot, minimumReleaseAgeMinutes: 0 },
 		})
 		expect(existsSync(resolve(managedRoot, 'entries'))).toBe(true)

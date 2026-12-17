@@ -1,4 +1,4 @@
-import { assertWorkbenchPortableValue } from '@pluxel/workbench'
+import { validateWorkbenchPortableValue } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import { CredentialProvisioning, type CredentialSetupResult } from './credential-provisioning.ts'
 import type {
@@ -37,9 +37,7 @@ export class AuthSetupTarget extends RpcTarget implements AuthSetupApi {
 
 	snapshotDto(): AuthSetupSnapshot {
 		this.#assertActive()
-		const snapshot = this.options.snapshot()
-		assertWorkbenchPortableValue(snapshot)
-		return snapshot
+		return validateWorkbenchPortableValue(this.options.snapshot())
 	}
 
 	setupPasswordDto(input: AuthPasswordSetupInput): Promise<AuthSetupMutationResult> {
@@ -53,8 +51,7 @@ export class AuthSetupTarget extends RpcTarget implements AuthSetupApi {
 			if (unavailable) return unavailable
 			return await this.options.provisioning.beginTotp(input)
 		})
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(result)
 	}
 
 	confirmTotpDto(input: AuthTotpConfirmationInput): Promise<AuthSetupMutationResult> {
@@ -80,8 +77,7 @@ export class AuthSetupTarget extends RpcTarget implements AuthSetupApi {
 			if (outcome.ok === false) return outcome
 			return Object.freeze({ ok: true as const, snapshot: this.options.snapshot() })
 		})
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(result)
 	}
 
 	async #mutate<T>(operation: () => Promise<T>): Promise<T> {

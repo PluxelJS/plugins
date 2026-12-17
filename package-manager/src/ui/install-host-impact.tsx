@@ -157,7 +157,7 @@ function DependencyReview({
 			{introduced.length === 0 && resolved.length === 0 && bindings.length === 0 && (
 				<Text size="sm">No changes to required bindings or policy issues.</Text>
 			)}
-			{unprovided.map(({ definition, requirement, kind }) => (
+			{unprovided.map(({ definition, token, kind }) => (
 				<Text
 					size="sm"
 					key={
@@ -165,11 +165,11 @@ function DependencyReview({
 						':' +
 						formatPluginDefinitionReference(definition) +
 						':' +
-						formatPluginDefinitionReference(requirement)
+						formatPluginDefinitionReference(token)
 					}
 				>
 					{formatPluginDefinitionReference(definition)}: no {kind} provider in the projected catalog
-					for {formatPluginDefinitionReference(requirement)}
+					for {formatPluginDefinitionReference(token)}
 				</Text>
 			))}
 			{introduced.map((issue, i) => (
@@ -182,15 +182,12 @@ function DependencyReview({
 					Resolved issue: {issue.message}
 				</Text>
 			))}
-			{bindings.map(({ consumer, requirement, previous, selected }) => (
+			{bindings.map(({ consumer, token, previous, selected }) => (
 				<Text
 					size="sm"
-					key={
-						formatPluginNodeReference(consumer) + ':' + formatPluginDefinitionReference(requirement)
-					}
+					key={formatPluginNodeReference(consumer) + ':' + formatPluginDefinitionReference(token)}
 				>
-					{formatPluginNodeReference(consumer)} requires{' '}
-					{formatPluginDefinitionReference(requirement)}:{' '}
+					{formatPluginNodeReference(consumer)} requires {formatPluginDefinitionReference(token)}:{' '}
 					{previous ? formatPluginNodeReference(previous) : 'unbound'} →{' '}
 					{selected ? formatPluginNodeReference(selected) : 'unbound'}
 				</Text>

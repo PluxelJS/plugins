@@ -52,7 +52,7 @@ it('uses declared package identities and observed lifecycles, including subpaths
 			],
 		},
 	])
-	expect(await readPackageUsage({})).toBeNull()
+	expect(await readPackageUsage({ management: null })).toBeNull()
 	snapshot.mockRejectedValueOnce(new Error('Catalog unavailable'))
 	await expect(readPackageUsage(host)).rejects.toThrow('Catalog unavailable')
 })

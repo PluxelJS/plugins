@@ -32,7 +32,7 @@ const Read = defineRedisScript<readonly [string], readonly [], string>({
 	},
 })
 
-@Plugin(Redis)
+@Plugin({ provides: Redis })
 class ScriptRedisPlugin extends Redis {
 	readonly fake = {
 		isOpen: true,
@@ -62,7 +62,7 @@ class ScriptRedisPlugin extends Redis {
 describe('@pluxel/plugin-redis scripts', () => {
 	it('defines typed scripts and falls back from EVALSHA to EVAL on NOSCRIPT', async () => {
 		await using host = await createTestHost()
-		const redis = await host.start(ScriptRedisPlugin.nodeAddress())
+		const redis = await host.start(ScriptRedisPlugin)
 		redis.fake.evalSha
 			.mockRejectedValueOnce(new Error('NOSCRIPT No matching script.'))
 			.mockResolvedValueOnce(7)

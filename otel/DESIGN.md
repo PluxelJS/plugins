@@ -3,7 +3,7 @@
 ## 决策
 
 `@pluxel/plugin-otel` 是 OTel SDK 的 Pluxel 生命周期装配层。业务 constructor 依赖 abstract `Otel`，读取三个 caller-scoped getter；
-concrete `@Plugin(Otel)` 通过 `createProviders(): Promise<OtelProviders>` 交付原生 SDK providers。`OtelPlugin` 是可选的默认预设：
+concrete `@Plugin({ provides: Otel })` 通过 `createProviders(): Promise<OtelProviders>` 交付原生 SDK providers。`OtelPlugin` 是可选的默认预设：
 
 | Contract | 原生类型                      | instrumentation scope                 |
 | -------- | ----------------------------- | ------------------------------------- |
@@ -19,7 +19,7 @@ provider 实例；不为 sampler、views、readers、processors、limits、resou
 空 record 明确拒绝。hook 在本 generation 的配置注入后调用一次，交付前失败由 hook 清理；交付后全部 providers 归 generation，
 不可借用进程全局 provider。
 
-默认预设的普通 field `configs.use(OtelConfig)` 声明持久配置：
+默认预设通过 `static readonly [PLUXEL_SPEC] = { config: OtelConfig }` 与 `this.$use.config(OtelConfig)` 声明持久配置：
 
 ```ts
 type OtelPluginConfig = {
@@ -91,8 +91,8 @@ provider 生命周期，不增加 exporter、timer、listener 或 transport，Wo
 
 ## 环境与安全
 
-`OtelConfig` 只属于默认 `OtelPlugin` 预设，导出值与其普通 field `configs.use()` 声明相同。Host 可用 env/file binding 选择 signal
-和 Prometheus；Workbench 不提供另一份配置 authority。自定义 `@Plugin(Otel)` 不继承该 schema，可自行声明应用配置或直接装配 native providers。
+`OtelConfig` 只属于默认 `OtelPlugin` 预设，导出值与其 `this.$use.config()` 声明相同。Host 可用 env/file binding 选择 signal
+和 Prometheus；Workbench 不提供另一份配置 authority。自定义 `@Plugin({ provides: Otel })` 不继承该 schema，可自行声明应用配置或直接装配 native providers。
 默认预设通过现有 `env.ts` 显式解析已支持的 sampler、OTLP、resource 与 batch/reader `OTEL_*`，并直接构造原生 SDK 3 sampler；exporter 读取自己的标准 TLS 环境。来源都是进程环境，不由 Host `startup.env` 自动接管。SDK 3 的原生 `TracerProvider` 不读取环境变量；span limits 由自定义 provider 的 `spanLimits` 显式声明。
 
 signal-specific OTLP 设置覆盖 generic 设置。HTTP generic endpoint 追加标准 `/v1/{signal}`，specific endpoint 视为完整 URL；gRPC

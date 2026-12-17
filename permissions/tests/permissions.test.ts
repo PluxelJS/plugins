@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -26,16 +26,17 @@ vi.mock('../src/workbench-target.ts', () => {
 	throw new Error('A headless Permissions node loaded the Workbench RPC target')
 })
 
-const guildDefinition = defineRootPermissionScope('discord.guild', BigInt)
-const projectDefinition = defineRootPermissionScope('scope', String)
+const guildDefinition = defineRootPermissionScope({ key: 'discord.guild', type: BigInt })
+const projectDefinition = defineRootPermissionScope({ key: 'scope', type: String })
 const describeRead = vi.fn(() => 'Read summary')
 const guildId = 99123456789123456789123n
 const subjectKey = 'member:A'
 const subject = { kind: 'subject', subjectKey } as const
 const base = { kind: 'role', roleId: BASE_ROLE_ID } as const
 
-@Plugin({ forkable: true })
+@Plugin()
 class Reports extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	private readonly perm = this.ctx.service(Perm)
 	protected override init() {
 		this.perm.register(reportPerms)
@@ -50,7 +51,9 @@ class Reports extends BasePlugin {
 	}
 }
 
-const reportPerms = definePluginPermissions(Reports, {
+const ReportsRef = definePluginRef<Reports>()
+
+const reportPerms = definePluginPermissions(ReportsRef, {
 	actions: {
 		'report.export': { description: 'Export details', defaultEffect: 'deny' },
 		'report.read': { description: describeRead, defaultEffect: 'allow' },
@@ -69,7 +72,9 @@ class AnotherReports extends BasePlugin {
 	}
 }
 
-const anotherReportPerms = definePluginPermissions(AnotherReports, {
+const AnotherReportsRef = definePluginRef<AnotherReports>()
+
+const anotherReportPerms = definePluginPermissions(AnotherReportsRef, {
 	actions: {
 		'report.export': { description: 'Export details', defaultEffect: 'deny' },
 		'report.read': { description: describeRead, defaultEffect: 'allow' },
@@ -85,7 +90,9 @@ class DiscordScopes extends BasePlugin {
 	}
 }
 
-const discordPerms = definePluginPermissions(DiscordScopes, {
+const DiscordScopesRef = definePluginRef<DiscordScopes>()
+
+const discordPerms = definePluginPermissions(DiscordScopesRef, {
 	scopes: { 'discord.guild': { type: BigInt } },
 })
 const discordPluginGuild = discordPerms.scopes['discord.guild']
@@ -97,7 +104,9 @@ class ManyActions extends BasePlugin {
 	}
 }
 
-const manyPerms = definePluginPermissions(ManyActions, {
+const ManyActionsRef = definePluginRef<ManyActions>()
+
+const manyPerms = definePluginPermissions(ManyActionsRef, {
 	actions: Object.fromEntries(
 		Array.from({ length: 55 }, (_, index) => [
 			`more.action.${index}`,
@@ -109,7 +118,7 @@ const manyPerms = definePluginPermissions(ManyActions, {
 	),
 })
 
-const definition = () => Reports.address()
+const definition = () => Reports.definitionAddress()
 const request = { subjectKey }
 const event = createPermContext(subjectKey)
 
@@ -134,20 +143,18 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	await using otherDir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
 	await using second = await hostFor(otherDir.path)
-	const primary = PermissionsPlugin.nodeAddress()
-	const consumer = Reports.nodeAddress()
-	const peer = Reports.nodeAddress('peer')
-	await host.start([primary, consumer, peer, AnotherReports.nodeAddress()])
-	await second.start(primary, { initialConfig: { superSubjects: ['island:admin'] } })
-	const isolated = await second.start(consumer)
+	const peer = Reports.fork('peer')
+	await host.start([PermissionsPlugin, Reports, peer, AnotherReports])
+	await second.start(PermissionsPlugin, { initialConfig: { superSubjects: ['island:admin'] } })
+	const isolated = await second.start(Reports)
 	expect('workbench' in host).toBe(false)
-	const permissions = host.require(primary)
+	const permissions = host.require(PermissionsPlugin)
 	const principal = { provider: 'local', subject: 'operator' }
 	expect(permissions.workbenchAccess(principal)).toBe('write')
 	expect(permissions.workbenchAccess({ ...principal, subject: '' })).toBe('none')
-	const reports = host.require(consumer)
+	const reports = host.require(Reports)
 	const sibling = host.require(peer)
-	const other = host.require(AnotherReports.nodeAddress())
+	const other = host.require(AnotherReports)
 	const address = { definition: definition(), action: 'report.export' }
 	const edit = {
 		owner: subject,
@@ -168,7 +175,7 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	await expect(async () => reports.can(event, Object.freeze({}) as Perm.Action)).rejects.toThrow(
 		TypeError,
 	)
-	const foreign = await second.start(DiscordScopes.nodeAddress())
+	const foreign = await second.start(DiscordScopes)
 	const otherContext = event.with(foreign.guild, guildId)
 	await expect(reports.can(otherContext)).resolves.toBe(true)
 	await expect(isolated.can(otherContext)).resolves.toBe(false)
@@ -181,10 +188,10 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	expect(view.can(reportPerms.actions['report.export'])).toBe(true)
 	expect(view.can(reportPerms.actions['report.export'])).toBe(true)
 	expect(byAddress.can(address)).toBe(true)
-	expect(byAddress.can({ ...address, definition: AnotherReports.address() })).toBe(false)
+	expect(byAddress.can({ ...address, definition: AnotherReports.definitionAddress() })).toBe(false)
 
 	const action = reportPerms.actions['report.export']
-	await host.stop(consumer)
+	await host.stop(Reports)
 	expect(await reports.can(event)).toBe(false)
 	expect(await sibling.can(event, action)).toBe(true)
 	expect(siblingView.isFresh).toBe(true)
@@ -197,12 +204,12 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 	expect(await permissions.can(address, event)).toBe(false)
 	expect(await permissions.listActions({ plugin: definition() })).toMatchObject({ items: [] })
-	const fresh = await host.start(consumer)
+	const fresh = await host.start(Reports)
 	expect(await fresh.can(event, action)).toBe(true)
 	expect(await fresh.can(event)).toBe(true)
 	const returned = await permissions.access(event)
 	expect(returned.can(address)).toBe(true)
-	await host.stop(primary)
+	await host.stop(PermissionsPlugin)
 	expect(returned.isFresh).toBe(false)
 	expect(() => returned.can(address)).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 })
@@ -212,10 +219,7 @@ it('checks address batches against one scoped, cancellable policy revision until
 	using clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions, reports] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		Reports.nodeAddress(),
-	])
+	const [permissions, reports] = await host.start([PermissionsPlugin, Reports])
 	const guild = guildDefinition
 	const context = event.with(guild, guildId)
 	const dto = { subjectKey, scopes: [{ key: 'discord.guild', value: String(guildId) }] }
@@ -295,11 +299,10 @@ it('checks address batches against one scoped, cancellable policy revision until
 
 it('persists rules across Hosts and selectively recompiles offline actions and offline scopes', async () => {
 	await using dir = await createDiskFixture({})
-	const node = PermissionsPlugin.nodeAddress()
 	{
 		await using host = await hostFor(dir.path)
-		await host.start([node, Reports.nodeAddress(), DiscordScopes.nodeAddress()])
-		const permissions = host.require(node)
+		await host.start([PermissionsPlugin, Reports, DiscordScopes])
+		const permissions = host.require(PermissionsPlugin)
 		const guild = discordPluginGuild
 		const role = saved(
 			await permissions.createRole({ name: 'Moderator', rank: 42, expectedRevision: 0 }),
@@ -339,7 +342,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 	}
 	{
 		await using host = await hostFor(dir.path)
-		const permissions = await host.start(node)
+		const permissions = await host.start(PermissionsPlugin)
 		const retained = await permissions.listGrants()
 		expect(retained.items).toHaveLength(3)
 		const dormant = await permissions.getSubjectRoleSummary(request) // Warm both base and subject before declarations.
@@ -351,7 +354,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 		expect(offline.steps).toContainEqual(
 			expect.objectContaining({ kind: 'grant', status: 'unregistered-scope' }),
 		)
-		const reports = await host.start(Reports.nodeAddress())
+		const reports = await host.start(Reports)
 		expect(permissions.getStatus().catalogRevision).toBeGreaterThan(dormant.catalogRevision)
 		expect(await reports.can(event)).toBe(true) // Resolved dormant exact rule on base.
 		expect(await reports.can(event, reportPerms.actions['report.read'])).toBe(true)
@@ -360,14 +363,14 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 			scope: discordPluginGuild.of(guildId),
 		})
 		expect(offlineScopeRows.items.map((entry) => entry.kind)).toEqual(['grant', 'membership'])
-		const discord = await host.start(DiscordScopes.nodeAddress())
+		const discord = await host.start(DiscordScopes)
 		const context = event.with(discord.guild, guildId)
 		expect(await reports.can(context)).toBe(false)
 		expect(await reports.can(context, reportPerms.actions['report.read'])).toBe(false)
 		const rereads = read.mock.calls.flatMap(([owners]) => owners)
 		expect(rereads).toContainEqual({ ownerKind: 'subject', ownerId: subjectKey })
 		expect(rereads).not.toContainEqual({ ownerKind: 'role', ownerId: String(BASE_ROLE_ID) })
-		await host.stop(DiscordScopes.nodeAddress())
+		await host.stop(DiscordScopes)
 		expect(await reports.can(context)).toBe(false)
 		saved(
 			await permissions.clearScopePolicy({
@@ -382,7 +385,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 it('rebinds a warm subject comparison after a catalog publication without rereading policy', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const permissions = await host.start(PermissionsPlugin.nodeAddress(), {
+	const permissions = await host.start(PermissionsPlugin, {
 		initialConfig: { superSubjects: [subjectKey] },
 	})
 	const before = await permissions.getSubjectRoleSummary(
@@ -392,7 +395,7 @@ it('rebinds a warm subject comparison after a catalog publication without reread
 	expect(before.outranks).toBe(true)
 	const reads = vi.spyOn(PolicyStore.prototype, 'readOwners')
 
-	await host.start(DiscordScopes.nodeAddress())
+	await host.start(DiscordScopes)
 	await expect(
 		permissions.getSubjectRoleSummary({ subjectKey }, { outranks: { subjectKey: 'member:B' } }),
 	).resolves.toEqual({
@@ -407,7 +410,7 @@ it('checks cancellation and snapshot validity after rendering effective action d
 	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions] = await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
+	const [permissions] = await host.start([PermissionsPlugin, Reports])
 	const expiresAt = now + 60_000
 	saved(
 		await permissions.setGrant({
@@ -440,9 +443,9 @@ it('checks cancellation and snapshot validity after rendering effective action d
 it('publishes rank changes without evicting Owners and removes all polymorphic role grants and member caches on deletion', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const role = saved(
 		await permissions.createRole({ name: 'Responder', rank: 0, expectedRevision: 0 }),
 	)
@@ -500,8 +503,8 @@ it('publishes rank changes without evicting Owners and removes all polymorphic r
 it('rejects invalid batches without changing state, preserves stable IDs and enforces base-role guards', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
 	const rule = {
 		owner: subject,
 		target: { definition: definition(), pattern: 'report.export' },
@@ -556,7 +559,7 @@ it('rejects invalid batches without changing state, preserves stable IDs and enf
 it('requires an active action by default and supports an explicit offline pregrant', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const permissions = await host.start(PermissionsPlugin.nodeAddress())
+	const permissions = await host.start(PermissionsPlugin)
 	const grant = {
 		owner: subject,
 		target: { definition: definition(), pattern: 'report.export' },
@@ -591,7 +594,7 @@ it('requires an active action by default and supports an explicit offline pregra
 		],
 	})
 	expect(saved(pregrant).policyRevision).toBe(1)
-	const reports = await host.start(Reports.nodeAddress())
+	const reports = await host.start(Reports)
 	expect(await reports.can(event)).toBe(true)
 	const miss = await permissions.setGrant({
 		...grant,
@@ -608,9 +611,9 @@ it('requires an active action by default and supports an explicit offline pregra
 it('lets hot requests use the stable revision while cold and half-hot requests rebind after a write', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const role = saved(
 		await permissions.createRole({ name: 'Editor', rank: 10, expectedRevision: 0 }),
 	)
@@ -673,9 +676,9 @@ it('lets hot requests use the stable revision while cold and half-hot requests r
 it('keeps decisive subject rules independent of cold role indexes', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const role = saved(await permissions.createRole({ name: 'Reader', rank: 0, expectedRevision: 0 }))
 	const rule = { target: { definition: definition(), pattern: 'report.export' } } as const
 	saved(
@@ -716,9 +719,9 @@ it('keeps decisive subject rules independent of cold role indexes', async () => 
 it('reads a cold role only when it can change the winning decision', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const revision = () => permissions.getStatus().policyRevision
 	const create = async (name: string, rank: number) =>
 		saved(await permissions.createRole({ name, rank, expectedRevision: revision() })).roleId
@@ -777,9 +780,9 @@ it('reads a cold role only when it can change the winning decision', async () =>
 it('cancels one subscriber, discards an old single-flight across a commit, and drains an admitted read on stop', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const rule = {
 		owner: subject,
 		target: { definition: definition(), pattern: 'report.export' },
@@ -825,7 +828,7 @@ it('cancels one subscriber, discards an old single-flight across a commit, and d
 	await reading.promise
 	let stopped = false
 	const stopping = (async () => {
-		await host.stop(PermissionsPlugin.nodeAddress())
+		await host.stop(PermissionsPlugin)
 		stopped = true
 	})()
 	try {
@@ -836,15 +839,15 @@ it('cancels one subscriber, discards an old single-flight across a commit, and d
 	}
 	expect(await admitted).toBeInstanceOf(Error)
 	await stopping
-	expect(host.isRunning(PermissionsPlugin.nodeAddress())).toBe(false)
+	expect(host.isRunning(PermissionsPlugin)).toBe(false)
 })
 
 it('enters not_ready after an ambiguous commit and recovers the committed revision', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const change = PolicyStore.prototype.applyChanges
 	const activate = PolicyStore.prototype.activate
 	const started = Promise.withResolvers<void>()
@@ -894,9 +897,9 @@ it('enters not_ready after an ambiguous commit and recovers the committed revisi
 it('filters oversized owners in SQL for both direct and view binding and keeps exact scope cleanup indexed', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
-	const reports = host.require(Reports.nodeAddress())
+	await host.start([PermissionsPlugin, Reports])
+	const permissions = host.require(PermissionsPlugin)
+	const reports = host.require(Reports)
 	const scope = projectDefinition
 	const guild = guildDefinition
 	const key = {
@@ -978,15 +981,15 @@ it('filters oversized owners in SQL for both direct and view binding and keeps e
 it('invalidates versioned cursors after policy and catalog publications', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start([PermissionsPlugin.nodeAddress(), ManyActions.nodeAddress()])
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
+	await host.start([PermissionsPlugin, ManyActions])
+	const permissions = host.require(PermissionsPlugin)
 	const first = await permissions.listActions()
 	expect(first.items).toHaveLength(50)
 	const next = await permissions.listActions({ cursor: first.nextCursor! })
 	expect(next.items).toHaveLength(5)
 	const names = [...first.items, ...next.items].map((row) => row.action)
 	expect(names).toEqual(Array.from({ length: 55 }, (_, index) => `more.action.${index}`).sort())
-	await host.start(Reports.nodeAddress())
+	await host.start(Reports)
 	await expect(permissions.listActions({ cursor: first.nextCursor! })).rejects.toBeInstanceOf(
 		PermissionCursorStaleError,
 	)
@@ -1019,7 +1022,7 @@ it('invalidates versioned cursors after policy and catalog publications', async 
 it('renders current descriptions and withdraws actions from cached catalog listings', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions] = await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
+	const [permissions] = await host.start([PermissionsPlugin, Reports])
 	const scope = { plugin: definition() }
 	const search = { ...scope, query: 'READ', locale: 'en' }
 	const first = await permissions.listActions(search)
@@ -1030,7 +1033,7 @@ it('renders current descriptions and withdraws actions from cached catalog listi
 	const next = await permissions.listActions(search)
 	expect(next.items[0]?.description).toBe('Updated translation')
 	expect(describeRead).toHaveBeenLastCalledWith('en')
-	await host.stop(Reports.nodeAddress())
+	await host.stop(Reports)
 	const stopped = await permissions.listActions(scope)
 	expect(stopped.items).toEqual([])
 })
@@ -1038,9 +1041,9 @@ it('renders current descriptions and withdraws actions from cached catalog listi
 it('keeps resolved exact owners hot across catalog publication and rebuilds wildcard owners', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start(PermissionsPlugin.nodeAddress(), { initialConfig: { superSubjects: ['root'] } })
-	const reports = await host.start(Reports.nodeAddress())
-	const permissions = host.require(PermissionsPlugin.nodeAddress())
+	await host.start(PermissionsPlugin, { initialConfig: { superSubjects: ['root'] } })
+	const reports = await host.start(Reports)
+	const permissions = host.require(PermissionsPlugin)
 	saved(
 		await permissions.applyChanges({
 			expectedRevision: 0,
@@ -1077,7 +1080,7 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 	await expect(async () =>
 		reports.can(createPermContext('root'), Object.create(null)),
 	).rejects.toThrow(TypeError)
-	await host.start(ManyActions.nodeAddress())
+	await host.start(ManyActions)
 	expect(await reports.can(createPermContext('exact'))).toBe(true)
 	expect(read).not.toHaveBeenCalled()
 	expect(await reports.can(event)).toBe(true)
@@ -1089,36 +1092,34 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 it('rechecks an action address withdrawn while its decision is loading', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const consumer = Reports.nodeAddress()
-	const [permissions] = await host.start([PermissionsPlugin.nodeAddress(), consumer])
+	const [permissions] = await host.start([PermissionsPlugin, Reports])
 	const readOwners = PolicyStore.prototype.readOwners
 	vi.spyOn(PolicyStore.prototype, 'readOwners').mockImplementationOnce(async function (
 		this: PolicyStore,
 		...args
 	) {
 		const result = await readOwners.apply(this, args)
-		await host.stop(consumer)
+		await host.stop(Reports)
 		return result
 	})
 	expect(await permissions.can({ definition: definition(), action: 'report.read' }, event)).toBe(
 		false,
 	)
-	expect(host.isRunning(consumer)).toBe(false)
+	expect(host.isRunning(Reports)).toBe(false)
 })
 
 it('retries crossed catalog loads three times and preserves unrelated storage failures', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [, reports] = await host.start([PermissionsPlugin.nodeAddress(), Reports.nodeAddress()])
+	const [, reports] = await host.start([PermissionsPlugin, Reports])
 	const original = PolicyStore.prototype.readOwners
-	const churn = ManyActions.nodeAddress()
 	const read = vi.spyOn(PolicyStore.prototype, 'readOwners').mockImplementation(async function (
 		this: PolicyStore,
 		...args
 	) {
 		const result = await original.apply(this, args)
-		if (host.isRunning(churn)) await host.stop(churn)
-		else await host.start(churn)
+		if (host.isRunning(ManyActions)) await host.stop(ManyActions)
+		else await host.start(ManyActions)
 		return result
 	})
 	await expect(reports.can(event)).rejects.toMatchObject({ reason: 'policy_busy' })
@@ -1133,7 +1134,7 @@ it('retries crossed catalog loads three times and preserves unrelated storage fa
 it('replaces a selector’s memberships with permanent bindings and leaves other selectors independent', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const permissions = await host.start(PermissionsPlugin.nodeAddress())
+	const permissions = await host.start(PermissionsPlugin)
 	const first = saved(await permissions.createRole({ name: 'First', expectedRevision: 0 }))
 	const second = saved(await permissions.createRole({ name: 'Second', expectedRevision: 1 }))
 	const scope = projectDefinition
@@ -1198,7 +1199,9 @@ class LabeledMod extends BasePlugin {
 	}
 }
 
-const labeledModPerms = definePluginPermissions(LabeledMod, {
+const LabeledModRef = definePluginRef<LabeledMod>()
+
+const labeledModPerms = definePluginPermissions(LabeledModRef, {
 	scopes: {
 		'labeled.guild': {
 			type: BigInt,
@@ -1222,11 +1225,8 @@ it('evicts only subjects affected by role inheritance changes, tracks inheritedF
 	labeledScopeCalls = 0
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions, mod] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		LabeledMod.nodeAddress(),
-	])
-	const modDef = LabeledMod.address()
+	const [permissions, mod] = await host.start([PermissionsPlugin, LabeledMod])
+	const modDef = LabeledMod.definitionAddress()
 	expect(labeledScopeCalls).toBe(1)
 	const registrationCalls = labeledScopeCalls
 
@@ -1295,7 +1295,7 @@ it('evicts only subjects affected by role inheritance changes, tracks inheritedF
 	})
 
 	// Cold inspection resolves localized scope label/description and exposes canonical action scopeIds.
-	const expectedScopeId = formatPermissionScopeId(modDef, 'labeled.guild')
+	const expectedScopeId = formatPermissionScopeId({ definition: modDef, key: 'labeled.guild' })
 	expect(labeledModPerms.scopes['labeled.guild'].scopeId).toBe(expectedScopeId)
 	const actionsPage = await permissions.listActions({ plugin: modDef })
 	expect(actionsPage.items).toEqual([
@@ -1347,7 +1347,9 @@ class ChatPlugin extends BasePlugin {
 	}
 }
 
-const chatPerms = definePluginPermissions(ChatPlugin, {
+const ChatPluginRef = definePluginRef<ChatPlugin>()
+
+const chatPerms = definePluginPermissions(ChatPluginRef, {
 	scopes: {
 		channel: { type: BigInt, label: 'Chat Channel' },
 	},
@@ -1380,7 +1382,9 @@ class VoicePlugin extends BasePlugin {
 	}
 }
 
-const voicePerms = definePluginPermissions(VoicePlugin, {
+const VoicePluginRef = definePluginRef<VoicePlugin>()
+
+const voicePerms = definePluginPermissions(VoicePluginRef, {
 	scopes: {
 		channel: { type: BigInt, label: 'Voice Channel' },
 	},
@@ -1425,10 +1429,10 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
 	const [permissions, chat, voice, bridge] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		ChatPlugin.nodeAddress(),
-		VoicePlugin.nodeAddress(),
-		BridgeConsumer.nodeAddress(),
+		PermissionsPlugin,
+		ChatPlugin,
+		VoicePlugin,
+		BridgeConsumer,
 	])
 
 	// Two plugins share the same local key "channel", with distinct canonical scopeIds.
@@ -1478,9 +1482,9 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 	expect(byChatEntry.items[0]).toMatchObject({
 		kind: 'grant',
 		grant: {
-			definition: ChatPlugin.address(),
+			definition: ChatPlugin.definitionAddress(),
 			pattern: 'chat.send',
-			selector: [{ definition: ChatPlugin.address(), key: 'channel', values: ['1001'] }],
+			selector: [{ definition: ChatPlugin.definitionAddress(), key: 'channel', values: ['1001'] }],
 		},
 	})
 	expect(byChatScopeId.items).toEqual(byChatEntry.items)
@@ -1491,9 +1495,9 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 	expect(byVoiceEntry.items[0]).toMatchObject({
 		kind: 'grant',
 		grant: {
-			definition: VoicePlugin.address(),
+			definition: VoicePlugin.definitionAddress(),
 			pattern: 'voice.join',
-			selector: [{ definition: VoicePlugin.address(), key: 'channel', values: ['1001'] }],
+			selector: [{ definition: VoicePlugin.definitionAddress(), key: 'channel', values: ['1001'] }],
 		},
 	})
 
@@ -1518,10 +1522,7 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 it('supports static Perm.Action, Perm.ActionPattern, Perm.Scope selectors/entries directly and rejects mixed target inputs', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions, chat] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		ChatPlugin.nodeAddress(),
-	])
+	const [permissions, chat] = await host.start([PermissionsPlugin, ChatPlugin])
 
 	const bob = { kind: 'subject', subjectKey: 'user:bob' } as const
 	// applyChanges with Perm.ActionPattern (.pattern('mod.*'), .all) and Perm.Scope.oneOf
@@ -1597,7 +1598,7 @@ it('supports static Perm.Action, Perm.ActionPattern, Perm.Scope selectors/entrie
 			expectedRevision: 2,
 			owner: bob,
 			target: chatPerms.actions['chat.send'],
-			definition: ChatPlugin.address(),
+			definition: ChatPlugin.definitionAddress(),
 			pattern: 'chat.send',
 			effect: 'allow',
 		} as unknown as Parameters<PermissionsPlugin['setGrant']>[0]),
@@ -1617,7 +1618,7 @@ it('supports static Perm.Action, Perm.ActionPattern, Perm.Scope selectors/entrie
 	expect(() =>
 		permissions.explain(
 			{
-				definition: ChatPlugin.address(),
+				definition: ChatPlugin.definitionAddress(),
 				action: chatPerms.actions['chat.send'],
 			} as unknown as Parameters<PermissionsPlugin['explain']>[0],
 			{ subjectKey: 'user:bob' },
@@ -1636,11 +1637,7 @@ it('supports static Perm.Action, Perm.ActionPattern, Perm.Scope selectors/entrie
 it('filters oversized owners by canonical plugin-owned scopeId in SQL without colliding on identical local keys', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const [permissions, chat, voice] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		ChatPlugin.nodeAddress(),
-		VoicePlugin.nodeAddress(),
-	])
+	const [permissions, chat, voice] = await host.start([PermissionsPlugin, ChatPlugin, VoicePlugin])
 	const guild = guildDefinition
 	const heavy = { kind: 'subject', subjectKey: 'user:heavy' } as const
 	saved(
@@ -1679,10 +1676,10 @@ it('supports Perm.Action targets, updateGrant/updateMembership, plugin definitio
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
 	const [permissions, reports, chat, voice] = await host.start([
-		PermissionsPlugin.nodeAddress(),
-		Reports.nodeAddress(),
-		ChatPlugin.nodeAddress(),
-		VoicePlugin.nodeAddress(),
+		PermissionsPlugin,
+		Reports,
+		ChatPlugin,
+		VoicePlugin,
 	])
 	const alice = { kind: 'subject', subjectKey: 'user:alice' } as const
 
@@ -1759,7 +1756,7 @@ it('supports Perm.Action targets, updateGrant/updateMembership, plugin definitio
 	).policyRevision
 	const aliceRolesAfter = await permissions.listSubjectRoles({ subjectKey: 'user:alice' })
 	expect(aliceRolesAfter.items[0]!.selector).toEqual([
-		{ definition: ChatPlugin.address(), key: 'channel', values: ['20'] },
+		{ definition: ChatPlugin.definitionAddress(), key: 'channel', values: ['20'] },
 	])
 
 	// 5. ScopeResource from context.toScopes() passes directly into listByScope and clearScopePolicy.

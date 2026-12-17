@@ -1,6 +1,10 @@
+import { definePluginRef } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { workbench } from '@pluxel/workbench'
+import type { OtelPlugin } from './index.ts'
+
+const OtelRef = definePluginRef<OtelPlugin>()
 
 const ExportStatus = v.object({
 	state: v.pipe(
@@ -26,20 +30,25 @@ const RuntimeStatus = v.pipe(
 	f.formMeta({ title: '运行状态' }),
 )
 
+export const OtelWorkbenchStatusSchema = RuntimeStatus
 export type OtelWorkbenchStatus = v.InferOutput<typeof RuntimeStatus>
 
-export const OtelWorkbench = workbench.define(import.meta.url, {
-	operations: workbench.content({
-		document: './workbench-guide.md',
-		slots: {
-			status: workbench.data(RuntimeStatus),
-			flush: workbench.action({ label: '立即导出待处理 telemetry' }),
-		},
-		placement: {
-			kind: 'tab',
-			label: '运维说明',
-			icon: 'text-recognition',
-			order: 80,
-		},
-	}),
+export const OtelWorkbench = workbench.define({
+	owner: OtelRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		operations: workbench.content({
+			document: './workbench-guide.md',
+			slots: {
+				status: workbench.data(RuntimeStatus),
+				flush: workbench.action({ label: '立即导出待处理 telemetry' }),
+			},
+			placement: {
+				kind: 'tab',
+				label: '运维说明',
+				icon: 'text-recognition',
+				order: 80,
+			},
+		}),
+	},
 })

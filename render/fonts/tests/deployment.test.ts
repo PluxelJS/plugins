@@ -3,16 +3,10 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parsePluginNodeAddress, defineServiceRef } from '@pluxel/core'
+import { defineServiceRef } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
-import {
-	plugin,
-	defineHostApplication,
-	fromEnv,
-	fromFile,
-	resolveHostApplication,
-} from '@pluxel/host'
-import { createResolvedHost } from '@pluxel/host/internal'
+import { plugin, defineApplication, fromEnv, fromFile } from '@pluxel/host'
+import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { createTestHost } from '@pluxel/test'
 import { describe, expect, it } from 'vitest'
 import { FontsPlugin } from '../src/index.ts'
@@ -29,8 +23,8 @@ const fontPath = [
 describe('Fonts deployment without Workbench', () => {
 	it('runs its core capability and saves preferences with no services', async () => {
 		await using host = await createTestHost({ services: [] })
-		await host.start(FontsPlugin.nodeAddress(), { initialConfig: { defaultFamily: 'serif' } })
-		const fonts = host.require(FontsPlugin.nodeAddress())
+		await host.start(FontsPlugin, { initialConfig: { defaultFamily: 'serif' } })
+		const fonts = host.require(FontsPlugin)
 		expect(fonts.ctx.service(WorkbenchRef)).toBeUndefined()
 		expect(fonts.ctx.fs).toBeTypeOf('function')
 		expect(fonts.defaultFont).toMatchObject({ family: 'serif', source: 'config' })
@@ -49,7 +43,7 @@ describe('Fonts deployment without Workbench', () => {
 			const root = await mkdtemp(join(tmpdir(), 'pluxel-fonts-deployment-'))
 			try {
 				await writeFile(join(root, 'fonts.json'), JSON.stringify({ defaultFamily: 'monospace' }))
-				const application = defineHostApplication(() => ({
+				const application = defineApplication(() => ({
 					plugins: [
 						plugin(FontsPlugin, {
 							autoStart: true,
@@ -77,8 +71,8 @@ describe('Fonts deployment without Workbench', () => {
 				expect(resource.family).toBeUndefined()
 				const bytes = await fonts.readPortableFont(resource.id)
 				expect(bytes.byteLength).toBe(resource.byteLength)
-				await host.stopNode(FontsPlugin.nodeAddress())
-				await host.startNode(FontsPlugin.nodeAddress())
+				await host.stopNode(FontsPlugin)
+				await host.startNode(FontsPlugin)
 				const restarted = plugins.getInstance(FontsPlugin)!
 				expect(restarted).not.toBe(fonts)
 				expect(restarted.portableFonts.fonts).toHaveLength(1)
@@ -97,22 +91,22 @@ describe('Fonts deployment without Workbench', () => {
 			await using host = await createTestHost({ services: [] })
 			const failure = await host.commitExpectFail((change) => {
 				change.catalog.add([FontsPlugin])
-				change.start(FontsPlugin.nodeAddress(), {
+				change.start(FontsPlugin, {
 					initialConfig: { files: [fontPath!, join(tmpdir(), crypto.randomUUID(), 'missing.ttf')] },
 				})
 			})
 			expect(failure.lifecycleReport.issues).toContainEqual(
 				expect.objectContaining({
-					plugin: parsePluginNodeAddress(FontsPlugin.nodeAddress()),
+					plugin: FontsPlugin.nodeAddress(),
 					kind: 'start_failed',
 					message: expect.stringContaining('Cannot read configured font file'),
 				}),
 			)
-			expect(host.isRunning(FontsPlugin.nodeAddress())).toBe(false)
-			const result = await host.config.patch(FontsPlugin.nodeAddress(), { set: { files: [] } })
+			expect(host.isRunning(FontsPlugin)).toBe(false)
+			const result = await host.config.patch(FontsPlugin, { set: { files: [] } })
 			expect(result.ok).toBe(true)
-			await host.start(FontsPlugin.nodeAddress())
-			expect(host.require(FontsPlugin.nodeAddress()).portableFonts.fonts).toEqual([])
+			await host.start(FontsPlugin)
+			expect(host.require(FontsPlugin).portableFonts.fonts).toEqual([])
 		},
 	)
 })

@@ -345,7 +345,7 @@ it('shows reviewed export changes, fork state and the consumers of a removed pro
 				bindings: [
 					{
 						consumer: parsePluginNodeReference(required),
-						requirement: parsePluginDefinitionReference(provider),
+						token: parsePluginDefinitionReference(provider),
 						previous: parsePluginNodeReference(provider),
 						selected: null,
 					},

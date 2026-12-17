@@ -13,7 +13,7 @@ const options: ConnectOptions = {
 let endpoint: string
 const connections: Browser[] = []
 
-@Plugin(Playwright)
+@Plugin({ provides: Playwright })
 class NativeProvider extends Playwright {
 	protected override async connect(signal: AbortSignal): Promise<Browser> {
 		signal.throwIfAborted()
@@ -43,9 +43,9 @@ it('connects two owned generations to one native Playwright server with full con
 	try {
 		for (let run = 0; run < 2; run++) {
 			await using host = await createTestHost()
-			await host.start(NativeProvider.nodeAddress())
+			await host.start(NativeProvider)
 			const browser = connections[run]!
-			const consumer = await host.start(Consumer.nodeAddress())
+			const consumer = await host.start(Consumer)
 			const context = await consumer.open()
 			let closed = false
 			context.once('close', () => {
@@ -55,10 +55,10 @@ it('connects two owned generations to one native Playwright server with full con
 			await page.setContent('<!doctype html><title>Native provider</title><p>owned context</p>')
 			expect(await page.title()).toBe('Native provider')
 			expect(await page.locator('p').innerText()).toBe('owned context')
-			await host.stop(Consumer.nodeAddress())
+			await host.stop(Consumer)
 			expect(closed).toBe(true)
 			expect(browser.isConnected()).toBe(true)
-			await host.stop(NativeProvider.nodeAddress())
+			await host.stop(NativeProvider)
 			expect(browser.isConnected()).toBe(false)
 			expect(server.process().exitCode).toBeNull()
 		}

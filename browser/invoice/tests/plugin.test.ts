@@ -5,8 +5,7 @@ import { candidate, Consumer, image, invoice, response, settings, setup } from '
 import { InvoiceConsumer } from '../examples/consumer.ts'
 import application from '../examples/application.ts'
 import { requireVaultHost } from '@pluxel/core/internal'
-import { createResolvedHost } from '@pluxel/host/internal'
-import { resolveHostApplication } from '@pluxel/host'
+import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 
 afterEach(() => {
 	vi.restoreAllMocks()
@@ -39,7 +38,7 @@ it('resolves the production example Vault binding and executes its review branch
 	)
 	const { host } = await setup()
 	await using _owned = host
-	const consumer = await host.start(InvoiceConsumer.nodeAddress())
+	const consumer = await host.start(InvoiceConsumer)
 	expect(await consumer.check(image)).toMatchObject({
 		state: 'review',
 		result: { status: 'needs_review', fields: ['kind'] },
@@ -207,7 +206,7 @@ it.each([Consumer, InvoicePlugin])(
 		const pending = consumer.extract().catch((error: unknown) => error)
 		await entered.promise
 		await expect(consumer.extract()).rejects.toMatchObject({ code: 'busy' })
-		await host.stop(owner.nodeAddress())
+		await host.stop(owner)
 		expect(await pending).toMatchObject({ code: 'stopped' })
 	},
 )

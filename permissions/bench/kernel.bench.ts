@@ -1,10 +1,7 @@
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import type { Perm, PermissionEngine } from '@pluxel/services/permissions'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import {
-	definitionCodec,
-	scopeDefinitions,
-} from '../../../packages/services/src/permissions/definition.ts'
+import { scopeDefinitions } from '../../../packages/services/src/permissions/definition.ts'
 import type { PermissionScopeSelectorDto } from '../src/contracts.ts'
 import { AccessView } from '../src/evaluator.ts'
 import { contextKeys } from '../src/input.ts'
@@ -121,7 +118,7 @@ function kernelFixture() {
 	// Observe encoding on the native context, including newly created events.
 	function observeEncoding<Definition extends object>(declaration: Definition): Definition {
 		const meta = scopeDefinitions.get(declaration)!
-		const codec = definitionCodec(declaration)
+		const { codec } = meta
 		scopeDefinitions.set(declaration, {
 			...meta,
 			codec: {
@@ -134,10 +131,14 @@ function kernelFixture() {
 		})
 		return declaration
 	}
-	const guildKey = catalog.addScope(observeEncoding(fixtureScope('guild', String)))
-	const channelKey = catalog.addScope(observeEncoding(fixtureScope('channel', Number)))
-	const resource = catalog.addScope(observeEncoding(fixtureScope('resource', BigInt)))
-	const project = catalog.addScope(observeEncoding(fixtureScope('scope', String)))
+	const guildKey = catalog.addScope(observeEncoding(fixtureScope({ key: 'guild', type: String })))
+	const channelKey = catalog.addScope(
+		observeEncoding(fixtureScope({ key: 'channel', type: Number })),
+	)
+	const resource = catalog.addScope(
+		observeEncoding(fixtureScope({ key: 'resource', type: BigInt })),
+	)
+	const project = catalog.addScope(observeEncoding(fixtureScope({ key: 'scope', type: String })))
 	const description = () => {
 		counters.descriptions++
 		return 'Report action'

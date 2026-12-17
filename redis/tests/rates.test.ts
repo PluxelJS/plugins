@@ -37,7 +37,7 @@ function cloneOptions(options: ScriptOptions): ScriptOptions {
 	return { keys: [...options.keys], arguments: [...options.arguments] }
 }
 
-@Plugin(Redis)
+@Plugin({ provides: Redis })
 class FakeRatesRedisPlugin extends Redis {
 	readonly fake = new FakeRatesRedisClient()
 	readonly selectedIds: string[] = []
@@ -84,18 +84,18 @@ describe('@pluxel/plugin-redis rates backend', () => {
 			await using host = await createTestHost()
 
 			await host.commit((change) => {
-				change.start(FakeRatesRedisPlugin.nodeAddress())
-				change.start(RedisRatesBackendPlugin.nodeAddress(), {
+				change.start(FakeRatesRedisPlugin)
+				change.start(RedisRatesBackendPlugin, {
 					initialConfig: {
 						connectionId: 'rates',
 						keyPrefix: 'pluxel:{rates}:',
 					},
 				})
-				change.start(RatesPlugin.nodeAddress())
-				change.start(RedisRatesConsumer.nodeAddress())
+				change.start(RatesPlugin)
+				change.start(RedisRatesConsumer)
 			})
-			const consumer = host.require(RedisRatesConsumer.nodeAddress())
-			const redis = host.require(FakeRatesRedisPlugin.nodeAddress()).fake
+			const consumer = host.require(RedisRatesConsumer)
+			const redis = host.require(FakeRatesRedisPlugin).fake
 			let slidingLogSource = ''
 
 			for (const policy of policies) {
@@ -125,7 +125,7 @@ describe('@pluxel/plugin-redis rates backend', () => {
 			expect(slidingLogSource).toContain("'(' .. cutoff, '+inf', 'WITHSCORES'")
 			expect(redis.evalShaCalls).toHaveLength(4)
 			expect(redis.evalCalls).toHaveLength(4)
-			expect(host.require(FakeRatesRedisPlugin.nodeAddress()).selectedIds).toEqual(['rates'])
+			expect(host.require(FakeRatesRedisPlugin).selectedIds).toEqual(['rates'])
 		}
 	})
 
@@ -134,15 +134,13 @@ describe('@pluxel/plugin-redis rates backend', () => {
 			await using host = await createTestHost()
 
 			await host.start([
-				FakeRatesRedisPlugin.nodeAddress(),
-				RedisRatesBackendPlugin.nodeAddress(),
-				RatesPlugin.nodeAddress(),
-				RedisRatesConsumer.nodeAddress(),
+				FakeRatesRedisPlugin,
+				RedisRatesBackendPlugin,
+				RatesPlugin,
+				RedisRatesConsumer,
 			])
-			const limiter = host
-				.require(RedisRatesConsumer.nodeAddress())
-				.rates.use('stable', policies[0]!)
-			const redis = host.require(FakeRatesRedisPlugin.nodeAddress()).fake
+			const limiter = host.require(RedisRatesConsumer).rates.use('stable', policies[0]!)
+			const redis = host.require(FakeRatesRedisPlugin).fake
 			await limiter.consume('first')
 			redis.reply = [0, 0, 250, 5_001_000]
 			expect(await limiter.consume('second')).toEqual({
@@ -163,15 +161,13 @@ describe('@pluxel/plugin-redis rates backend', () => {
 			await using host = await createTestHost()
 
 			await host.start([
-				FakeRatesRedisPlugin.nodeAddress(),
-				RedisRatesBackendPlugin.nodeAddress(),
-				RatesPlugin.nodeAddress(),
-				RedisRatesConsumer.nodeAddress(),
+				FakeRatesRedisPlugin,
+				RedisRatesBackendPlugin,
+				RatesPlugin,
+				RedisRatesConsumer,
 			])
-			const limiter = host
-				.require(RedisRatesConsumer.nodeAddress())
-				.rates.use('conflict', policies[1]!)
-			const redis = host.require(FakeRatesRedisPlugin.nodeAddress()).fake
+			const limiter = host.require(RedisRatesConsumer).rates.use('conflict', policies[1]!)
+			const redis = host.require(FakeRatesRedisPlugin).fake
 			redis.reply = [-1, 'token-bucket', 10, 60_000, 20]
 			await expect(limiter.consume('user')).rejects.toMatchObject({
 				code: 'rates_policy_conflict',

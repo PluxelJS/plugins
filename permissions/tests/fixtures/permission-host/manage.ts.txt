@@ -8,7 +8,7 @@ export default (async (sdk, { input, signal }) => {
 		definition: PluginDefinitionAddress
 		entrypointsDefinition: PluginDefinitionAddress
 	}
-	const { instance } = await sdk.plugin(PermissionsPlugin.nodeAddress()).instance()
+	const { instance } = await sdk.plugin(PermissionsPlugin).instance()
 	const { policyRevision } = await instance.getStatus()
 	const owner = { kind: 'subject', subjectKey: 'discord:42' } as const
 	const action = 'export'

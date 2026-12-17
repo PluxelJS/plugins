@@ -579,7 +579,10 @@ function isOwner(owner: StoredOwner) {
 
 function inScope(table: typeof G | typeof M, resource: Perm.ScopeResource) {
 	return and(
-		eq(table.primaryScopeKey, formatPermissionScopeId(resource.definition, resource.key)),
+		eq(
+			table.primaryScopeKey,
+			formatPermissionScopeId({ definition: resource.definition, key: resource.key }),
+		),
 		eq(table.primaryScopeVal, resource.value),
 	)
 }
@@ -628,7 +631,7 @@ function contextFilters(table: typeof G | typeof M, context: readonly Perm.Scope
 		return [and(isNull(table.primaryScopeKey), eq(table.selectorJson, '[]'))!]
 	const facts = JSON.stringify(
 		context.map((item) => ({
-			scopeId: formatPermissionScopeId(item.definition, item.key),
+			scopeId: formatPermissionScopeId({ definition: item.definition, key: item.key }),
 			value: item.value,
 		})),
 	)

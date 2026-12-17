@@ -20,7 +20,7 @@ async function startCanvasFixture(
 ): Promise<void> {
 	await host.commit((change) => {
 		change.catalog.add(plugins)
-		change.start(plugins.map((plugin) => plugin.nodeAddress()))
+		change.start(plugins)
 	})
 }
 
@@ -28,7 +28,7 @@ describe('Canvas table tools', () => {
 	it('lays out bounded Pretext text and draws onto a caller-owned root surface', async () => {
 		await using host = await createTestHost()
 		await startCanvasFixture(host, [FontsPlugin, CanvasPlugin, CanvasTableConsumer])
-		const canvas = host.require(CanvasTableConsumer.nodeAddress()).canvas
+		const canvas = host.require(CanvasTableConsumer).canvas
 		const font = `14px ${canvas.defaultFont.cssFamily}`
 		const table = layoutTable({
 			x: 8,
@@ -96,7 +96,7 @@ describe('Canvas table tools', () => {
 	it('uses the same table path with a detached worker text adapter', async () => {
 		await using host = await createTestHost()
 		await startCanvasFixture(host, [FontsPlugin, CanvasPlugin, CanvasTableConsumer])
-		const snapshot = host.require(CanvasTableConsumer.nodeAddress()).canvas.workerSnapshot
+		const snapshot = host.require(CanvasTableConsumer).canvas.workerSnapshot
 		const workerCanvas = createCanvasWorkerAdapter(structuredClone(snapshot))
 		const workerText = createCanvasWorkerTextLayout(structuredClone(snapshot))
 		try {

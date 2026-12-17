@@ -1,5 +1,4 @@
 import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
-import { elysia } from '@pluxel/services/elysia'
 import { createTestHost } from '@pluxel/test'
 import * as v from 'valibot'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -119,8 +118,8 @@ beforeEach(() => {
 describe('@pluxel/plugin-redis', () => {
 	it('demonstrates a domain Result for GET absence while preserving empty values and command failures', async () => {
 		await using host = await createTestHost()
-		await host.start([RedisPlugin.nodeAddress(), DraftsPlugin.nodeAddress()])
-		const drafts = host.require(DraftsPlugin.nodeAddress())
+		await host.start([RedisPlugin, DraftsPlugin])
+		const drafts = host.require(DraftsPlugin)
 		redisMock.client.get.mockResolvedValueOnce('').mockResolvedValueOnce(null)
 		const empty = await drafts.read('empty')
 		expect(empty.unwrap()).toBe('')
@@ -131,7 +130,7 @@ describe('@pluxel/plugin-redis', () => {
 		const offline = new Error('connection lost')
 		redisMock.client.get.mockRejectedValueOnce(offline)
 		await expect(drafts.read('offline')).rejects.toBe(offline)
-		await host.stop(RedisPlugin.nodeAddress())
+		await host.stop(RedisPlugin)
 		await expect(drafts.read('stopped')).rejects.toThrow(Error)
 	})
 
@@ -139,9 +138,9 @@ describe('@pluxel/plugin-redis', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start([RedisPlugin.nodeAddress(), RedisConsumer.nodeAddress()])
+			await host.start([RedisPlugin, RedisConsumer])
 
-			const consumer = host.require(RedisConsumer.nodeAddress())
+			const consumer = host.require(RedisConsumer)
 			const handle = consumer.redis.connection()
 			expect(handle.client).toBe(redisMock.client)
 			expect(redisMock.createClient).toHaveBeenCalledWith(
@@ -149,7 +148,7 @@ describe('@pluxel/plugin-redis', () => {
 					url: 'redis://127.0.0.1:6379',
 					database: 0,
 					name: `pluxel:${formatPluginNodeReference(
-						host.require(RedisPlugin.nodeAddress()).ctx.pluginInfo.nodeAddress,
+						host.require(RedisPlugin).ctx.pluginInfo.nodeAddress,
 					)}:default`,
 					commandsQueueMaxLength: 10_000,
 					disableOfflineQueue: true,
@@ -158,7 +157,7 @@ describe('@pluxel/plugin-redis', () => {
 			expect(redisMock.client.on).toHaveBeenCalledTimes(4)
 			expect(redisMock.client.on).toHaveBeenCalledWith('error', expect.any(Function))
 
-			await host.stop(RedisPlugin.nodeAddress())
+			await host.stop(RedisPlugin)
 			expect(redisMock.client.close).toHaveBeenCalledOnce()
 			expect(() => handle.client).toThrow('Plugin owner stopped')
 		}
@@ -166,15 +165,12 @@ describe('@pluxel/plugin-redis', () => {
 
 	it('publishes live connection state and a bounded transient PING form', async () => {
 		{
-			await using host = await createTestHost({
-				workbench: true,
-				services: [elysia()],
-			})
+			await using host = await createTestHost({ workbench: true })
 
-			await host.start(RedisPlugin.nodeAddress())
+			await host.start(RedisPlugin)
 
 			using opened = await host.workbench.open({
-				target: RedisPlugin.nodeAddress(),
+				target: RedisPlugin,
 				entry: RedisWorkbench.connections,
 				principal: { provider: 'local', subject: 'operator' },
 			})
@@ -278,7 +274,7 @@ describe('@pluxel/plugin-redis', () => {
 			await using host = await createTestHost()
 
 			await host.commit((change) => {
-				change.start(RedisPlugin.nodeAddress(), {
+				change.start(RedisPlugin, {
 					initialConfig: {
 						connections: {
 							east: { url: 'redis://east.example:6379', database: 1 },
@@ -286,28 +282,23 @@ describe('@pluxel/plugin-redis', () => {
 						},
 					},
 				})
-				change.start(RedisConsumerA.nodeAddress())
-				change.start(RedisConsumerB.nodeAddress())
+				change.start(RedisConsumerA)
+				change.start(RedisConsumerB)
 			})
-			const eastConnection = host.require(RedisConsumerA.nodeAddress()).redis.connection('east')
-			const westConnection = host.require(RedisConsumerB.nodeAddress()).redis.connection('west')
+			const eastConnection = host.require(RedisConsumerA).redis.connection('east')
+			const westConnection = host.require(RedisConsumerB).redis.connection('west')
 			expect(eastConnection.client).toBe(east.client)
 			expect(westConnection.client).toBe(west.client)
-			expect(host.require(RedisConsumerA.nodeAddress()).redis.connection('east')).toBe(
-				eastConnection,
+			expect(host.require(RedisConsumerA).redis.connection('east')).toBe(eastConnection)
+			expect(host.require(RedisConsumerA).redis.connectionIds()).toEqual(['east', 'west'])
+			expect(() => host.require(RedisConsumerA).redis.connection('missing')).toThrowError(
+				expect.objectContaining({ code: 'redis_connection_not_found' }),
 			)
-			expect(host.require(RedisConsumerA.nodeAddress()).redis.connectionIds()).toEqual([
-				'east',
-				'west',
-			])
-			expect(() =>
-				host.require(RedisConsumerA.nodeAddress()).redis.connection('missing'),
-			).toThrowError(expect.objectContaining({ code: 'redis_connection_not_found' }))
 			expect(redisMock.createClient.mock.calls).toEqual([
 				[expect.objectContaining({ url: 'redis://east.example:6379', database: 1 })],
 				[expect.objectContaining({ url: 'redis://west.example:6379', database: 2 })],
 			])
-			await host.stop(RedisConsumerA.nodeAddress())
+			await host.stop(RedisConsumerA)
 			expect(east.client.close).not.toHaveBeenCalled()
 			expect(() => eastConnection.client).toThrow('Plugin owner stopped')
 			expect(west.client.close).not.toHaveBeenCalled()
@@ -329,12 +320,12 @@ describe('@pluxel/plugin-redis', () => {
 			.mockImplementationOnce(() => failed.client)
 			.mockImplementationOnce(() => good.client)
 		await using host = await createTestHost()
-		await host.start(RedisPlugin.nodeAddress(), {
+		await host.start(RedisPlugin, {
 			initialConfig: { connections: { broken: {}, healthy: {} } },
 		})
-		const consumer = await host.start(RedisConsumer.nodeAddress())
+		const consumer = await host.start(RedisConsumer)
 		expect(failed.client.destroy).toHaveBeenCalledOnce()
-		expect(host.isRunning(RedisPlugin.nodeAddress())).toBe(true)
+		expect(host.isRunning(RedisPlugin)).toBe(true)
 		expect(() => consumer.redis.connection('broken')).toThrow(
 			expect.objectContaining({ code: 'error' }),
 		)

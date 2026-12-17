@@ -2,7 +2,7 @@ import * as nativeFs from 'node:fs'
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { createTestHost } from '@pluxel/test'
 import { Passthrough, type ZenFsConfig } from '@pluxel/core/fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -51,19 +51,19 @@ async function withPersistentCache(
 	await using host = await createTestHost({
 		services: [],
 		coreConfig: { zenfs: storage },
-		document: false,
+		document: 'session',
 	})
 	await host.commit((change) => {
-		change.start(MemoryCacheBackendPlugin.nodeAddress(), {
+		change.start(MemoryCacheBackendPlugin, {
 			initialConfig: {
 				...(options.maxEntries === undefined ? {} : { maxEntries: options.maxEntries }),
 				persistence,
 			},
 		})
-		change.start(CachePlugin.nodeAddress())
-		change.start(PersistentCacheConsumer.nodeAddress())
+		change.start(CachePlugin)
+		change.start(PersistentCacheConsumer)
 	})
-	await fn(host.require(PersistentCacheConsumer.nodeAddress()).cache)
+	await fn(host.require(PersistentCacheConsumer).cache)
 }
 
 describe('MemoryCacheBackendPlugin persistence', () => {
@@ -194,13 +194,13 @@ describe('MemoryCacheBackendPlugin persistence', () => {
 	it('fails lifecycle honestly when durable storage is unavailable', async () => {
 		await using host = await createTestHost()
 		const failure = await host.commitExpectFail((change) => {
-			change.start(MemoryCacheBackendPlugin.nodeAddress(), {
+			change.start(MemoryCacheBackendPlugin, {
 				initialConfig: { maxEntries: 10, persistence: { mode: 'durable', flushIntervalMs: 1_000 } },
 			})
 		})
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
-				plugin: parsePluginNodeAddress(MemoryCacheBackendPlugin.nodeAddress()),
+				plugin: MemoryCacheBackendPlugin.nodeAddress(),
 				kind: 'start_failed',
 				message: expect.stringMatching(/durable|ephemeral/i),
 			}),
@@ -234,16 +234,16 @@ describe('MemoryCacheBackendPlugin persistence', () => {
 		await using host = await createTestHost({
 			services: [],
 			coreConfig: { zenfs: instrumented },
-			document: false,
+			document: 'session',
 		})
 		const failure = await host.commitExpectFail((change) => {
-			change.start(MemoryCacheBackendPlugin.nodeAddress(), {
+			change.start(MemoryCacheBackendPlugin, {
 				initialConfig: { maxEntries: 10, persistence: { mode: 'durable', flushIntervalMs: 1_000 } },
 			})
 		})
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
-				plugin: parsePluginNodeAddress(MemoryCacheBackendPlugin.nodeAddress()),
+				plugin: MemoryCacheBackendPlugin.nodeAddress(),
 				kind: 'start_failed',
 				message: expect.stringContaining('could not be restored'),
 			}),

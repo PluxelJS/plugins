@@ -22,7 +22,7 @@ const dependencyFacts = Type.Object({
 	provides: Type.Optional(definition),
 	forkable: Type.Optional(Type.Boolean()),
 })
-const kindWithProvider = { requirement: definition, provider: node, message: text }
+const kindWithProvider = { token: definition, provider: node, message: text }
 const issue = Type.Union([
 	Type.Object({ kind: Type.Literal('consumer_unavailable'), consumer: node, message: text }),
 	Type.Object({
@@ -52,7 +52,7 @@ const issue = Type.Union([
 	Type.Object({
 		kind: Type.Literal('missing_required_provider'),
 		consumer: node,
-		requirement: definition,
+		token: definition,
 		message: text,
 	}),
 ])
@@ -88,7 +88,7 @@ const review = Type.Union([
 		unprovided: Type.Array(
 			Type.Object({
 				definition,
-				requirement: definition,
+				token: definition,
 				kind: Type.Union([
 					Type.Literal('required'),
 					Type.Literal('optional'),
@@ -102,7 +102,7 @@ const review = Type.Union([
 		bindings: Type.Array(
 			Type.Object({
 				consumer: node,
-				requirement: definition,
+				token: definition,
 				previous: Type.Union([node, Type.Null()]),
 				selected: Type.Union([node, Type.Null()]),
 			}),

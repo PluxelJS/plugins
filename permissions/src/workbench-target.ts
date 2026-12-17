@@ -1,4 +1,4 @@
-import { assertWorkbenchPortableValue } from '@pluxel/workbench'
+import { validateWorkbenchPortableValue } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { PermissionEditReceipt, PermissionEditResult } from './contracts.ts'
 import type { PermissionsPlugin } from './index.ts'
@@ -39,12 +39,13 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 
 	accessDto() {
 		this.#signal.throwIfAborted()
-		const dto = {
-			writable: this.#writable,
-			...(this.#candidates.available() && { candidates: true as const }),
-		}
-		assertWorkbenchPortableValue(dto, 'Permissions access')
-		return dto
+		return validateWorkbenchPortableValue(
+			{
+				writable: this.#writable,
+				...(this.#candidates.available() && { candidates: true as const }),
+			},
+			'Permissions access',
+		)
 	}
 
 	searchCandidatesDto(input: Input<'searchCandidatesDto'>) {
@@ -151,8 +152,7 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 		this.#signal.throwIfAborted()
 		const value = await operation()
 		this.#signal.throwIfAborted()
-		assertWorkbenchPortableValue(value, 'Permissions snapshot')
-		return value
+		return validateWorkbenchPortableValue(value, 'Permissions snapshot')
 	}
 
 	async #write<T extends PermissionEditReceipt>(
@@ -167,7 +167,6 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 					ok: false,
 					error: { code: 'forbidden', message: 'Current management session is read-only.' },
 				}
-		assertWorkbenchPortableValue(result, 'Permissions mutation result')
-		return result
+		return validateWorkbenchPortableValue(result, 'Permissions mutation result')
 	}
 }

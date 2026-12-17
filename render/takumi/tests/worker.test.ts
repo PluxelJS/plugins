@@ -8,8 +8,14 @@ import { TakumiPlugin } from '../src/index.ts'
 import type { ProbeInput, ProbeOutput } from './fixtures/probe.ts'
 import { describe, expect, it } from 'vitest'
 
-const a = defineWorkerTask<ProbeInput, ProbeOutput>(import.meta.url, './fixtures/probe-a.ts')
-const b = defineWorkerTask<ProbeInput, ProbeOutput>(import.meta.url, './fixtures/probe-b.ts')
+const a = defineWorkerTask<ProbeInput, ProbeOutput>({
+	moduleUrl: import.meta.url,
+	entry: './fixtures/probe-a.ts',
+})
+const b = defineWorkerTask<ProbeInput, ProbeOutput>({
+	moduleUrl: import.meta.url,
+	entry: './fixtures/probe-b.ts',
+})
 
 @Plugin()
 class Consumer extends BasePlugin {
@@ -29,7 +35,7 @@ async function fixture() {
 	})
 	await host.commit((change) => {
 		change.catalog.add([TakumiPlugin, Consumer])
-		change.start(Consumer.nodeAddress())
+		change.start(Consumer)
 	})
 	return host
 }
@@ -37,7 +43,7 @@ async function fixture() {
 describe('Takumi shared Workers', () => {
 	it('renders native HTML, Node, SVG and animation through the official task artifact', async () => {
 		await using host = await fixture()
-		const { takumi } = host.require(Consumer.nodeAddress())
+		const { takumi } = host.require(Consumer)
 		const html = '<div style="width:100%;height:100%;background:#123456"></div>'
 		const options = { width: 80, height: 40, emoji: 'from-font' as const }
 		expect(await takumi.renderSvgInWorker(html, options)).toBe(
@@ -68,7 +74,7 @@ describe('Takumi shared Workers', () => {
 
 	it('initializes one live Worker and its font-set LRU without requiring a render input', async () => {
 		await using host = await fixture()
-		const consumer = host.require(Consumer.nodeAddress())
+		const consumer = host.require(Consumer)
 		const { takumi } = consumer
 		await expect(takumi.prepareRenderer()).resolves.toBeUndefined()
 		const first = await consumer.probe('a')
@@ -93,7 +99,7 @@ describe('Takumi shared Workers', () => {
 
 	it('loads ordinary fonts during preparation and rejects copied handles before dispatch', async () => {
 		await using host = await fixture()
-		const { takumi } = host.require(Consumer.nodeAddress())
+		const { takumi } = host.require(Consumer)
 		const fonts = await prepareWorkerFonts([new Uint8Array([1, 2, 3])])
 		await expect(takumi.prepareRenderer({ fonts: structuredClone(fonts) })).rejects.toThrow(
 			'original handle',
@@ -108,7 +114,7 @@ describe('Takumi shared Workers', () => {
 
 	it('dispatches prepared subsets only when their unicode range is needed', async () => {
 		await using host = await fixture()
-		const { takumi } = host.require(Consumer.nodeAddress())
+		const { takumi } = host.require(Consumer)
 		// Deliberately invalid bytes expose whether the native loader was invoked.
 		const fonts = await prepareWorkerFonts([
 			{
@@ -134,7 +140,7 @@ describe('Takumi shared Workers', () => {
 
 	it('shares native resources across independent task bundles while keeping React in each bundle', async () => {
 		await using host = await fixture()
-		const consumer = host.require(Consumer.nodeAddress())
+		const consumer = host.require(Consumer)
 		const first = await consumer.probe('a')
 		const second = await consumer.probe('a')
 		const other = await consumer.probe('b')
@@ -150,7 +156,7 @@ describe('Takumi shared Workers', () => {
 
 	it('keeps the main loop responsive, rejects excess work, and aborts queued work without parsing', async () => {
 		await using host = await fixture()
-		const consumer = host.require(Consumer.nodeAddress())
+		const consumer = host.require(Consumer)
 		const gate = new Int32Array(new SharedArrayBuffer(12))
 		const blocked = consumer.probe('a', { gate })
 		try {
@@ -182,7 +188,7 @@ describe('Takumi shared Workers', () => {
 
 	it('retires a cancelled task thread before accepting replacement work', async () => {
 		await using host = await fixture()
-		const consumer = host.require(Consumer.nodeAddress())
+		const consumer = host.require(Consumer)
 		const first = await consumer.probe('a')
 		const gate = new Int32Array(new SharedArrayBuffer(12))
 		const controller = new AbortController()
@@ -205,7 +211,7 @@ describe('Takumi shared Workers', () => {
 
 	it('rejects local-only options and main-thread use of the Worker leaf', async () => {
 		await using host = await fixture()
-		const { takumi } = host.require(Consumer.nodeAddress())
+		const { takumi } = host.require(Consumer)
 		await expect(takumi.renderInWorker('<div/>', { renderer: {} } as never)).rejects.toThrow(
 			'worker-local template',
 		)

@@ -216,7 +216,7 @@ describe('S3Plugin local backend', () => {
 		{
 			await using host = await createTestHost()
 
-			await host.start(S3Plugin.nodeAddress(), {
+			await host.start(S3Plugin, {
 				initialConfig: {
 					buckets: {
 						default: {
@@ -230,11 +230,11 @@ describe('S3Plugin local backend', () => {
 					},
 				},
 			})
-			await host.start(LocalS3Consumer.nodeAddress())
-			const capability = host.require(LocalS3Consumer.nodeAddress()).s3
+			await host.start(LocalS3Consumer)
+			const capability = host.require(LocalS3Consumer).s3
 			const bucket = capability.bucket()
 			const client = bucket.client
-			await host.stop(S3Plugin.nodeAddress())
+			await host.stop(S3Plugin)
 			expect(() => bucket.client).toThrow('Plugin owner stopped')
 			await expect(client.bucketExists()).rejects.toBeInstanceOf(S3StoppedError)
 		}
@@ -251,7 +251,7 @@ async function withLocalS3(rootDir: string, run: (s3: S3) => void | Promise<void
 	{
 		await using host = await createTestHost()
 
-		await host.start(S3Plugin.nodeAddress(), {
+		await host.start(S3Plugin, {
 			initialConfig: {
 				buckets: {
 					default: {
@@ -265,7 +265,7 @@ async function withLocalS3(rootDir: string, run: (s3: S3) => void | Promise<void
 				},
 			},
 		})
-		await host.start(LocalS3Consumer.nodeAddress())
-		await run(host.require(LocalS3Consumer.nodeAddress()).s3)
+		await host.start(LocalS3Consumer)
+		await run(host.require(LocalS3Consumer).s3)
 	}
 }

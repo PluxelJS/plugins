@@ -455,6 +455,18 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 	await expect(read.listActionsDto({ locale: 'malformed' })).rejects.toThrow(
 		/report\.export.*"malformed"/,
 	)
+	await expect(
+		read.listByScopeDto({ scopeId: 'invalid..id', value: String(bigId) }),
+	).rejects.toThrow(/scope id/)
+	await expect(
+		api.clearScopePolicyDto({
+			expectedRevision: assigned.policyRevision,
+			scopeId: guild.scopeId,
+			value: String(bigId),
+			// @ts-expect-error Local scope input is not part of the RPC request.
+			scope: { definition, key: 'discord.guild', value: String(bigId) },
+		}),
+	).rejects.toThrow(/Unexpected clear scope policy field: scope/)
 	expect(await read.listByScopeDto({ scopeId: guild.scopeId, value: String(bigId) })).toMatchObject(
 		{
 			items: [{ kind: 'membership', membership: { membershipId, selector: [selector[0]!] } }],

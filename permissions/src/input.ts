@@ -1,16 +1,15 @@
 import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
 import {
-	parsePermissionScopeId,
+	parsePermissionActionName,
+	parsePermissionActionPattern,
 	type Perm,
 	type PermissionEngine,
 } from '@pluxel/services/permissions'
-import { parseAction, parsePattern } from './catalog.ts'
 import type {
 	PermissionActionAddress,
 	PermissionContextInput,
 	PermissionGrantTarget,
 	PermissionOwner,
-	PermissionScopeFilter,
 	PermissionScopeInput,
 } from './contracts.ts'
 import type { RequestKeys } from './runtime.ts'
@@ -137,49 +136,13 @@ function normalizeScopeInputs(
 	return resources ?? (input as readonly Perm.ScopeResource[])
 }
 
-export function resolveScopeFilter(
-	scopes: PermissionEngine.ScopeCatalog,
-	input: PermissionScopeFilter,
-): Perm.ScopeResource {
-	const hasScope = 'scope' in input && input.scope !== undefined
-	const hasScopeId = 'scopeId' in input && input.scopeId !== undefined
-	const hasKey = 'key' in input && input.key !== undefined
-	const hasDefinition = 'definition' in input && input.definition !== undefined
-	if (hasScope) {
-		if (hasScopeId || hasKey || hasDefinition || ('value' in input && input.value !== undefined)) {
-			throw new TypeError('scope cannot be combined with scopeId, definition, key, or value')
-		}
-		return scopes.resource(input.scope!)
-	}
-	if (hasScopeId) {
-		if (hasKey || hasDefinition) {
-			throw new TypeError('scopeId cannot be combined with definition or key')
-		}
-		const { definition, key } = parsePermissionScopeId(input.scopeId!)
-		return scopes.resource(
-			definition !== undefined
-				? { definition, key, value: input.value! }
-				: { key, value: input.value! },
-		)
-	}
-	if (hasKey) {
-		const resource = input as Perm.ScopeResource
-		return scopes.resource(
-			resource.definition !== undefined
-				? { definition: resource.definition, key: resource.key, value: resource.value }
-				: { key: resource.key, value: resource.value },
-		)
-	}
-	throw new TypeError('Expected scope, scopeId and value, or key and value')
-}
-
 export function resolveActionAddress({ definition, action }: PermissionActionAddress): {
 	readonly definitionKey: string
 	readonly name: string
 } {
 	return {
 		definitionKey: definitionKey(definition),
-		name: parseAction(action),
+		name: parsePermissionActionName(action),
 	}
 }
 
@@ -194,7 +157,7 @@ export function parseGrantTarget(target: PermissionGrantTarget): {
 		fields(target, ' definition pattern ', 'grant target')
 		return {
 			definitionKey: definitionKey(target.definition),
-			pattern: parsePattern(target.pattern),
+			pattern: parsePermissionActionPattern(target.pattern),
 		}
 	}
 	if ('action' in target && !('pattern' in target)) {

@@ -2,7 +2,6 @@ import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { Result } from '@pluxel/core/better-result'
 import type { Perm, PermissionEngine } from '@pluxel/services/permissions'
 import type { WorkbenchPrincipal } from '@pluxel/workbench'
-import type { PermissionScopeWireFilter } from './workbench-contract.ts'
 
 export type PermissionActionAddress = PermissionEngine.Address
 
@@ -16,23 +15,9 @@ export interface PermissionCatalogAction extends PermissionActionAddress {
 
 export type PermissionScopeInput = Perm.ScopeResource | Perm.ScopeEntry
 
-export type PermissionScopeFilter =
-	| {
-			readonly scope: Perm.ScopeEntry
-			readonly scopeId?: never
-			readonly definition?: never
-			readonly key?: never
-			readonly value?: never
-	  }
-	| (PermissionScopeWireFilter & {
-			readonly scope?: never
-			readonly definition?: never
-			readonly key?: never
-	  })
-	| (Perm.ScopeResource & {
-			readonly scope?: never
-			readonly scopeId?: never
-	  })
+export interface PermissionScopeFilter {
+	readonly scope: PermissionScopeInput
+}
 
 /** A local request built from transport data or static scope entries, with the caller's cancellation signal. */
 export interface PermissionSubjectRequest {

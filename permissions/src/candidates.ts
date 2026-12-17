@@ -1,6 +1,9 @@
 import { parsePluginDefinitionAddress, type Context } from '@pluxel/core'
-import type { PermissionEngine, Perm } from '@pluxel/services/permissions'
-import { parseAction } from './catalog.ts'
+import {
+	parsePermissionActionName,
+	type PermissionEngine,
+	type Perm,
+} from '@pluxel/services/permissions'
 import type {
 	PermissionCandidateHandle,
 	PermissionCandidateSearchContext,
@@ -86,7 +89,7 @@ function candidateQuery(
 		...(locale !== undefined ? { locale } : {}),
 		action: action && {
 			definition: parsePluginDefinitionAddress(action.definition),
-			action: parseAction(action.action),
+			action: parsePermissionActionName(action.action),
 		},
 		scopes: input.scopes,
 	}

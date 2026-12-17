@@ -68,7 +68,9 @@ Owner 以全局永久、单键永久、带锚点的复合或临时记录、全�
 
 管理页面和其他插件提供的策略操作共用 `PermissionsPlugin.workbenchAccess(principal)`。传入 Workbench 认证的 `principal`，按 `provider` 和 `subject` 精确匹配，写入名单优先。省略 `workbench` 时已认证主体可写，显式空配置拒绝全部主体。查询自身不加载 RPC Target。其他插件在管理操作入口按 `none`、`read`、`write` 做服务端授权。
 
-Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限。模拟测试通过 `explainDto` 解释所选动作。角色、继承、授权与成员编辑由 `applyChangesDto` 一次提交，清理主体、清理范围和清除到期记录各自返回独立回执。授权目标使用 `target: { definition, pattern }`，精确范围使用 `{ scopeId, value }`。
+Workbench 使用固定发布声明（[workbench.ts](src/workbench.ts) 与 [workbench-target.ts](src/workbench-target.ts)）。可选服务存在且打开页面时加载 RPC Target。会话绑定取消、语言偏好和读写权限。模拟测试通过 `explainDto` 解释所选动作。角色、继承、授权与成员编辑由 `applyChangesDto` 一次提交，清理主体、清理范围和清除到期记录各自返回独立回执。授权目标使用 `target: { definition, pattern }`，精确范围使用 `{ scopeId, value }`。RPC Target 解析 `scopeId`，将资源传入本地的 `listByScope({ scope })` 或 `clearScopePolicy({ scope, expectedRevision })`。本地 `scope` 由目录统一解析为规范资源，接受静态条目和已编码的资源。
+
+动作名和通配符语法由 `@pluxel/services/permissions` 的 `parsePermissionActionName` 与 `parsePermissionActionPattern` 校验。管理页面、候选查询与策略写入共用这两个入口，插件负责模式展开、索引与匹配。
 
 页面文案由包内的 inlang 词条生成。消息格式和编辑器匹配模块从本包开发依赖加载，以便 Vite 更新时离线校验输入并复用编译结果。动作、维度与候选查询透传会话语言，候选源按主体或 `scopeId` 精确路由（`definePermissionScopeCandidates` 返回原生维度值并由目录 codec 编码校验）且支持 `Disposable` 注销。切换语言时，已选候选用原查询重新读取展示文本并按规范身份匹配，表单和草稿继续使用原主体键或资源值。
 

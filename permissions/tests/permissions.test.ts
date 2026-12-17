@@ -969,11 +969,11 @@ it('filters oversized owners in SQL for both direct and view binding and keeps e
 		}),
 	)
 
-	const resource = { scopeId: projectDefinition.scopeId, value: 'p1' }
-	const scopePage = await permissions.listByScope(resource)
+	const project = scope.of('p1')
+	const scopePage = await permissions.listByScope({ scope: project })
 	expect(scopePage.items).toHaveLength(1)
-	saved(await permissions.clearScopePolicy({ ...resource, expectedRevision: 1 }))
-	expect(await permissions.listByScope(resource)).toMatchObject({ items: [] })
+	saved(await permissions.clearScopePolicy({ scope: project, expectedRevision: 1 }))
+	expect(await permissions.listByScope({ scope: project })).toMatchObject({ items: [] })
 	expect(await reports.can(local)).toBe(false)
 	const remaining = await permissions.listGrants({ owner: subject })
 	expect(remaining.items[0]?.selector).toBeDefined()
@@ -1470,17 +1470,13 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 	expect(await bridge.checkChatAndVoice('user:alice', 1001n)).toEqual([true, false])
 	expect(await bridge.checkBatchAccess('user:alice', 1001n)).toEqual([true, false, false])
 
-	// Native scope entries, canonical scope IDs, and ScopeResources isolate each plugin owner.
+	// Native entries and encoded resources isolate each plugin owner.
 	const byChatEntry = await permissions.listByScope({ scope: chatPerms.scopes.channel.of(1001n) })
-	const byChatScopeId = await permissions.listByScope({
-		scopeId: chatPerms.scopes.channel.scopeId,
-		value: '1001',
-	})
-	const byChatResource = await permissions.listByScope(
-		createPermContext('user:alice', {
+	const byChatResource = await permissions.listByScope({
+		scope: createPermContext('user:alice', {
 			scopes: [chatPerms.scopes.channel.of(1001n)],
 		}).toScopes()[0]!,
-	)
+	})
 	expect(byChatEntry.items).toHaveLength(1)
 	expect(byChatEntry.items[0]).toMatchObject({
 		kind: 'grant',
@@ -1490,7 +1486,6 @@ it('isolates identical local scope keys across plugins in grants, listByScope, c
 			selector: [{ definition: ChatPlugin.address(), key: 'channel', values: ['1001'] }],
 		},
 	})
-	expect(byChatScopeId.items).toEqual(byChatEntry.items)
 	expect(byChatResource.items).toEqual(byChatEntry.items)
 
 	const byVoiceEntry = await permissions.listByScope({ scope: voicePerms.scopes.channel.of(1001n) })
@@ -1619,6 +1614,22 @@ it('supports static Perm.Action, Perm.ActionPattern, Perm.Scope selectors/entrie
 		code: 'invalid_policy',
 		field: 'changes[0].target',
 	})
+
+	// Only the RPC boundary accepts the wire pair. The local API always requires scope.
+	const wire = { scopeId: chatPerms.scopes.channel.scopeId, value: '10' }
+	const flat = { definition: ChatPlugin.address(), key: 'channel', value: '10' }
+	expect(() => {
+		// @ts-expect-error Workbench input is not a local scope filter
+		permissions.listByScope(wire)
+	}).toThrow(/Unexpected request field/)
+	expect(() => {
+		// @ts-expect-error Resource must be nested under scope
+		permissions.clearScopePolicy({ ...flat, expectedRevision: 1 })
+	}).toThrow(/Unexpected request field/)
+	expect(() => permissions.listByScope({ scope: wire } as never)).toThrow(TypeError)
+	expect(() => permissions.clearScopePolicy({ ...wire, expectedRevision: 1 } as never)).toThrow(
+		TypeError,
+	)
 
 	// Reject mixed explain / listByScope inputs
 	expect(() =>
@@ -1769,19 +1780,19 @@ it('supports Perm.Action targets, updateGrant/updateMembership, plugin definitio
 		{ definition: ChatPlugin.address(), key: 'channel', values: ['20'] },
 	])
 
-	// 5. ScopeResource from context.toScopes() passes directly into listByScope and clearScopePolicy.
+	// 5. Use the same scope field for a resource returned by context.toScopes().
 	const scopeResource = createPermContext('user:alice', {
 		scopes: [chatPerms.scopes.channel.of(20n)],
 	}).toScopes()[0]!
-	const byScopeBefore = await permissions.listByScope(scopeResource)
+	const byScopeBefore = await permissions.listByScope({ scope: scopeResource })
 	expect(byScopeBefore.items).toHaveLength(1)
 	rev = saved(
 		await permissions.clearScopePolicy({
-			...scopeResource,
+			scope: scopeResource,
 			expectedRevision: rev,
 		}),
 	).policyRevision
-	const byScopeAfter = await permissions.listByScope(scopeResource)
+	const byScopeAfter = await permissions.listByScope({ scope: scopeResource })
 	expect(byScopeAfter.items).toHaveLength(0)
 
 	// 6. AbortSignal cancels management reads and queued writes before execution without losing in-flight commits.

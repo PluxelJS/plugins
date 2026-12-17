@@ -1,9 +1,10 @@
 import {
 	formatPermissionScopeId,
+	parsePermissionActionPattern,
 	type Perm,
 	type PermissionEngine,
 } from '@pluxel/services/permissions'
-import { parsePattern, type PermissionCatalog } from './catalog.ts'
+import type { PermissionCatalog } from './catalog.ts'
 import {
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
@@ -211,7 +212,9 @@ export function normalizeChange(
 				definitionKey = resolved.definitionKey
 				pattern = resolved.pattern
 			} else if (hasPattern) {
-				pattern = policyField(`${field}.pattern`, () => parsePattern(change.pattern))
+				pattern = policyField(`${field}.pattern`, () =>
+					parsePermissionActionPattern(change.pattern),
+				)
 			}
 			return {
 				kind: change.kind,

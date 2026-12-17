@@ -66,7 +66,6 @@ import {
 	permissionOwner,
 	rank as rankValue,
 	resolveActionAddress,
-	resolveScopeFilter,
 	revision as expectedPolicyRevision,
 	roleId,
 	subjectContextKeys,
@@ -529,11 +528,11 @@ export class PermissionsPlugin extends BasePlugin {
 	listByScope(
 		input: PermissionScopeFilter & Paged & WithSignal,
 	): Promise<PermissionPolicyPage<PermissionScopedPolicyEntry>> {
-		fields(input, ' scope scopeId definition key value cursor signal ')
+		fields(input, ' scope cursor signal ')
 		const signal = optionalSignal(input.signal)
 		const token = input.cursor
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const resource = resolveScopeFilter(runtime.catalog.scopes, input)
+		const resource = runtime.catalog.scopes.resource(input.scope)
 		const query = this.query('by-scope', resource)
 		const start = cursor(token, query, (value) => {
 			const [kind, id] = tuple(value, 2)
@@ -842,10 +841,10 @@ export class PermissionsPlugin extends BasePlugin {
 	clearScopePolicy(
 		input: PermissionVersionedEdit & PermissionScopeFilter,
 	): Promise<PermissionEditResult> {
-		fields(input, ' scope scopeId definition key value expectedRevision signal ')
+		fields(input, ' scope expectedRevision signal ')
 		const signal = optionalSignal(input.signal)
 		const runtime = generation(this.ctx.pluginInfo).runtime
-		const resource = resolveScopeFilter(runtime.catalog.scopes, input)
+		const resource = runtime.catalog.scopes.resource(input.scope)
 		return runtime.mutate(
 			expectedPolicyRevision(input.expectedRevision),
 			async (snapshot) => {

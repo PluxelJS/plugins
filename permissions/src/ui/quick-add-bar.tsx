@@ -1,4 +1,4 @@
-import type { Perm } from '@pluxel/services/permissions'
+import { parsePermissionActionPattern, type Perm } from '@pluxel/services/permissions'
 import { usePermissionLocale } from './manager.scope.ts'
 import { baseLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
@@ -29,7 +29,6 @@ import {
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
 import { useMemo, useState } from 'react'
-import { parsePattern } from '../catalog.ts'
 import type {
 	PermissionCatalogAction,
 	PermissionChangeOwner,
@@ -329,7 +328,7 @@ export function QuickAddBar({
 			const rawDef = allowInactive && offlineManualDef.trim() ? offlineManualDef.trim() : offlineDef
 			if (!rawDef) throw new TypeError(m.select_or_enter_plugin({}, { locale }))
 			const definition = parsePluginDefinitionReference(rawDef)
-			const pattern = parsePattern(offlinePattern.trim())
+			const pattern = parsePermissionActionPattern(offlinePattern.trim())
 			const next = stageAddGrant(draft, {
 				owner,
 				definition,

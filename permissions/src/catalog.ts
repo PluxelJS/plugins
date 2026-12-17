@@ -5,23 +5,6 @@ function compareText(left: string, right: string): number {
 	return left < right ? -1 : left > right ? 1 : 0
 }
 
-const ACTION = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
-
-export function parseAction(value: unknown): string {
-	if (typeof value !== 'string' || !ACTION.test(value))
-		throw new TypeError('Invalid permission action')
-	return value
-}
-
-export function parsePattern(value: unknown): string {
-	if (value === '*') return value
-	if (typeof value === 'string' && value.endsWith('.*')) {
-		parseAction(value.slice(0, -2))
-		return value
-	}
-	return parseAction(value)
-}
-
 export function patternsOf(action: string): readonly string[] {
 	const patterns = [action]
 	for (let index = action.lastIndexOf('.'); index >= 0; index = action.lastIndexOf('.', index - 1))

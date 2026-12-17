@@ -13,7 +13,7 @@ import {
 } from '@mantine/core'
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import { useEffect, useState } from 'react'
-import { parseAction } from '../catalog.ts'
+import { parsePermissionActionName } from '@pluxel/services/permissions'
 import type { PermissionActionAddress } from '../contracts.ts'
 import type { PermissionCandidateDto, PermissionCandidateQuery } from '../workbench-contract.ts'
 import { accessQuery, candidatesQuery, managerScope } from './manager.scope.ts'
@@ -28,7 +28,10 @@ export function actionAddress(
 	action: string,
 ): PermissionActionAddress | undefined {
 	try {
-		return { definition: parsePluginDefinitionReference(definition), action: parseAction(action) }
+		return {
+			definition: parsePluginDefinitionReference(definition),
+			action: parsePermissionActionName(action),
+		}
 	} catch {
 		return undefined
 	}

@@ -1,11 +1,20 @@
+import { parsePermissionScopeId } from '@pluxel/services/permissions'
 import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { PermissionEditReceipt, PermissionEditResult } from './contracts.ts'
 import type { PermissionsPlugin } from './index.ts'
 import { fields } from './input.ts'
-import type { PermissionsWorkbenchApi, PermissionWriteDto } from './workbench.ts'
+import type {
+	PermissionsWorkbenchApi,
+	PermissionScopeWireFilter,
+	PermissionWriteDto,
+} from './workbench.ts'
 
 type Input<M extends keyof PermissionsWorkbenchApi> = Parameters<PermissionsWorkbenchApi[M]>[0]
+
+function scopeResource({ scopeId, value }: PermissionScopeWireFilter) {
+	return { ...parsePermissionScopeId(scopeId), value }
+}
 
 interface CandidateAccess {
 	available(): boolean
@@ -94,7 +103,11 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	listByScopeDto(input: Input<'listByScopeDto'>) {
 		return this.#read(() => {
 			fields(input, ' scopeId value cursor ', 'scope policy list')
-			return this.#permissions.listByScope({ ...input, signal: this.#signal })
+			return this.#permissions.listByScope({
+				scope: scopeResource(input),
+				cursor: input.cursor,
+				signal: this.#signal,
+			})
 		})
 	}
 
@@ -136,7 +149,11 @@ export class PermissionsWorkbenchTarget extends RpcTarget implements Permissions
 	clearScopePolicyDto(input: Input<'clearScopePolicyDto'>) {
 		return this.#write(() => {
 			fields(input, ' scopeId value expectedRevision ', 'clear scope policy')
-			return this.#permissions.clearScopePolicy({ ...input, signal: this.#signal })
+			return this.#permissions.clearScopePolicy({
+				scope: scopeResource(input),
+				expectedRevision: input.expectedRevision,
+				signal: this.#signal,
+			})
 		})
 	}
 

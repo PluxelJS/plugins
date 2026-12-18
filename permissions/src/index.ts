@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PLUXEL_SPEC, defineServiceRef, type PluginContext } from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef, type PluginContext } from '@pluxel/core'
 import { Result } from '@pluxel/core/better-result'
 import { PermissionEngine, PermissionEngineError, type Perm } from '@pluxel/services/permissions'
 import { Sqlite } from '@pluxel/services/sqlite'
@@ -152,7 +152,7 @@ function actionPageLimit(value: unknown): number {
 
 @Plugin({ displayName: 'Permissions' })
 export class PermissionsPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: PermissionsConfig }
+	declare static readonly $spec: typeof PermissionsConfig
 	private readonly config = this.$use.config(PermissionsConfig)
 	private readonly candidates = new CandidateDirectory()
 

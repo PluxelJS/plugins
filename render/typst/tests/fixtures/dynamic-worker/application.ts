@@ -1,12 +1,12 @@
 import { FontsPlugin } from '@pluxel/plugin-fonts'
-import { plugin, defineApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { TypstPlugin } from '@pluxel/plugin-typst'
 import { TypstDynamicProbePlugin } from './probe.ts'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	name: 'typst-document-fixture',
 	plugins: [
 		plugin(FontsPlugin, { autoStart: true }),

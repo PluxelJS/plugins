@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { createTestHost } from '@pluxel/test'
 import type {
@@ -376,7 +376,7 @@ it('rolls back an acquired but disconnected browser during initialization', asyn
 it.each(['cdp', 'playwright'] as const)(
 	'loads a %s connection through real Vault env bindings without Workbench',
 	async (protocol) => {
-		const application = defineApplication(() => ({
+		const application = defineHostApplication(() => ({
 			plugins: [
 				plugin(PlaywrightPlugin, {
 					autoStart: true,
@@ -498,7 +498,7 @@ it('reports native protocol failure safely without retrying CDP', async () => {
 })
 
 it('validates a Vault endpoint against the selected native protocol before connecting', async () => {
-	const application = defineApplication(() => ({
+	const application = defineHostApplication(() => ({
 		plugins: [
 			plugin(PlaywrightPlugin, {
 				autoStart: true,

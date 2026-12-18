@@ -7,7 +7,6 @@ import {
 	type PluginNodeAddress,
 	BasePlugin,
 	Plugin,
-	PLUXEL_SPEC,
 } from '@pluxel/core'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -619,7 +618,7 @@ export abstract class Cache extends BasePlugin implements CacheScope {
  */
 @Plugin({ provides: Cache, displayName: 'Cache' })
 export class CachePlugin extends Cache {
-	static readonly [PLUXEL_SPEC] = { config: CacheConfig }
+	declare static readonly $spec: typeof CacheConfig
 	protected readonly config = this.$use.config(CacheConfig)
 	private readonly runtime: CacheRuntime = {
 		active: false,
@@ -850,7 +849,7 @@ export class CachePlugin extends Cache {
 
 @Plugin({ provides: CacheBackend, displayName: 'Memory Cache Backend' })
 export class MemoryCacheBackendPlugin extends CacheBackend {
-	static readonly [PLUXEL_SPEC] = { config: MemoryCacheBackendConfig }
+	declare static readonly $spec: typeof MemoryCacheBackendConfig
 	private readonly config = this.$use.config(MemoryCacheBackendConfig)
 	/** Caller-bound dependency views inherit this reference, so all mutations stay provider-owned. */
 	private readonly holder: MemoryCacheBackendRuntime = {

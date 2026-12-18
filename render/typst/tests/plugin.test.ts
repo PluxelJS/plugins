@@ -7,7 +7,7 @@ import { installOwnerViewService } from '@pluxel/core/host'
 import { requirePluginService } from '@pluxel/core/internal'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { createTestHost, PluginLifecycleAssertionError } from '@pluxel/test'
-import { plugin, defineApplication, defineHostService, fromEnv, fromFile } from '@pluxel/host'
+import { plugin, defineHostApplication, defineHostService, fromEnv, fromFile } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import {
 	NodeModules,
@@ -82,7 +82,7 @@ describe('TypstPlugin real host and worker', () => {
 				join(source.root, 'typst.json'),
 				JSON.stringify({ maxSessions: 2, maxInputBytes: 1024 }),
 			)
-			const application = defineApplication(() => ({
+			const application = defineHostApplication(() => ({
 				plugins: [
 					plugin(FontsPlugin, {
 						config: { files: fromEnv('FONT_FILES') },

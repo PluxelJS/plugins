@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineServiceRef } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
-import { plugin, defineApplication, fromEnv, fromFile } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv, fromFile } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { createTestHost } from '@pluxel/test'
 import { describe, expect, it } from 'vitest'
@@ -43,7 +43,7 @@ describe('Fonts deployment without Workbench', () => {
 			const root = await mkdtemp(join(tmpdir(), 'pluxel-fonts-deployment-'))
 			try {
 				await writeFile(join(root, 'fonts.json'), JSON.stringify({ defaultFamily: 'monospace' }))
-				const application = defineApplication(() => ({
+				const application = defineHostApplication(() => ({
 					plugins: [
 						plugin(FontsPlugin, {
 							autoStart: true,

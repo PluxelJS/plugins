@@ -6,12 +6,7 @@ import {
 	type ResolvedRatePolicy,
 	RatesPolicyConflictError,
 } from '@pluxel/plugin-rates'
-import {
-	formatPluginNodeReference,
-	Plugin,
-	PLUXEL_SPEC,
-	type PluginNodeAddress,
-} from '@pluxel/core'
+import { formatPluginNodeReference, Plugin, type PluginNodeAddress } from '@pluxel/core'
 import * as v from 'valibot'
 import { Redis, type RedisConnection } from './client.ts'
 import { defineRedisScript, type RedisScriptDefinition, type RedisScriptRunner } from './scripts.ts'
@@ -385,7 +380,7 @@ export type RedisRatesBackendPluginConfig = v.InferOutput<typeof RedisRatesBacke
 /** Redis 7 backend using one server-timed, single-key Lua transition per decision. */
 @Plugin({ provides: RatesBackend, displayName: 'Redis Rates Backend' })
 export class RedisRatesBackendPlugin extends RatesBackend {
-	static readonly [PLUXEL_SPEC] = { config: RedisRatesBackendConfig }
+	declare static readonly $spec: typeof RedisRatesBackendConfig
 	private readonly config = this.$use.config(RedisRatesBackendConfig)
 	private connectionHandle?: RedisConnection
 	private readonly runners = new Map<

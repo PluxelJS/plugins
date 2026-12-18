@@ -19,7 +19,7 @@ provider 实例；不为 sampler、views、readers、processors、limits、resou
 空 record 明确拒绝。hook 在本 generation 的配置注入后调用一次，交付前失败由 hook 清理；交付后全部 providers 归 generation，
 不可借用进程全局 provider。
 
-默认预设通过 `static readonly [PLUXEL_SPEC] = { config: OtelConfig }` 与 `this.$use.config(OtelConfig)` 声明持久配置：
+默认预设通过 `declare static readonly $spec: typeof OtelConfig` 与 `this.$use.config(OtelConfig)` 声明持久配置：
 
 ```ts
 type OtelPluginConfig = {

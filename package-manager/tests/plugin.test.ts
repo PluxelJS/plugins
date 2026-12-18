@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
-import { plugin, createHost, defineApplication, fromEnv } from '@pluxel/host'
+import { plugin, createHost, defineHostApplication, fromEnv } from '@pluxel/host'
 import { commands } from '@pluxel/commands/pluxel'
 
 import {
@@ -117,7 +117,7 @@ describe('PackageManagerPlugin', () => {
 		const root = await mkdtemp(resolve(tmpdir(), 'pluxel-package-manager-headless-'))
 		roots.push(root)
 		headlessRoot = resolve(root, 'managed')
-		const application = defineApplication(() => ({
+		const application = defineHostApplication(() => ({
 			plugins: [
 				plugin(PackageManagerPlugin, {
 					config: {

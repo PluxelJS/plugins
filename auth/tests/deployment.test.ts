@@ -1,6 +1,6 @@
 import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { defineServiceRef } from '@pluxel/core'
-import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { ManagementAccessAuthority, managementAccess } from '@pluxel/services/management/access'
 import { describe, expect, it } from 'vitest'
@@ -13,7 +13,7 @@ describe('Auth headless deployment', () => {
 		'starts ready with %s credentials from a Vault binding and no Workbench',
 		async (mode) => {
 			const recordKey = mode === 'password' ? 'management-account-v1' : 'oidc-client-secret-v1'
-			const application = defineApplication(() => ({
+			const application = defineHostApplication(() => ({
 				plugins: [
 					plugin(AuthPlugin, {
 						autoStart: true,

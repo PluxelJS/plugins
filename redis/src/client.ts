@@ -6,7 +6,6 @@ import {
 	type KeyedItemContext,
 	formatPluginNodeReference,
 	Plugin,
-	PLUXEL_SPEC,
 	type PluginContext,
 	type PluginInit,
 	defineServiceRef,
@@ -151,7 +150,7 @@ type RedisOwnerState = {
 /** Standalone provider for a bounded catalog of named Redis connections. */
 @Plugin({ provides: Redis, displayName: 'Redis' })
 export class RedisPlugin extends Redis {
-	static readonly [PLUXEL_SPEC] = { config: RedisConfig }
+	declare static readonly $spec: typeof RedisConfig
 	private readonly config = this.$use.config(RedisConfig)
 	private readonly owners = new WeakMap<PluginContext, RedisOwnerState>()
 	private readonly activeOwners = new Set<RedisOwnerState>()
@@ -184,14 +183,14 @@ export class RedisPlugin extends Redis {
 		return this.connections.ids()
 	}
 
-	protected override async init(init: PluginInit): Promise<void> {
+	protected override async init(setup: PluginInit): Promise<void> {
 		this.active = true
 		this.ctx.effects.defer(() => this.deactivate(), {
 			tag: 'RedisConnectionCatalog',
 			phase: 'shutdown',
 		})
-		await this.connections.reconcile(this.config.connections, { signal: init.signal })
-		init.onConfigUpdate(this.config, async ({ desired }) => {
+		await this.connections.reconcile(this.config.connections, { signal: setup.signal })
+		setup.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.connections.reconcile(desired.connections)
 		})
 		this.ctx.service(WorkbenchRef)?.publish(RedisWorkbench, {

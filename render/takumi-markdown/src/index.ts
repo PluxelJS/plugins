@@ -1,4 +1,4 @@
-import { BasePlugin, definePluginRef, Plugin, PLUXEL_SPEC, type PluginInit } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 import type { TypstPlugin } from '@pluxel/plugin-typst'
 import {
 	TakumiPlugin,
@@ -139,7 +139,7 @@ type PreparedOptions = { signal: AbortSignal; css: CssInput[]; images: ImagesInp
 
 @Plugin()
 export class TakumiMarkdownPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: TakumiMarkdownConfig }
+	declare static readonly $spec: typeof TakumiMarkdownConfig
 	private readonly config = this.$use.config(TakumiMarkdownConfig)
 	private generation?: MarkdownGeneration
 
@@ -147,8 +147,8 @@ export class TakumiMarkdownPlugin extends BasePlugin {
 		super()
 	}
 
-	override init(init: PluginInit): void {
-		const typst = init.optional(Typst)
+	override init(setup: PluginInit): void {
+		const typst = setup.optional(Typst)
 		const math = typst && createTypstMathExtension(typst, Object.freeze({ ...this.config.math }))
 		const generation: MarkdownGeneration = {
 			controller: new AbortController(),

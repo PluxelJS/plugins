@@ -3,7 +3,6 @@ import {
 	createKeyedReconciler,
 	defineServiceRef,
 	Plugin,
-	PLUXEL_SPEC,
 	secret,
 	type PluginContext,
 	type PluginInit,
@@ -194,7 +193,7 @@ type S3OwnerState = {
 /** Official bounded S3 bucket catalog with local and remote backends. */
 @Plugin({ provides: S3, displayName: 'S3 Storage' })
 export class S3Plugin extends S3 {
-	static readonly [PLUXEL_SPEC] = { config: S3Config }
+	declare static readonly $spec: typeof S3Config
 	private readonly config = this.$use.config(S3Config)
 	private readonly owners = new WeakMap<PluginContext, S3OwnerState>()
 	private readonly activeOwners = new Set<S3OwnerState>()
@@ -265,11 +264,11 @@ export class S3Plugin extends S3 {
 		return this.buckets.ids()
 	}
 
-	protected override async init(init: PluginInit): Promise<void> {
+	protected override async init(setup: PluginInit): Promise<void> {
 		this.active = true
 		this.ctx.effects.defer(() => this.deactivate(), { tag: 'S3BucketCatalog', phase: 'shutdown' })
-		await this.buckets.reconcile(this.config.buckets, { signal: init.signal })
-		init.onConfigUpdate(this.config, async ({ desired }) => {
+		await this.buckets.reconcile(this.config.buckets, { signal: setup.signal })
+		setup.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.buckets.reconcile(desired.buckets)
 		})
 		this.ctx.service(WorkbenchRef)?.publish(S3Workbench, {

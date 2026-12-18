@@ -6,7 +6,6 @@ import {
 	type EventChannel,
 	formatPluginNodeReference,
 	Plugin,
-	PLUXEL_SPEC,
 	defineServiceRef,
 } from '@pluxel/core'
 import { OtelConfig, type OtelSignal } from './config.ts'
@@ -262,7 +261,7 @@ export abstract class Otel extends BasePlugin {
 /** Optional OTLP/Prometheus preset configured through OtelConfig and standard OTEL_* inputs. */
 @Plugin({ provides: Otel, displayName: 'OpenTelemetry' })
 export class OtelPlugin extends Otel {
-	static readonly [PLUXEL_SPEC] = { config: OtelConfig }
+	declare static readonly $spec: typeof OtelConfig
 	private readonly config = this.$use.config(OtelConfig)
 
 	protected override async init(): Promise<void> {

@@ -152,7 +152,7 @@ export { Dynamic }
 		// Missing definitions are accepted; an installed Plugin must still start successfully.
 		await writeFile(
 			resolve(root, 'app.mjs'),
-			`export default () => ({sources:[{directory:${JSON.stringify(store.entriesDir)},include:['*.mjs']}],externalPlugins:${JSON.stringify(names.map((name) => ({ definition: address(name).definition, autoStart: true })))},acceptStartup:({status})=>status.statuses.every(node=>node.desiredState!=='running'||node.availability==='unavailable'||node.lifecycleState==='running')})`,
+			`export default () => ({sources:[{directory:${JSON.stringify(store.entriesDir)},include:['*.mjs']}],externalPlugins:${JSON.stringify(names.map((name) => ({ target: address(name), autoStart: true })))},acceptStartup:({status})=>status.statuses.every(node=>node.desiredState!=='running'||node.availability==='unavailable'||node.lifecycleState==='running')})`,
 		)
 		await writeFile(
 			script,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { plugin, createHost, defineApplication, type PluginHost } from '@pluxel/host'
+import { plugin, createHost, defineHostApplication, type PluginHost } from '@pluxel/host'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { PermissionsPlugin } from '@pluxel/plugin-permissions'
 import { commands, Commands } from '@pluxel/commands/pluxel'
@@ -10,7 +10,7 @@ import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Entrypoints, ProjectNotFound, reportCommands, Reports, ReportStore } from './business.ts'
 
-export default defineApplication(({ env }) => ({
+export default defineHostApplication(({ env }) => ({
 	plugins: [
 		plugin(PermissionsPlugin, { autoStart: true }),
 		plugin(ReportStore, { autoStart: true }),

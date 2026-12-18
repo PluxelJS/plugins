@@ -1,6 +1,6 @@
 import type { Workbench } from '@pluxel/workbench'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
-import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { createElysiaHandler, elysia } from '@pluxel/services/elysia'
 import { expect, it } from 'vitest'
@@ -20,7 +20,7 @@ class HeadlessMeter extends BasePlugin {
 }
 
 it('uses the exported config schema for env-only Prometheus selection without Workbench', async () => {
-	const application = defineApplication(() => ({
+	const application = defineHostApplication(() => ({
 		plugins: [
 			plugin(OtelPlugin, {
 				config: { otlp: fromEnv('TELEMETRY_SIGNALS'), prometheus: fromEnv('TELEMETRY_PROMETHEUS') },

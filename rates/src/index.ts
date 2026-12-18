@@ -4,7 +4,6 @@ import {
 	parsePluginNodeAddress,
 	Plugin,
 	pluginNodeAddressEqual,
-	PLUXEL_SPEC,
 	type PluginContext,
 	type PluginNodeAddress,
 } from '@pluxel/core'
@@ -308,7 +307,7 @@ type MemoryRuntime = {
 /** Single-process backend for all built-in algorithms. Active identities are never evicted. */
 @Plugin({ provides: RatesBackend, displayName: 'Memory Rates Backend' })
 export class MemoryRatesBackendPlugin extends RatesBackend {
-	static readonly [PLUXEL_SPEC] = { config: MemoryRatesBackendConfig }
+	declare static readonly $spec: typeof MemoryRatesBackendConfig
 	private readonly config = this.$use.config(MemoryRatesBackendConfig)
 	private readonly runtime: MemoryRuntime = {
 		active: false,

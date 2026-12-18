@@ -1,7 +1,7 @@
 import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { createServer } from 'node:http'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
-import { plugin, fromEnv, defineApplication, type HostStartupContext } from '@pluxel/host'
+import { plugin, fromEnv, defineHostApplication, type HostStartupContext } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { expect, it } from 'vitest'
 import { S3, S3Plugin } from '../src/index.ts'
@@ -31,7 +31,7 @@ it('signs an S3 write without Workbench using env-backed configuration and Vault
 	try {
 		const address = server.address()
 		if (!address || typeof address === 'string') throw new Error('Missing test listener')
-		const application = defineApplication(() => ({
+		const application = defineHostApplication(() => ({
 			plugins: [
 				plugin(S3Plugin, {
 					config: {

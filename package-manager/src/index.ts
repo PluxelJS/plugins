@@ -2,7 +2,7 @@ import { validateWorkbenchPortableValue, type Workbench } from '@pluxel/workbenc
 import { CommandRejectedError, Commands } from '@pluxel/commands/pluxel'
 import { resolve } from 'node:path'
 import { Result } from '@pluxel/core/better-result'
-import { BasePlugin, Plugin, PLUXEL_SPEC, defineServiceRef, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef, type PluginInit } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -116,11 +116,11 @@ export class PackageManagerStoppedError extends Error {
 
 @Plugin({ displayName: 'Package Manager', startTimeoutMs: 120_000 })
 export class PackageManagerPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: PackageManagerConfig }
+	declare static readonly $spec: typeof PackageManagerConfig
 	private readonly config = this.$use.config(PackageManagerConfig)
 	private store?: ManagedPackageStore
 
-	override async init(init: PluginInit): Promise<void> {
+	override async init(setup: PluginInit): Promise<void> {
 		const rootDir = resolve(process.cwd(), this.config.rootDir)
 		const source = requirePluginSource(this.ctx, {
 			directory: resolve(rootDir, 'entries'),
@@ -135,7 +135,7 @@ export class PackageManagerPlugin extends BasePlugin {
 			npmMirrors: this.config.npmMirrors,
 			sourceUpdates: source.updates,
 			readHostImpact: (packages) => readPluginSourceImpact(this.ctx, packages),
-			signal: init.signal,
+			signal: setup.signal,
 		})
 		this.ctx.effects.defer(() => store.close())
 		await store.initialize()
@@ -227,75 +227,53 @@ class PackageManagerTarget extends RpcTarget implements PackageManagerWorkbenchA
 	}
 
 	async searchRegistryDto(query: string, includeAll: boolean) {
-		const result = await this.store.searchRegistry(query, includeAll)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.searchRegistry(query, includeAll))
 	}
 
 	async inspectRegistryDto(spec: string) {
-		const result = await this.store.inspectRegistry(spec)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.inspectRegistry(spec))
 	}
 
 	async localPackageDto(location: LocalPackageLocation) {
-		const result = await this.store.localPackage(location)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.localPackage(location))
 	}
 
 	async snapshotDto(): Promise<PackageManagerSnapshot> {
-		const result = await this.store.snapshot()
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.snapshot())
 	}
 
 	async prepareInstallDto(specs: readonly string[]) {
-		const result = await this.store.prepareInstall(specs)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.prepareInstall(specs))
 	}
 
 	async confirmInstallDto(planId: string) {
-		const result = await this.store.confirmInstall(planId)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.confirmInstall(planId))
 	}
 
 	async listMarketPackagesDto(marketId: string, query?: MarketPackageQuery) {
-		const result = await this.store.listMarketPackages(marketId, query)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.listMarketPackages(marketId, query))
 	}
 
 	async marketFacetsDto(marketId: string, filters?: MarketCatalogFilters) {
-		const result = await this.store.marketFacets(marketId, filters)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.marketFacets(marketId, filters))
 	}
 
 	async getMarketPackageDto(input: MarketPackageLookup) {
-		const result = await this.store.getMarketPackage(input)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.getMarketPackage(input))
 	}
 
 	async getMarketReleaseDto(input: MarketReleaseLookup) {
-		const result = await this.store.getMarketRelease(input)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.getMarketRelease(input))
 	}
 
 	async listMarketReleasesDto(marketId: string, name: string, query?: MarketReleaseQuery) {
-		const result = await this.store.listMarketReleases(marketId, name, query)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(
+			await this.store.listMarketReleases(marketId, name, query),
+		)
 	}
 
 	async prepareMarketInstallDto(requests: readonly MarketInstallRequest[]) {
-		const result = await this.store.prepareMarketInstall(requests)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.prepareMarketInstall(requests))
 	}
 
 	async removeDto(
@@ -304,9 +282,7 @@ class PackageManagerTarget extends RpcTarget implements PackageManagerWorkbenchA
 	): Promise<PackageMutationResult> {
 		if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
 			throw new TypeError('Package removal requires the reviewed installation revision')
-		const result = await this.store.remove(names, expectedRevision)
-		validateWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.store.remove(names, expectedRevision))
 	}
 }
 

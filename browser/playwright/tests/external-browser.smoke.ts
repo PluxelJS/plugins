@@ -1,5 +1,5 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 import { createResolvedHost, resolveHostApplication } from '@pluxel/host/internal'
 import { expect, it } from 'vitest'
 import { Playwright, PlaywrightPlugin } from '@pluxel/plugin-playwright'
@@ -35,7 +35,7 @@ it('uses two successive Pluxel generations without stopping the external browser
 	}
 	observations.length = 0
 	for (let run = 0; run < 2; run++) {
-		const application = defineApplication(() => ({
+		const application = defineHostApplication(() => ({
 			plugins: [
 				plugin(PlaywrightPlugin, {
 					config: { connectionKey: 'primary', protocol: fromEnv('BROWSER_PROTOCOL') },

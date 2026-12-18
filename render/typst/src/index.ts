@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { NodeModules, defineNodeModule } from '@pluxel/services/node'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
@@ -30,7 +30,7 @@ type Generation = {
 
 @Plugin()
 export class TypstPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: TypstConfig }
+	declare static readonly $spec: typeof TypstConfig
 	private readonly config = this.$use.config(TypstConfig)
 	private generation?: Generation
 

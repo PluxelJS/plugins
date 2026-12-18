@@ -21,7 +21,7 @@ caller 的停止等待它完成；不为单个 caller 杀死共享 transport。�
 
 ## 配置与凭据
 
-默认 `@Plugin({ provides: Playwright })` provider `PlaywrightPlugin` 通过 `static readonly [PLUXEL_SPEC] = { config: PlaywrightConfig }` 与 `this.$use.config(PlaywrightConfig)` 声明配置；公开 schema 与默认 provider 使用同一校验；互斥 endpoint / connectionKey 在 schema 校验。
+默认 `@Plugin({ provides: Playwright })` provider `PlaywrightPlugin` 通过 `declare static readonly $spec: typeof PlaywrightConfig` 与 `this.$use.config(PlaywrightConfig)` 声明配置；公开 schema 与默认 provider 使用同一校验；互斥 endpoint / connectionKey 在 schema 校验。
 `protocol` 默认 `cdp`，通过 `chromium.connectOverCDP` 连接；显式 `playwright` 使用 `chromium.connect`。同一 context API 与 lifecycle 沿用不变。
 CDP 接受 HTTP(S)/WS(S)，原生协议仅接受 WS(S)；普通配置在 schema 校验，Vault 记录在启动解析后复核所选协议。
 协议由部署方声明，不通过失败重试猜测；原生协议连接要求服务端与客户端 major.minor 匹配，依赖版本升级由宿主工作区管理。

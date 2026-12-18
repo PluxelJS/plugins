@@ -1,4 +1,4 @@
-import { BasePlugin, definePluginRef, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -36,7 +36,7 @@ const base = { kind: 'role', roleId: BASE_ROLE_ID } as const
 
 @Plugin()
 class Reports extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	private readonly perm = this.ctx.service(Perm)
 	protected override init() {
 		this.perm.register(reportPerms)

@@ -127,14 +127,22 @@ export class OwnerCache {
 	#baseRole: CachedOwner | undefined
 	#bytes = 0
 	#nextOversizeWarning = -Infinity
+	private readonly reads: ReadQueue
+	private readonly catalog: PermissionCatalog
+	private readonly clock: () => number
+	private readonly warn: () => void
 
 	constructor(
-		private readonly reads: ReadQueue,
-		private readonly catalog: PermissionCatalog,
-		private readonly clock: () => number,
+		reads: ReadQueue,
+		catalog: PermissionCatalog,
+		clock: () => number,
 		budget: { readonly maxOwners?: number; readonly maxBytes?: number } | undefined,
-		private readonly warn: () => void,
+		warn: () => void,
 	) {
+		this.reads = reads
+		this.catalog = catalog
+		this.clock = clock
+		this.warn = warn
 		this.#maxBytes = budget?.maxBytes ?? DEFAULT_MAX_BYTES
 		this.#maxOwners = budget?.maxOwners ?? 4096
 	}

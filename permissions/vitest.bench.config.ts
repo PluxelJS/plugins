@@ -29,7 +29,6 @@ export default defineConfig({
 					name: 'kernel',
 					benchmark: { include: ['bench/kernel.bench.ts'] },
 					experimental: { viteModuleRunner: false },
-					execArgv: ['--import=tsx'],
 				},
 			},
 		],

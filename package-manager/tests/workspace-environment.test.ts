@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -14,7 +13,6 @@ const workspaceVariables = [
 ] as const
 const emptyWorkspaceEnvironment = Object.fromEntries(workspaceVariables.map((name) => [name, '']))
 const source = new URL('../src/pnpm-engine.ts', import.meta.url).href
-const tsx = createRequire(import.meta.url).resolve('tsx')
 
 it.each([
 	...workspaceVariables.map((name) => ({ name, conflict: name })),
@@ -50,8 +48,6 @@ it.each([
 			const { stdout } = await promisify(execFile)(
 				process.execPath,
 				[
-					'--import',
-					tsx,
 					'--input-type=module',
 					'--eval',
 					`import { loadPnpmEngine } from ${JSON.stringify(source)};

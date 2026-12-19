@@ -71,7 +71,6 @@
 		"valibot": "catalog:validation"
 	},
 	"devDependencies": {
-		"@inlang/plugin-m-function-matcher": "catalog:dev",
 		"@inlang/plugin-message-format": "catalog:dev",
 		"@mantine/core": "catalog:frontend",
 		"@pluxel/agent-sdk": "workspace:*",
@@ -92,7 +91,6 @@
 		"miniflare": "catalog:dev",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
-		"tsx": "catalog:dev",
 		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",

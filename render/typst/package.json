@@ -229,7 +229,6 @@
 		"playwright": "catalog:dev",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
-		"tsx": "catalog:dev",
 		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",

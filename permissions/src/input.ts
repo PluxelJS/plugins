@@ -247,11 +247,10 @@ export function compareText(a: string, b: string): number {
 export class InvalidPolicy extends Error {
 	override readonly name = 'InvalidPolicy'
 	readonly code = 'invalid_policy'
+	readonly field: string
 
-	constructor(
-		readonly field: string,
-		message: string,
-	) {
+	constructor(field: string, message: string) {
 		super(message)
+		this.field = field
 	}
 }

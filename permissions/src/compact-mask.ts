@@ -7,14 +7,25 @@ const SPARSE = 3
 
 /** Keep every instance on the same object layout, independent of representation. */
 export class CompactMask {
+	readonly kind: 0 | 1 | 2 | 3
+	/** Inline word ID or the base word of the array representation. */
+	readonly word0: number
+	readonly allow0: number
+	readonly deny0: number
+	readonly data: Uint32Array | null
+
 	constructor(
-		readonly kind: 0 | 1 | 2 | 3,
-		/** Inline word ID or the base word of the array representation. */
-		readonly word0: number,
-		readonly allow0: number,
-		readonly deny0: number,
-		readonly data: Uint32Array | null,
+		kind: 0 | 1 | 2 | 3,
+		word0: number,
+		allow0: number,
+		deny0: number,
+		data: Uint32Array | null,
 	) {
+		this.kind = kind
+		this.word0 = word0
+		this.allow0 = allow0
+		this.deny0 = deny0
+		this.data = data
 		Object.freeze(this)
 	}
 }

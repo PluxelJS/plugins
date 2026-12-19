@@ -149,9 +149,11 @@ export function roleOwner(roleId: number): StoredOwner {
 export class StorageRevisionConflict extends Error {
 	override readonly name = 'StorageRevisionConflict'
 	readonly code = 'revision_conflict'
+	readonly currentRevision: number
 
-	constructor(readonly currentRevision: number) {
+	constructor(currentRevision: number) {
 		super('Permissions policy revision changed')
+		this.currentRevision = currentRevision
 	}
 }
 
@@ -165,9 +167,12 @@ export class StorageCommitUnknown extends Error {
 }
 
 export class PolicyStore {
+	private readonly handle: Handle
 	#writerEpoch: number | undefined
 
-	constructor(private readonly handle: Handle) {}
+	constructor(handle: Handle) {
+		this.handle = handle
+	}
 
 	/** Startup and recovery both fence any delayed writes from the previous writer. */
 	async activate(): Promise<{

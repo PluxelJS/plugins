@@ -5,15 +5,13 @@ import type { PackageHostImpact } from './contracts.ts'
 export class PackageSourceConflict extends Error {
 	override readonly name = 'PackageSourceConflict'
 	readonly code = 'source_conflict'
+	readonly input: string
 
-	constructor(
-		readonly input: string,
-		reference: string,
-		owner: string,
-	) {
+	constructor(input: string, reference: string, owner: string) {
 		super(
 			`${input} is already provided by ${owner} (${reference}). Resolve the application's plugin sources before installing this package.`,
 		)
+		this.input = input
 	}
 }
 

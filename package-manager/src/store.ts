@@ -38,7 +38,7 @@ import {
 	type MarketReleaseQuery,
 } from './contracts.ts'
 import { defaultNpmMirrors, marketInstallRequestSchema, PackageMarketClient } from './market.ts'
-import { valid } from 'semver'
+import { isValid } from 'verkit'
 import {
 	configuredRegistry,
 	inspectPluginManifest,
@@ -127,11 +127,10 @@ export class ManagedPackageStore {
 	private readonly market: PackageMarketClient
 	private pending?: PendingInstallation
 	private loadedEngine?: PnpmEngine
+	private readonly engineSource: PnpmEngine | (() => Promise<PnpmEngine>)
 
-	constructor(
-		private readonly engineSource: PnpmEngine | (() => Promise<PnpmEngine>),
-		options: StoreOptions,
-	) {
+	constructor(engineSource: PnpmEngine | (() => Promise<PnpmEngine>), options: StoreOptions) {
+		this.engineSource = engineSource
 		this.options = normalizeStoreOptions(options)
 		this.rootDir = resolve(this.options.rootDir)
 		this.entriesDir = resolve(this.rootDir, 'entries')
@@ -279,7 +278,7 @@ export class ManagedPackageStore {
 			!manifest ||
 			manifest.name !== request.name ||
 			typeof manifest.version !== 'string' ||
-			!valid(manifest.version)
+			!isValid(manifest.version)
 		)
 			throw new Error('Registry returned no matching version for ' + request.input)
 		return {
@@ -1453,28 +1452,25 @@ class InvalidInstallPlan extends Error {
 class PublicMutationError extends Error {
 	override readonly name: string = 'PublicMutationError'
 	readonly code: string = 'package_mutation_failed'
+	readonly input?: string
 
-	constructor(
-		message: string,
-		cause: unknown,
-		readonly input?: string,
-	) {
+	constructor(message: string, cause: unknown, input?: string) {
 		super(message, { cause })
+		this.input = input
 	}
 }
 
 class EntryPublicationError extends PublicMutationError {
 	override readonly name = 'EntryPublicationError'
 	override readonly code = 'entry_publication_failed'
+	readonly unpublished: readonly string[]
 
-	constructor(
-		readonly unpublished: readonly string[],
-		cause: unknown,
-	) {
+	constructor(unpublished: readonly string[], cause: unknown) {
 		super(
 			'The immutable installation was saved, but entry publication partially failed. Already changed wrappers remain published; retry to finish publication.',
 			cause,
 		)
+		this.unpublished = unpublished
 	}
 }
 

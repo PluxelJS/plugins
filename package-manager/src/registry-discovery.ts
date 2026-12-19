@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import { realpath, stat } from 'node:fs/promises'
 import { relative, resolve, isAbsolute, sep } from 'node:path'
 import { resolveExports, type PathConditions } from 'resolve-pkg-maps'
-import { satisfies, valid, validRange } from 'semver'
+import { isValid, isValidRange, satisfies } from 'verkit'
 import { readPackageSourceDefinitions, type PluginSourceDefinition } from '@pluxel/host/sources'
 import { isCompatibleWithHostTarget, parsePluginTargets } from '@pluxel/core/plugin-targets'
 import { manifestAt } from './local-package.ts'
@@ -74,7 +74,7 @@ export async function searchRegistry(
 			!record(pkg) ||
 			!isPackageName(pkg.name) ||
 			typeof pkg.version !== 'string' ||
-			!valid(pkg.version)
+			!isValid(pkg.version)
 		)
 			continue
 		if (
@@ -151,7 +151,7 @@ export function inspectPluginManifest(
 	const peer = record(manifest.peerDependencies)
 		? manifest.peerDependencies['@pluxel/core']
 		: undefined
-	if (typeof peer !== 'string' || !peer.trim() || !validRange(peer))
+	if (typeof peer !== 'string' || !peer.trim() || !isValidRange(peer))
 		return {
 			ok: false,
 			reason: 'The package must declare a published @pluxel/core peer version range.',

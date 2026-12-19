@@ -8,7 +8,7 @@ const cwd = new URL('../', import.meta.url)
 
 it('compiles session PDF and stateless SVG through Vite-extracted native artifacts', async () => {
 	await expect(
-		promisify(execFile)(process.execPath, ['--import', 'tsx', verify], {
+		promisify(execFile)(process.execPath, [verify], {
 			cwd,
 			env: { ...process.env, CI: '1' },
 			timeout: 120_000,

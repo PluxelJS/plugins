@@ -1,4 +1,4 @@
-import { rcompare, satisfies, validRange } from 'semver'
+import { compareReversed, isValidRange, satisfies } from 'verkit'
 import {
 	packageMutationLimit,
 	type ManagedPackage,
@@ -52,7 +52,7 @@ export async function resolvePluginDependencies(
 				cursors.add(cursor)
 			}
 		} while (cursor)
-		const sorted = [...values].sort(rcompare)
+		const sorted = [...values].sort(compareReversed)
 		versions.set(key, sorted)
 		return sorted
 	}
@@ -63,7 +63,7 @@ export async function resolvePluginDependencies(
 			for (const [name, mode] of Object.entries(parent.pluginPackages)) {
 				if (mode !== 'required') continue
 				const range = parent.peerDependencies[name]
-				if (!range || !validRange(range))
+				if (!range || !isValidRange(range))
 					return {
 						ok: false,
 						name,

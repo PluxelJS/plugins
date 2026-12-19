@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
-import { maxSatisfying, valid, validRange } from 'semver'
+import { findMaxSatisfying, isValid, isValidRange } from 'verkit'
 import { publicRegistry } from '../market-contracts.ts'
 import {
 	isPackageName,
@@ -58,9 +58,9 @@ async function readNpmPackage(
 	const version =
 		typeof tag === 'string'
 			? tag
-			: range && validRange(range)
-				? maxSatisfying(
-						Object.keys(pack.versions).filter((v) => valid(v)),
+			: range && isValidRange(range)
+				? findMaxSatisfying(
+						Object.keys(pack.versions).filter((v) => isValid(v)),
 						range,
 					)
 				: null

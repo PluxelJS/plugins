@@ -449,11 +449,9 @@ export const resource = () => import('node:fs/promises').then(fs => fs.readFile(
 				return result
 			}
 			const nativeWriter = `import {ManagedPackageStore} from ${JSON.stringify(new URL('../src/store.ts', import.meta.url).href)}; const store=new ManagedPackageStore({},${JSON.stringify(options)}); try {await store.initialize();process.exitCode=1} catch(error) { if(error.code!=='package_store_writer_conflict')throw error }`
-			await promisify(execFile)(
-				process.execPath,
-				['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', nativeWriter],
-				{ cwd: process.cwd() },
-			)
+			await promisify(execFile)(process.execPath, ['--input-type=module', '-e', nativeWriter], {
+				cwd: process.cwd(),
+			})
 			const oldInnerA = await inner('fixture-a')
 			const oldInnerB = await inner('fixture-b')
 			const beforeB = await stat(entry('fixture-b'))

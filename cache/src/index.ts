@@ -8,8 +8,7 @@ import {
 	BasePlugin,
 	Plugin,
 } from '@pluxel/core'
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
+import { createHash } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
 import { createCache, type LocalCache as LocalStore } from '@pluxel/kit/cache'
 import { waitFor } from '@pluxel/kit/wait'
@@ -1651,7 +1650,9 @@ function assertBackendValue(value: unknown): void {
 }
 
 function ownerAddressDigest(address: PluginNodeAddress): string {
-	return bytesToHex(sha256(encodePluginNodeAddressBytes(parsePluginNodeAddress(address))))
+	return createHash('sha256')
+		.update(encodePluginNodeAddressBytes(parsePluginNodeAddress(address)))
+		.digest('hex')
 }
 
 function readStoredCacheEntry<V>(

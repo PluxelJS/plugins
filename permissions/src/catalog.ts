@@ -56,11 +56,16 @@ export class PermissionCatalog {
 	#current: PermissionEngine.Catalog | undefined
 	#scopeCount = 0
 	#defaults = new Uint32Array(0)
+	private readonly source: Pick<PermissionEngine, 'catalog'>
+	private readonly changed: (actionAdded: boolean, scopeAdded: boolean) => void
 
 	constructor(
-		private readonly source: Pick<PermissionEngine, 'catalog'>,
-		private readonly changed: (actionAdded: boolean, scopeAdded: boolean) => void = () => {},
-	) {}
+		source: Pick<PermissionEngine, 'catalog'>,
+		changed: (actionAdded: boolean, scopeAdded: boolean) => void = () => {},
+	) {
+		this.source = source
+		this.changed = changed
+	}
 
 	get isCurrent(): boolean {
 		return this.#current === this.source.catalog

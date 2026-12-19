@@ -9,7 +9,7 @@ const cwd = new URL('../', import.meta.url)
 describe('@pluxel/plugin-takumi-markdown optional math dynamic artifact', () => {
 	it('runs generated formula SVG assets through the dynamic runtime and final Takumi renderer', async () => {
 		await expect(
-			promisify(execFile)(process.execPath, ['--import', 'tsx', verify], {
+			promisify(execFile)(process.execPath, [verify], {
 				cwd,
 				env: { ...process.env, CI: '1' },
 				timeout: 120_000,

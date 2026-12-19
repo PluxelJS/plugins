@@ -9,7 +9,7 @@ const cwd = new URL('../', import.meta.url)
 describe('@pluxel/plugin-echarts dynamic worker artifact', () => {
 	it('runs the built worker through the production dynamic launcher and HTTP boundary', async () => {
 		await expect(
-			promisify(execFile)(process.execPath, ['--import', 'tsx', verify], {
+			promisify(execFile)(process.execPath, [verify], {
 				cwd,
 				env: { ...process.env, CI: '1' },
 				timeout: 120_000,

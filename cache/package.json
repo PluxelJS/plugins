@@ -49,7 +49,6 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
-		"@noble/hashes": "catalog:prod",
 		"@pluxel/kit": "workspace:^",
 		"valibot": "catalog:validation"
 	},

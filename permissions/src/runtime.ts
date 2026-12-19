@@ -208,6 +208,7 @@ function notReady() {
 }
 
 export class PermissionRuntime implements PermissionEngine.Runtime {
+	readonly store: PolicyStore
 	readonly enforce: boolean
 	readonly catalog: PermissionCatalog
 	readonly clock: () => number
@@ -229,10 +230,11 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 	#pendingWrites = 0
 
 	constructor(
-		readonly store: PolicyStore,
+		store: PolicyStore,
 		slot: Pick<PermissionEngine, 'catalog'>,
 		options: RuntimeOptions,
 	) {
+		this.store = store
 		this.enforce = options.enforce ?? true
 		this.clock = options.clock ?? Date.now
 		this.#warn = options.warn ?? (() => {})

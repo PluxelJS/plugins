@@ -241,11 +241,10 @@ const releasePageSchema = v.object({
 export class PackageMarketClient {
 	readonly markets: readonly PackageMarket[]
 	private readonly lifetime = new AbortController()
+	private readonly signal?: AbortSignal
 
-	constructor(
-		markets: readonly PackageMarket[],
-		private readonly signal?: AbortSignal,
-	) {
+	constructor(markets: readonly PackageMarket[], signal?: AbortSignal) {
+		this.signal = signal
 		const seen = new Set<string>()
 		this.markets = Object.freeze(
 			markets.map(({ id, url }) => {

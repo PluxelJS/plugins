@@ -21,7 +21,7 @@ import {
 	type ReactNode,
 	type ComponentType,
 } from 'react'
-import { satisfies, validRange } from 'semver'
+import { isValidRange, satisfies } from 'verkit'
 import {
 	marketFilterLimit,
 	publicRegistry,
@@ -430,7 +430,7 @@ function MarketPackages({
 								dependency
 									? (selected) => {
 											const compatibility =
-												validRange(dependency.range) &&
+												isValidRange(dependency.range) &&
 												(satisfies(selected.version, dependency.range) ? 'Matches ' : 'Outside ') +
 													dependency.range
 											return [compatibility, versionNote?.(selected)].filter(Boolean).join(' · ')

@@ -84,6 +84,7 @@ export const reportCommands = definePluginCommands(ReportsRef, {
 		output: Type.Array(Type.String()),
 		context: { caller: permContext },
 		errors: [ProjectNotFound],
+		annotations: { effect: 'read' },
 	}),
 })
 

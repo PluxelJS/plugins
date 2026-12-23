@@ -17,14 +17,14 @@ import {
 	Text,
 	TextInput,
 } from '@mantine/core'
-import { formatPluginDefinitionReference } from '@pluxel/core'
 import { useEffect, useMemo, useState } from 'react'
-import type {
-	PermissionCatalogAction,
-	PermissionChangeOwner,
-	PermissionInheritedGrant,
-	PermissionScope,
-	PermissionScopeSelectorDto,
+import {
+	ALL_PERMISSIONS_DEFINITION,
+	type PermissionCatalogAction,
+	type PermissionChangeOwner,
+	type PermissionInheritedGrant,
+	type PermissionScope,
+	type PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
 import { DirectGrantRow, GrantPluginGroupRows, InheritedGrantRow } from './grant-table/rows.tsx'
@@ -56,6 +56,7 @@ import {
 	buildActionLookup,
 	compareNatural,
 	comparePermissionPattern,
+	formatGrantDefinitionKey,
 	IconSearch,
 	patternMatchesCatalog,
 	scopeDisplayLabel,
@@ -89,8 +90,8 @@ function canDirectGrantOverrideInherited(
 	if (direct.status === 'removed') return false
 	if (direct.expiresAt !== null && direct.expiresAt <= now) return false
 	if (
-		formatPluginDefinitionReference(direct.definition) !==
-		formatPluginDefinitionReference(entry.grant.definition)
+		direct.definition !== ALL_PERMISSIONS_DEFINITION &&
+		formatGrantDefinitionKey(direct.definition) !== formatGrantDefinitionKey(entry.grant.definition)
 	) {
 		return false
 	}
@@ -226,17 +227,17 @@ export function GrantTable({
 	const pluginOptions = useMemo(() => {
 		const seen = new Map<string, string>()
 		for (const g of directGrants) {
-			const defKey = formatPluginDefinitionReference(g.definition)
-			seen.set(defKey, shortDefinitionLabel(g.definition))
+			const defKey = formatGrantDefinitionKey(g.definition)
+			seen.set(defKey, shortDefinitionLabel(g.definition, locale))
 		}
 		for (const ig of inheritedGrants) {
-			const defKey = formatPluginDefinitionReference(ig.grant.definition)
-			seen.set(defKey, shortDefinitionLabel(ig.grant.definition))
+			const defKey = formatGrantDefinitionKey(ig.grant.definition)
+			seen.set(defKey, shortDefinitionLabel(ig.grant.definition, locale))
 		}
 		return [...seen.entries()]
 			.sort(([, a], [, b]) => compareNatural(a, b))
 			.map(([value, label]) => ({ value, label }))
-	}, [directGrants, inheritedGrants])
+	}, [directGrants, inheritedGrants, locale])
 
 	const scopeFilterOptions = useMemo(() => {
 		const presentIds = new Set<string>()
@@ -282,7 +283,7 @@ export function GrantTable({
 		() =>
 			directGrants.filter((row) => {
 				if (stagedOnly && row.status === 'clean') return false
-				const defKey = formatPluginDefinitionReference(row.definition)
+				const defKey = formatGrantDefinitionKey(row.definition)
 				if (pluginFilter && defKey !== pluginFilter) return false
 				if (effectFilter !== 'all' && row.effect !== effectFilter) return false
 				if (!matchesScopeFilter(row.selector)) return false
@@ -318,7 +319,7 @@ export function GrantTable({
 		if (!showInherited || stagedOnly) return []
 		return inheritedGrants.filter((entry) => {
 			const g = entry.grant
-			const defKey = formatPluginDefinitionReference(g.definition)
+			const defKey = formatGrantDefinitionKey(g.definition)
 			if (pluginFilter && defKey !== pluginFilter) return false
 			if (effectFilter !== 'all' && g.effect !== effectFilter) return false
 			if (!matchesScopeFilter(g.selector)) return false
@@ -427,13 +428,13 @@ export function GrantTable({
 			const ma = entryMeta(a)
 			const mb = entryMeta(b)
 			const pluginDiff = compareNatural(
-				shortDefinitionLabel(ma.definition),
-				shortDefinitionLabel(mb.definition),
+				shortDefinitionLabel(ma.definition, locale),
+				shortDefinitionLabel(mb.definition, locale),
 			)
 			if (pluginDiff !== 0) return pluginDiff
 			const refDiff = compareNatural(
-				formatPluginDefinitionReference(ma.definition),
-				formatPluginDefinitionReference(mb.definition),
+				formatGrantDefinitionKey(ma.definition),
+				formatGrantDefinitionKey(mb.definition),
 			)
 			if (refDiff !== 0) return refDiff
 			const patternDiff = comparePermissionPattern(ma.pattern, mb.pattern)
@@ -486,10 +487,10 @@ export function GrantTable({
 		const groups = new Map<string, { label: string; items: UnifiedGrantItem[] }>()
 		for (const item of visibleEntries) {
 			const definition = item.kind === 'direct' ? item.row.definition : item.entry.grant.definition
-			const defKey = formatPluginDefinitionReference(definition)
+			const defKey = formatGrantDefinitionKey(definition)
 			let group = groups.get(defKey)
 			if (!group) {
-				group = { label: shortDefinitionLabel(definition), items: [] }
+				group = { label: shortDefinitionLabel(definition, locale), items: [] }
 				groups.set(defKey, group)
 			}
 			group.items.push(item)
@@ -577,10 +578,10 @@ export function GrantTable({
 	}
 
 	function overrideInherited(entry: PermissionInheritedGrant, effect: Perm.ActionEffect) {
-		const targetDefKey = formatPluginDefinitionReference(entry.grant.definition)
+		const targetDefKey = formatGrantDefinitionKey(entry.grant.definition)
 		const exactDirect = directGrants.find(
 			(row) =>
-				formatPluginDefinitionReference(row.definition) === targetDefKey &&
+				formatGrantDefinitionKey(row.definition) === targetDefKey &&
 				row.pattern === entry.grant.pattern &&
 				selectorsEqual(row.selector, entry.grant.selector),
 		)

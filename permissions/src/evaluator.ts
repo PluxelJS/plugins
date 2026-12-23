@@ -45,7 +45,6 @@ export interface BoundPolicy {
 	readonly tiers: readonly SourceTier[]
 	readonly explicitRoles: readonly SelectedRole[]
 	readonly maxRank: number | null
-	readonly isSuperSubject: boolean
 	readonly expiresAt: number
 }
 
@@ -57,7 +56,6 @@ export interface BindingInput {
 	readonly roleIndexes: readonly OwnerIndex[]
 	readonly context: ContextValues
 	readonly now: number
-	readonly isSuperSubject: boolean
 }
 
 const BASE_ONLY_ROLES: readonly PermissionActiveRole[] = Object.freeze([
@@ -97,7 +95,7 @@ function ownerTiers(index: OwnerIndex, context: ContextValues, now: number): rea
 }
 
 export function bindPolicy(input: BindingInput): BoundPolicy {
-	const { subject, base, roles, roleIndexes, context, now, isSuperSubject } = input
+	const { subject, base, roles, roleIndexes, context, now } = input
 	const subjectTiers = ownerTiers(subject, context, now)
 	const baseTiers = ownerTiers(base, context, now)
 	let expiresAt = Math.min(
@@ -111,7 +109,7 @@ export function bindPolicy(input: BindingInput): BoundPolicy {
 				: baseTiers.length === 0
 					? subjectTiers
 					: [subjectTiers[0]!, baseTiers[0]!]
-		return { tiers, explicitRoles: roles, expiresAt, maxRank: null, isSuperSubject }
+		return { tiers, explicitRoles: roles, expiresAt, maxRank: null }
 	}
 
 	const tiers = subjectTiers.slice()
@@ -138,7 +136,7 @@ export function bindPolicy(input: BindingInput): BoundPolicy {
 		first = next
 	}
 	if (baseTiers.length > 0) tiers.push(baseTiers[0]!)
-	return { tiers, explicitRoles: roles, expiresAt, maxRank, isSuperSubject }
+	return { tiers, explicitRoles: roles, expiresAt, maxRank }
 }
 
 /** -1 denies, 0 leaves the bit unset, and 1 allows. */
@@ -288,7 +286,6 @@ export class AccessView implements PermissionEngine.View {
 	readonly #clock: () => number
 	readonly #tiers: readonly SourceTier[]
 	readonly #defaults: Uint32Array
-	readonly #isSuperSubject: boolean
 	readonly #allowAll: boolean
 	readonly #maxRank: number | null
 	readonly #explicitRoles: readonly SelectedRole[]
@@ -317,8 +314,7 @@ export class AccessView implements PermissionEngine.View {
 		this.#tiers = binding.tiers
 		this.#defaults = catalog.defaultAllowWords
 		this.expiresAt = binding.expiresAt === Infinity ? null : binding.expiresAt
-		this.#isSuperSubject = binding.isSuperSubject
-		this.#allowAll = !enforce || binding.isSuperSubject
+		this.#allowAll = !enforce
 		this.#maxRank = binding.maxRank
 		this.#explicitRoles = binding.explicitRoles
 	}
@@ -381,9 +377,9 @@ export class AccessView implements PermissionEngine.View {
 	}
 
 	/** The true policy bitmap for management projection, independently of preview. */
-	allowedWords(): Uint32Array | undefined {
+	allowedWords(): Uint32Array {
 		this.assertCurrentForInspection()
-		return this.#isSuperSubject ? undefined : effectiveWords(this.#tiers, this.#defaults)
+		return effectiveWords(this.#tiers, this.#defaults)
 	}
 
 	/** A stale binding asks the caller to rebind both subjects against the current publication. */
@@ -419,12 +415,8 @@ export class AccessView implements PermissionEngine.View {
 	}
 
 	#outranks(target: AccessView | { readonly rank: number | null }): boolean {
-		let targetRank: number | null
-		if (target instanceof AccessView) {
-			if (target.#isSuperSubject) return false
-			targetRank = target.#maxRank
-		} else targetRank = target.rank
+		const targetRank = target instanceof AccessView ? target.#maxRank : target.rank
 		const actual = this.#maxRank
-		return this.#isSuperSubject || (actual !== null && (targetRank === null || actual > targetRank))
+		return actual !== null && (targetRank === null || actual > targetRank)
 	}
 }

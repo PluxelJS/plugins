@@ -281,7 +281,9 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 		expect(permissions.getStatus()).toMatchObject({ policyRevision: 19, enforce: true })
 		expect(await consumer.can('legacy:42', 'legacy-project')).toBe(true)
 		expect(await consumer.can('legacy:42', 'other-project')).toBe(false)
-		const { items } = await permissions.listGrants()
+		const { items } = await permissions.listGrants({
+			owner: { kind: 'subject', subjectKey: 'legacy:42' },
+		})
 		expect(items.map(({ grantId, selector }) => [grantId, selector])).toEqual([
 			[
 				701,
@@ -323,10 +325,14 @@ it('reuses the default SQLite owner and preserves legacy row identities across H
 		expect(await permissions.listSubjectRoles({ subjectKey: 'legacy:42' })).toMatchObject({
 			items: [],
 		})
+		const retainedGrant = items[0]!
 		const retained = await permissions.revokeGrant({
-			owner: items[0]!.owner,
-			target: { definition: items[0]!.definition, pattern: items[0]!.pattern },
-			selector: items[0]!.selector,
+			owner: retainedGrant.owner,
+			target:
+				retainedGrant.definition === '*'
+					? { definition: '*', pattern: '*' }
+					: { definition: retainedGrant.definition, pattern: retainedGrant.pattern },
+			selector: retainedGrant.selector,
 			expectedRevision: 21,
 		})
 		expect(retained.isOk() && retained.value.policyRevision).toBe(22)
@@ -409,11 +415,21 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 				services: [sqlite(libsql({ directory: seed.path })), installPermissions()],
 			})
 			const [permissions] = await host.start([PermissionsPlugin, D1Consumer])
-			const grant = await permissions.setGrant({
-				owner: { kind: 'role', roleId: BASE_ROLE_ID },
-				target: { definition: D1Consumer.definitionAddress(), pattern: 'example.read' },
-				effect,
+			const grant = await permissions.applyChanges({
 				expectedRevision: 0,
+				changes: [
+					{
+						kind: 'set-grant',
+						owner: { kind: 'role', roleId: BASE_ROLE_ID },
+						target: { definition: D1Consumer.definitionAddress(), pattern: 'example.read' },
+						effect,
+					},
+					{
+						kind: 'set-membership',
+						subjectKey: `legacy:${forkId}`,
+						role: { kind: 'role', roleId: 2 },
+					},
+				],
 			})
 			expect(grant.isOk() && grant.value.policyRevision).toBe(1)
 		}
@@ -423,13 +439,13 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 		await using host = await createTestHost({
 			services: [sqlite(libsql({ directory: target.path })), installPermissions()],
 		})
-		const permissions = await host.start(PermissionsPlugin, {
-			initialConfig: { superSubjects: [`legacy:${forkId}`] },
-		})
+		const permissions = await host.start(PermissionsPlugin)
 		const consumer = await host.start(D1Consumer)
 		expect(permissions.getStatus().policyRevision).toBe(1)
-		expect(await permissions.listGrants()).toMatchObject({
-			items: [{ grantId: 1, effect, selector: [] }],
+		expect(
+			await permissions.listGrants({ owner: { kind: 'role', roleId: BASE_ROLE_ID } }),
+		).toMatchObject({
+			items: [{ effect, selector: [] }],
 		})
 		expect(await consumer.can('legacy:ordinary', 'any')).toBe(forkId === 'east')
 		expect(await consumer.admin('legacy:east')).toBe(forkId === 'east')
@@ -439,7 +455,7 @@ it('maps each old SQLite fork file to a separate default owner while retaining p
 				{ subjectKey: 'legacy:east' },
 				{ outranks: { subjectKey: 'legacy:west' } },
 			),
-		).toMatchObject({ maxRank: null, outranks: forkId === 'east' })
+		).toMatchObject({ maxRank: forkId === 'east' ? 100 : null, outranks: forkId === 'east' })
 	}
 	const legacyFiles = await readdir(legacy.path)
 	expect(legacyFiles.filter((file) => file.endsWith('.sqlite'))).toHaveLength(2)
@@ -592,7 +608,9 @@ it('checks D1 binding limits, atomic chunks, typed selectors, expiry cleanup, an
 		).toMatchObject({ items: [] })
 		const deletion = await permissions.deleteRole({ roleId, expectedRevision: 3 })
 		expect(deletion.isOk() && deletion.value.policyRevision).toBe(4)
-		expect(await permissions.listGrants()).toMatchObject({ items: [] })
+		expect(await permissions.listGrants({ owner: { kind: 'role', roleId } })).toMatchObject({
+			items: [],
+		})
 		expect(await permissions.listRoleMembers({ roleId })).toMatchObject({ items: [] })
 
 		// Unified atomic D1 batch: create parent + child roles, wire inheritance, grant via new-role, assign via roleRef.
@@ -849,12 +867,12 @@ it('publishes a role replacement only after commit and restores the same graph o
 		],
 	})
 	if (seed.isErr()) throw new Error(seed.error.message)
-	expect(seed.value.createdRoles).toEqual({ child: 2, old: 3 })
+	expect(seed.value.createdRoles).toEqual({ child: 3, old: 4 })
 	const before = await permissions.listRoles()
 	expect(await consumer.can(subjectKey, 'alpha')).toBe(true)
 
-	const reader = { kind: 'role', roleId: 2 } as const
-	const previous = { kind: 'role', roleId: 3 } as const
+	const reader = { kind: 'role', roleId: 3 } as const
+	const previous = { kind: 'role', roleId: 4 } as const
 	const cycle = await permissions.applyChanges({
 		expectedRevision: 1,
 		changes: [
@@ -868,8 +886,8 @@ it('publishes a role replacement only after commit and restores the same graph o
 	})
 
 	const replace = [
-		{ kind: 'delete-role', roleId: 3 },
-		{ kind: 'update-role', roleId: 2, name: 'Editor', rank: 10 },
+		{ kind: 'delete-role', roleId: 4 },
+		{ kind: 'update-role', roleId: 3, name: 'Editor', rank: 10 },
 		{ kind: 'create-role', ref: newParent.ref, name: 'Next' },
 		{ kind: 'set-role-parents', role: reader, parents: [newParent, newParent] },
 	] as const
@@ -887,19 +905,19 @@ it('publishes a role replacement only after commit and restores the same graph o
 	const written = await permissions.applyChanges({ expectedRevision: 1, changes: replace })
 	expect(written.isOk() && written.value).toEqual({
 		policyRevision: 2,
-		createdRoles: { next: 4 },
+		createdRoles: { next: 5 },
 	})
 	expect(await consumer.can(subjectKey, 'alpha')).toBe(false)
 	const after = await permissions.listRoles()
-	expect(after.items[1]).toMatchObject({
+	expect(after.items[2]).toMatchObject({
 		name: 'Editor',
 		rank: 10,
-		parentIds: [4],
+		parentIds: [5],
 	})
-	expect(before.items[1]).toMatchObject({ name: 'Reader', rank: null, parentIds: [3] })
+	expect(before.items[2]).toMatchObject({ name: 'Reader', rank: null, parentIds: [4] })
 	const unchanged = await permissions.setRoleParents({
-		roleId: 2,
-		parentIds: [4, 4],
+		roleId: 3,
+		parentIds: [5, 5],
 		expectedRevision: 2,
 	})
 	expect(unchanged.isOk() && unchanged.value.policyRevision).toBe(2)
@@ -909,7 +927,7 @@ it('publishes a role replacement only after commit and restores the same graph o
 	expect(await restored.listRoles()).toEqual(after)
 	expect(await consumer.can(subjectKey, 'alpha')).toBe(false)
 	const next = await restored.createRole({ name: 'Next ID', expectedRevision: 2 })
-	expect(next.isOk() && next.value.roleId).toBe(5)
+	expect(next.isOk() && next.value.roleId).toBe(6)
 })
 
 it('rejects a deep forward-reference cycle as an atomic policy error', async () => {
@@ -936,7 +954,7 @@ it('rejects a deep forward-reference cycle as an atomic policy error', async () 
 		field: `changes[${count - 2}].parents`,
 	})
 	const next = await permissions.createRole({ name: 'Reader', expectedRevision: 0 })
-	expect(next.isOk() && next.value).toMatchObject({ roleId: 2, policyRevision: 1 })
+	expect(next.isOk() && next.value).toMatchObject({ roleId: 3, policyRevision: 1 })
 })
 
 it('rejects a persisted inheritance cycle when loading the policy', async () => {
@@ -951,9 +969,9 @@ it('rejects a persisted inheritance cycle when loading the policy', async () => 
 	{
 		using db = new DatabaseSync(join(directory.path, database))
 		db.exec(`
-			insert into permission_roles(role_id, name) values (2, 'A'), (3, 'B');
-			insert into permission_role_parents(child_role_id, parent_role_id) values (2, 3), (3, 2);
-			update policy_state set next_role_id = 4 where id = 1;
+			insert into permission_roles(role_id, name) values (3, 'A'), (4, 'B');
+			insert into permission_role_parents(child_role_id, parent_role_id) values (3, 4), (4, 3);
+			update policy_state set next_role_id = 5 where id = 1;
 		`)
 	}
 	await using host = await createTestHost({ services: services() })

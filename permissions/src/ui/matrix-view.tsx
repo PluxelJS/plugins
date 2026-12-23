@@ -18,11 +18,12 @@ import {
 } from '@mantine/core'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { useMemo, useState } from 'react'
-import type {
-	PermissionCatalogAction,
-	PermissionOwnerPolicy,
-	PermissionScope,
-	PermissionScopeSelectorDto,
+import {
+	ALL_PERMISSIONS_DEFINITION,
+	type PermissionCatalogAction,
+	type PermissionOwnerPolicy,
+	type PermissionScope,
+	type PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { usePermissionLocale, multiRolePoliciesQuery } from './manager.scope.ts'
 import { ContextChipsEditor, type RecentContextPreset } from './scope-input.tsx'
@@ -42,6 +43,7 @@ import {
 import {
 	compareNatural,
 	comparePermissionPattern,
+	formatGrantDefinitionKey,
 	IconChevronDown,
 	IconChevronRight,
 	IconSearch,
@@ -170,7 +172,7 @@ export function MatrixView({
 		const exactDirect = projected.directGrants.find(
 			(row) =>
 				row.status !== 'removed' &&
-				formatPluginDefinitionReference(row.definition) === defKey &&
+				formatGrantDefinitionKey(row.definition) === defKey &&
 				row.pattern === action.action &&
 				selectorsEqual(row.selector, normalizedTarget),
 		)
@@ -187,7 +189,8 @@ export function MatrixView({
 		const wildcardDirect = projected.directGrants.find(
 			(row) =>
 				row.status !== 'removed' &&
-				formatPluginDefinitionReference(row.definition) === defKey &&
+				(row.definition === ALL_PERMISSIONS_DEFINITION ||
+					formatGrantDefinitionKey(row.definition) === defKey) &&
 				row.pattern !== action.action &&
 				patternMatchesAction(row.pattern, action.action) &&
 				selectorsEqual(row.selector, normalizedTarget),
@@ -203,7 +206,8 @@ export function MatrixView({
 		// 3. Inherited grants matching action & selector
 		const inherited = projected.inheritedGrants.find(
 			(entry) =>
-				formatPluginDefinitionReference(entry.grant.definition) === defKey &&
+				(entry.grant.definition === ALL_PERMISSIONS_DEFINITION ||
+					formatGrantDefinitionKey(entry.grant.definition) === defKey) &&
 				patternMatchesAction(entry.grant.pattern, action.action) &&
 				(entry.grant.selector.length === 0 ||
 					selectorsEqual(entry.grant.selector, normalizedTarget)),

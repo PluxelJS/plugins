@@ -115,9 +115,6 @@ export const multiRolePoliciesQuery: WorkbenchQueryFamilyResource<
 							policyRevision: policy.policyRevision,
 							owner: policy.owner,
 							...(policy.role !== undefined ? { role: policy.role } : {}),
-							...(policy.isSuperSubject !== undefined
-								? { isSuperSubject: policy.isSuperSubject }
-								: {}),
 							directGrants: policy.directGrants,
 							inheritedGrants: policy.inheritedGrants,
 							memberships: policy.memberships,

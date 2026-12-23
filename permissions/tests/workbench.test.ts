@@ -359,7 +359,10 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		},
 	])
 	expect(overview.status.policyRevision).toBe(0)
-	expect(overview.roles).toMatchObject([{ roleId: 1, rank: null, isBase: true, name: '@everyone' }])
+	expect(overview.roles).toMatchObject([
+		{ roleId: 1, rank: null, isBase: true, name: '@everyone' },
+		{ roleId: 2, rank: 100, isBase: false, name: 'admin' },
+	])
 	const selector = [
 		{ definition, key: 'discord.guild', values: [String(bigId)] },
 		{ definition, key: 'discord.channel', values: ['5'] },
@@ -426,8 +429,8 @@ it('round-trips multidimensional typed selectors, edits by stable IDs, and rende
 		},
 	})
 	expect(
-		explanation.steps.slice(0, 6).map((step) => (step.kind === 'tier' ? step.tier : step.kind)),
-	).toEqual(['catalog', 'super-subject', 'subject', 'role', 'base', 'default'])
+		explanation.steps.slice(0, 5).map((step) => (step.kind === 'tier' ? step.tier : step.kind)),
+	).toEqual(['catalog', 'subject', 'role', 'base', 'default'])
 	if (explanation.source.kind !== 'grant') throw new Error('Expected the winning grant')
 	const { grantId } = explanation.source.grant
 	const { membershipId } = explanation.source.membership!
@@ -603,7 +606,7 @@ it('publishes one policy revision per edit and explains inherited grants until t
 		services: [sqlite(libsql({ directory: directory.path })), installPermissions()],
 	})
 	await host.start(PermissionsPlugin, {
-		initialConfig: { workbench: whitelist, superSubjects: ['member:root'] },
+		initialConfig: { workbench: whitelist },
 	})
 	await host.start(WorkbenchReports)
 	using reading = await openPermissions(host, reader)
@@ -681,7 +684,6 @@ it('publishes one policy revision per edit and explains inherited grants until t
 	const alicePolicy = await reading.api.ownerPolicyDto({
 		owner: { kind: 'subject', subjectKey: 'member:alice' },
 	})
-	expect(alicePolicy.isSuperSubject).toBe(false)
 	expect(alicePolicy.directGrants).toHaveLength(1)
 	expect(alicePolicy.inheritedGrants).toHaveLength(1)
 	expect(alicePolicy.inheritedGrants[0]).toMatchObject({
@@ -689,10 +691,20 @@ it('publishes one policy revision per edit and explains inherited grants until t
 		viaRoleId: modId,
 	})
 
-	const rootPolicy = await reading.api.ownerPolicyDto({
-		owner: { kind: 'subject', subjectKey: 'member:root' },
+	const adminRole = overview.roles.find((r) => r.name === 'admin')
+	expect(adminRole).toMatchObject({
+		roleId: 2,
+		rank: 100,
+		isBase: false,
+		grantCount: 1,
+		memberCount: 0,
 	})
-	expect(rootPolicy.isSuperSubject).toBe(true)
+	const adminPolicy = await reading.api.ownerPolicyDto({
+		owner: { kind: 'role', roleId: 2 },
+	})
+	expect(adminPolicy.directGrants).toMatchObject([
+		{ definition: '*', pattern: '*', effect: 'allow', selector: [] },
+	])
 
 	const subjects = await reading.api.listPolicySubjectsDto({ query: 'alice' })
 	expect(subjects.items).toEqual([{ subjectKey: 'member:alice', grantCount: 1, roleIds: [modId] }])

@@ -1,6 +1,7 @@
 import type { Perm } from '@pluxel/services/permissions'
 import type { PermissionCatalog } from './catalog.ts'
 import { addWord, compactMask, EMPTY_MASK, mergeMasks, type CompactMask } from './compact-mask.ts'
+import { ALL_PERMISSIONS_DEFINITION } from './contracts.ts'
 import {
 	compileSelector,
 	matchesScope,
@@ -171,7 +172,8 @@ function buildIndex<T, Exact>(
 	}
 }
 
-export function specificity(pattern: string): number {
+export function specificity(pattern: string, definitionKey?: string): number {
+	if (definitionKey === ALL_PERMISSIONS_DEFINITION) return -1
 	return pattern === '*' ? 0 : pattern.endsWith('.*') ? pattern.length : Infinity
 }
 
@@ -185,7 +187,7 @@ function maskFor(grants: readonly GrantFact[], catalog: PermissionCatalog): Comp
 		{ word: number; bit: number; score: number; effect: Perm.ActionEffect }
 	>()
 	for (const grant of grants) {
-		const score = specificity(grant.pattern)
+		const score = specificity(grant.pattern, grant.definitionKey)
 		for (const { ordinal, word, bit } of catalog.expand(grant.definitionKey, grant.pattern)) {
 			const previous = winners.get(ordinal)
 			if (

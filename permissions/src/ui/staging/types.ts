@@ -1,8 +1,8 @@
 import type { Perm } from '@pluxel/services/permissions'
-import type { PluginDefinitionAddress } from '@pluxel/core'
 import type {
 	PermissionChangeOwner,
 	PermissionGrant,
+	PermissionGrantDefinition,
 	PermissionMembership,
 	PermissionOwner,
 	PermissionRoleRef,
@@ -33,7 +33,7 @@ export interface StagedRoleUpdate {
 export interface StagedGrantAdd {
 	readonly localId: string
 	readonly owner: PermissionChangeOwner
-	readonly definition: PluginDefinitionAddress
+	readonly definition: PermissionGrantDefinition
 	readonly pattern: string
 	readonly selector: PermissionScopeSelectorDto
 	readonly effect: Perm.ActionEffect
@@ -44,7 +44,7 @@ export interface StagedGrantAdd {
 export interface StagedGrantUpdate {
 	readonly grantId: number
 	readonly owner: PermissionOwner
-	readonly definition: PluginDefinitionAddress
+	readonly definition: PermissionGrantDefinition
 	readonly originalPattern: string
 	readonly pattern?: string
 	readonly selector?: PermissionScopeSelectorDto
@@ -56,7 +56,7 @@ export interface StagedGrantUpdate {
 export interface StagedGrantRevoke {
 	readonly grantId: number
 	readonly owner: PermissionOwner
-	readonly definition: PluginDefinitionAddress
+	readonly definition: PermissionGrantDefinition
 	readonly pattern: string
 	readonly selector: PermissionScopeSelectorDto
 }
@@ -118,7 +118,7 @@ export interface ProjectedGrantRow {
 	readonly grantId: number | null
 	readonly localId: string | null
 	readonly owner: PermissionChangeOwner
-	readonly definition: PluginDefinitionAddress
+	readonly definition: PermissionGrantDefinition
 	readonly pattern: string
 	readonly selector: PermissionScopeSelectorDto
 	readonly effect: Perm.ActionEffect

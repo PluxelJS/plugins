@@ -217,7 +217,7 @@ export function describeStagedChanges(
 			category: 'grant',
 			targetLabel,
 			summary: `${grant.effect === 'allow' ? m.allow({}, { locale }) : m.deny({}, { locale })} ${grant.pattern}`,
-			sortPlugin: grant.definition.exportName,
+			sortPlugin: grant.definition === '*' ? '*' : grant.definition.exportName,
 			sortPattern: grant.pattern,
 			undo: (current) => stageRemoveAddedGrant(current, grant.localId),
 		})
@@ -251,7 +251,7 @@ export function describeStagedChanges(
 				{ pattern: effectivePattern, details: joinParts(parts, locale) },
 				{ locale },
 			),
-			sortPlugin: update.definition.exportName,
+			sortPlugin: update.definition === '*' ? '*' : update.definition.exportName,
 			sortPattern: effectivePattern,
 			undo: (current) => undoGrantChange(current, update.grantId),
 		})
@@ -265,7 +265,7 @@ export function describeStagedChanges(
 			category: 'grant',
 			targetLabel,
 			summary: m.draft_revoke_rule({ pattern: revoke.pattern }, { locale }),
-			sortPlugin: revoke.definition.exportName,
+			sortPlugin: revoke.definition === '*' ? '*' : revoke.definition.exportName,
 			sortPattern: revoke.pattern,
 			undo: (current) => undoGrantChange(current, revoke.grantId),
 		})

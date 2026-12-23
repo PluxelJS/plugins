@@ -1,4 +1,6 @@
 import {
+	ALL_PERMISSIONS_DEFINITION,
+	ALL_PERMISSIONS_TARGET,
 	BASE_ROLE_ID,
 	type PermissionRoleOverview,
 	type PermissionRoleRef,
@@ -107,7 +109,10 @@ export function compileStagedChanges(
 		changes.push({
 			kind: 'set-grant',
 			owner: grant.owner,
-			target: { definition: grant.definition, pattern: grant.pattern },
+			target:
+				grant.definition === ALL_PERMISSIONS_DEFINITION
+					? ALL_PERMISSIONS_TARGET
+					: { definition: grant.definition, pattern: grant.pattern },
 			selector: grant.selector,
 			effect: grant.effect,
 			expiresAt: grant.expiresAt,

@@ -11,6 +11,7 @@ import type {
 	PermissionEditError,
 	PermissionEditReceipt,
 	PermissionExplanation,
+	PermissionGlobalWildcardTarget,
 	PermissionGrant,
 	PermissionGrantQuery,
 	PermissionMembership,
@@ -53,7 +54,9 @@ type ScopeDto<T> = T extends { readonly selector?: unknown }
 type WirePolicyChange<T> = T extends { readonly kind: 'update-grant' }
 	? Omit<ScopeDto<T>, 'target'> & { readonly pattern?: string }
 	: T extends { readonly target: unknown }
-		? Omit<ScopeDto<T>, 'target'> & { readonly target: PermissionPatternAddress }
+		? Omit<ScopeDto<T>, 'target'> & {
+				readonly target: PermissionPatternAddress | PermissionGlobalWildcardTarget
+			}
 		: ScopeDto<T>
 export type PermissionPolicyChangeDto = WirePolicyChange<PermissionPolicyChange>
 export type PermissionTestInput = PermissionActionAddress & PermissionWireRequest

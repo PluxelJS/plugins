@@ -97,7 +97,7 @@ import { PermissionsWorkbench } from './workbench.ts'
 
 export { definePermissionScopeCandidates } from './candidates.ts'
 export { PermissionsConfig, type PermissionsPluginConfig } from './config.ts'
-export { BASE_ROLE_ID } from './contracts.ts'
+export { ALL_PERMISSIONS_DEFINITION, ALL_PERMISSIONS_TARGET, BASE_ROLE_ID } from './contracts.ts'
 export type * from './contracts.ts'
 export { PermissionCursorStaleError } from './page.ts'
 
@@ -162,7 +162,6 @@ export class PermissionsPlugin extends BasePlugin {
 		const runtime = new PermissionRuntime(new PolicyStore(db), slot, {
 			enforce: this.config.enforce,
 			...(this.config.cache ? { cache: this.config.cache } : {}),
-			...(this.config.superSubjects ? { superSubjects: this.config.superSubjects } : {}),
 			warn: (message, cause) => this.ctx.logger.warn('{message}', { message, cause }),
 		})
 		this.ctx.effects.defer(() => runtime.stop(), { tag: 'permissions-runtime', phase: 'shutdown' })

@@ -1,8 +1,10 @@
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import {
+	ALL_PERMISSIONS_DEFINITION,
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
+	type PermissionGrantDefinition,
 	type PermissionRoleRef,
 	type PermissionScopeSelectorDto,
 } from '../../contracts.ts'
@@ -132,13 +134,15 @@ export function roleRefListsEqual(
 
 export function grantIdentityKey(
 	owner: PermissionChangeOwner,
-	definition: PluginDefinitionAddress,
+	definition: PermissionGrantDefinition,
 	pattern: string,
 	selector: PermissionScopeSelectorDto,
 ): string {
 	return JSON.stringify([
 		ownerRefKey(owner),
-		formatPluginDefinitionReference(definition),
+		definition === ALL_PERMISSIONS_DEFINITION
+			? ALL_PERMISSIONS_DEFINITION
+			: formatPluginDefinitionReference(definition),
 		pattern,
 		selectorKey(selector),
 	])

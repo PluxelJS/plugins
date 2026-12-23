@@ -1,5 +1,6 @@
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import type { PermissionEngine } from '@pluxel/services/permissions'
+import { ALL_PERMISSIONS_DEFINITION } from './contracts.ts'
 
 function compareText(left: string, right: string): number {
 	return left < right ? -1 : left > right ? 1 : 0
@@ -169,6 +170,10 @@ export class PermissionCatalog {
 	}
 
 	*expand(definition: string, pattern: string): IterableIterator<ActionSlot> {
+		if (definition === ALL_PERMISSIONS_DEFINITION) {
+			if (pattern === '*') yield* this.entries()
+			return
+		}
 		if (!pattern.endsWith('*')) {
 			const exact = this.action(definition, pattern)
 			if (exact) yield exact

@@ -109,11 +109,9 @@ function oracle(
 	action: ActionSlot,
 	context: Readonly<Record<string, string>>,
 	now: number,
-	root: boolean,
 	roleMap: ReadonlyMap<number, PermissionRole> = roles,
 	roleAncestors?: ReadonlyMap<number, readonly number[]>,
 ): PermissionDecision {
-	if (root) return { allowed: true, reason: 'super_subject' }
 	function grants(rows: readonly GrantFact[], bindingUntil: number) {
 		const buckets = new Map<
 			string,
@@ -121,17 +119,20 @@ function oracle(
 		>()
 		for (const rule of rows) {
 			const lifetime = rule.expiresAt ?? Infinity
+			const globalWildcard = rule.definitionKey === '*' && rule.pattern === '*'
 			if (
-				rule.definitionKey !== action.definitionKey ||
+				(!globalWildcard && rule.definitionKey !== action.definitionKey) ||
 				lifetime <= now ||
 				!matches(rule.selectorJson, context)
 			)
 				continue
-			const exact = rule.pattern === action.action
+			const exact = !globalWildcard && rule.pattern === action.action
 			const prefix =
-				rule.pattern.endsWith('.*') && action.action.startsWith(rule.pattern.slice(0, -1))
-			if (!exact && !prefix && rule.pattern !== '*') continue
-			const score = exact ? 1000 : prefix ? rule.pattern.split('.').length : 0
+				!globalWildcard &&
+				rule.pattern.endsWith('.*') &&
+				action.action.startsWith(rule.pattern.slice(0, -1))
+			if (!globalWildcard && !exact && !prefix && rule.pattern !== '*') continue
+			const score = globalWildcard ? -1 : exact ? 1000 : prefix ? rule.pattern.split('.').length : 0
 			const key = JSON.stringify([rule.selectorJson, rule.expiresAt])
 			const old = buckets.get(key)
 			if (
@@ -188,7 +189,6 @@ function bind(
 	facts: Facts,
 	context: Readonly<Record<string, string>>,
 	clock: () => number,
-	isSuperSubject = false,
 	roleMap: ReadonlyMap<number, PermissionRole> = roles,
 	roleAncestors?: ReadonlyMap<number, readonly number[]>,
 ) {
@@ -220,7 +220,6 @@ function bind(
 		roles: selected,
 		roleIndexes: memberships.map(({ roleId }) => indexes.get(roleId)!),
 		now,
-		isSuperSubject,
 	}
 	const binding = bindPolicy(selection)
 	const view = new AccessView(binding, catalog, 1, f.publication, clock, true)
@@ -447,9 +446,8 @@ it('locks six layers and expires the bound view at its first change', () => {
 	expect(subject().can(handle)).toBe(false)
 	facts.direct.push(grant(action, '*', 'deny', G1), grant(action, action.action, 'allow', C1))
 	expect(subject().can(handle)).toBe(false)
-	expect(bind(f, facts, context, clock, true).view.can(handle)).toBe(true)
 	f.source.removeDefinition(report)
-	const released = bind(f, facts, context, clock, true).view
+	const released = bind(f, facts, context, clock).view
 	expect(released.can(handle)).toBe(false)
 })
 
@@ -459,15 +457,15 @@ it('compares ranks strictly, including zero, and rejects stale comparison target
 	const normal = bind(f, empty, {}, () => 100).view
 	const zero = bind(f, { ...empty, members: [membership(2)] }, {}, () => 100).view
 	const unranked = bind(f, { ...empty, members: [membership(3)] }, {}, () => 100).view
-	const root = bind(f, empty, {}, () => 100, true).view
+	const high = bind(f, { ...empty, members: [membership(5)] }, {}, () => 100).view
 	expect(zero.roleSummary(normal)?.outranks).toBe(true)
 	expect(zero.roleSummary({ rank: 0 })?.outranks).toBe(false)
 	expect(normal.roleSummary(zero)?.outranks).toBe(false)
 	expect(unranked.roleSummary()?.maxRank).toBeNull()
 	expect(unranked.roleSummary(normal)?.outranks).toBe(false)
-	expect(root.roleSummary(zero)?.outranks).toBe(true)
-	expect(root.roleSummary(root)?.outranks).toBe(false)
-	expect(root.roleSummary({ rank: Number.MAX_SAFE_INTEGER })?.outranks).toBe(true)
+	expect(high.roleSummary(zero)?.outranks).toBe(true)
+	expect(high.roleSummary(high)?.outranks).toBe(false)
+	expect(high.roleSummary({ rank: 20 })?.outranks).toBe(false)
 	f.source.removeDefinition(report)
 	expect(zero.roleSummary(normal)).toBeUndefined()
 	expect(() => zero.allowedWords()).toThrow(expect.objectContaining({ reason: 'stale_view' }))
@@ -522,15 +520,24 @@ describe('seeded exhaustive scan oracle', () => {
 				const rows = new Map<string, GrantFact>()
 				for (let i = 0; i < 127; i++) {
 					const action = f.actions[next(f.actions.length)]!
-					const patterns = [action.action, 'p.deep.*', 'p.*', 'q.*', '*']
-					const pattern = patterns[next(patterns.length)]!
-					const row = grant(
-						action,
-						pattern,
-						next(3) ? 'allow' : 'deny',
-						selectors[next(selectors.length)],
-						at[next(at.length)],
-					)
+					const patterns = [action.action, 'p.deep.*', 'p.*', 'q.*', '*', '**global**']
+					const picked = patterns[next(patterns.length)]!
+					const row: GrantFact =
+						picked === '**global**'
+							? {
+									definitionKey: '*',
+									pattern: '*',
+									effect: next(3) ? 'allow' : 'deny',
+									selectorJson: JSON.stringify(selectors[next(selectors.length)] ?? []),
+									expiresAt: at[next(at.length)]!,
+								}
+							: grant(
+									action,
+									picked,
+									next(3) ? 'allow' : 'deny',
+									selectors[next(selectors.length)],
+									at[next(at.length)],
+								)
 					rows.set(JSON.stringify([row.definitionKey, row.pattern, row.selectorJson]), row)
 				}
 				if (owner === 0) facts.direct = [...rows.values()]
@@ -547,9 +554,8 @@ describe('seeded exhaustive scan oracle', () => {
 				for (const channel of [undefined, '1', '2', '5', '6']) {
 					const context = { ...(guild && { guild }), ...(channel && { channel }) }
 					for (const now of [99, 100, 109, 110, 200]) {
-						const root = now === 109 && guild === '3'
-						const { view, binding, direct } = bind(f, facts, context, () => now, root)
-						const decisions = f.actions.map((action) => oracle(facts, action, context, now, root))
+						const { view, binding, direct } = bind(f, facts, context, () => now)
+						const decisions = f.actions.map((action) => oracle(facts, action, context, now))
 						const expected = decisions.map(({ allowed }) => allowed)
 						const allWords = effectiveWords(binding.tiers, f.catalog.defaultAllowWords)
 						const comparisons = {
@@ -557,8 +563,8 @@ describe('seeded exhaustive scan oracle', () => {
 							context,
 							now,
 							cached: f.descriptors.map((descriptor) => view.can(descriptor)),
-							direct: f.actions.map((action) => root || direct(action)),
-							all: f.actions.map(({ word, bit }) => root || (allWords[word]! & bit) !== 0),
+							direct: f.actions.map((action) => direct(action)),
+							all: f.actions.map(({ word, bit }) => (allWords[word]! & bit) !== 0),
 						}
 						expect(comparisons).toEqual({
 							seed,
@@ -632,7 +638,7 @@ describe('static DAG role inheritance', () => {
 		// Inside guild=1 at t=100: lead(40) + modA(20) + modB(20) + helper(10) active.
 		// a1: helper allows; a2: modA(20) overrides helper(10) -> allow;
 		// a3: lead(40) overrides modA/modB(20) -> allow; a5: modB allows.
-		const inGuild = bind(f, facts, { guild: '1' }, () => 100, false, dagRoles, ancestors)
+		const inGuild = bind(f, facts, { guild: '1' }, () => 100, dagRoles, ancestors)
 		expect(inGuild.subject.referencedRoleIds).toEqual(new Set([2, 3, 4, 5]))
 		expect(inGuild.view.can(f.descriptors[1]!)).toBe(true)
 		expect(inGuild.view.can(f.descriptors[2]!)).toBe(true)
@@ -647,7 +653,7 @@ describe('static DAG role inheritance', () => {
 		expect(summary.roles.find((r) => r.roleId === 3)?.expiresAt).toBe(200)
 
 		// Outside guild=1 (guild=2): only permanent helper is active.
-		const outGuild = bind(f, facts, { guild: '2' }, () => 100, false, dagRoles, ancestors)
+		const outGuild = bind(f, facts, { guild: '2' }, () => 100, dagRoles, ancestors)
 		expect(outGuild.view.can(f.descriptors[1]!)).toBe(true)
 		expect(outGuild.view.can(f.descriptors[2]!)).toBe(false)
 		expect(outGuild.view.can(f.descriptors[5]!)).toBe(false)
@@ -659,7 +665,7 @@ describe('static DAG role inheritance', () => {
 			members: [membership(6, [], null)],
 			roleGrants: facts.roleGrants,
 		}
-		const badgeView = bind(f, badgeFacts, {}, () => 100, false, dagRoles, ancestors)
+		const badgeView = bind(f, badgeFacts, {}, () => 100, dagRoles, ancestors)
 		expect(badgeView.binding.maxRank).toBe(20)
 		expect(badgeView.view.roleSummary(outGuild.view)?.outranks).toBe(true)
 		expect(badgeView.view.can(f.descriptors[1]!)).toBe(true) // from helper via modA
@@ -741,12 +747,11 @@ describe('static DAG role inheritance', () => {
 							facts,
 							context,
 							() => now,
-							false,
 							dagRoles,
 							ancestors,
 						)
 						const expected = f.actions.map(
-							(action) => oracle(facts, action, context, now, false, dagRoles, ancestors).allowed,
+							(action) => oracle(facts, action, context, now, dagRoles, ancestors).allowed,
 						)
 						const allWords = effectiveWords(binding.tiers, f.catalog.defaultAllowWords)
 						expect(f.descriptors.map((d) => view.can(d))).toEqual(expected)

@@ -1,10 +1,10 @@
 import type { Perm } from '@pluxel/services/permissions'
-import type { PluginDefinitionAddress } from '@pluxel/core'
 import { castDraft, create, type Draft } from 'mutative'
 import {
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
 	type PermissionGrant,
+	type PermissionGrantDefinition,
 	type PermissionMembership,
 	type PermissionRoleOverview,
 	type PermissionRoleRef,
@@ -349,7 +349,7 @@ export function stageAddGrant(
 	draft: StagingDraft,
 	input: {
 		readonly owner: PermissionChangeOwner
-		readonly definition: PluginDefinitionAddress
+		readonly definition: PermissionGrantDefinition
 		readonly pattern: string
 		readonly selector?: PermissionScopeSelectorDto
 		readonly effect: Perm.ActionEffect

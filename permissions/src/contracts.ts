@@ -48,7 +48,7 @@ export type PermissionContextInput = Perm.Context | PermissionSubjectRequest
 export type PermissionPluginFilter = PluginDefinitionTarget | Perm.PluginDeclaration<any, any>
 
 export type PermissionDecision =
-	| { readonly allowed: true; readonly reason: 'super_subject' | 'rule' | 'default' }
+	| { readonly allowed: true; readonly reason: 'rule' | 'default' }
 	| {
 			readonly allowed: false
 			readonly reason: 'explicit_deny' | 'default_deny' | 'undeclared'
@@ -119,12 +119,30 @@ export type PermissionScopeTermDto = PermissionEngine.ScopeSelectorDto[number]
 export type PermissionScopeSelectorDto = PermissionEngine.ScopeSelectorDto
 export type PermissionSelector = Perm.ScopeSelector | PermissionScopeSelectorDto
 
+export const ALL_PERMISSIONS_DEFINITION = '*' as const
+
+export type PermissionGrantDefinition = PluginDefinitionAddress | typeof ALL_PERMISSIONS_DEFINITION
+
 export interface PermissionPatternAddress {
 	readonly definition: PluginDefinitionAddress
 	readonly pattern: string
 }
 
-export type PermissionGrantTarget = Perm.Action | Perm.ActionPattern | PermissionPatternAddress
+export interface PermissionGlobalWildcardTarget {
+	readonly definition: typeof ALL_PERMISSIONS_DEFINITION
+	readonly pattern: '*'
+}
+
+export const ALL_PERMISSIONS_TARGET: PermissionGlobalWildcardTarget = Object.freeze({
+	definition: ALL_PERMISSIONS_DEFINITION,
+	pattern: '*',
+})
+
+export type PermissionGrantTarget =
+	| Perm.Action
+	| Perm.ActionPattern
+	| PermissionPatternAddress
+	| PermissionGlobalWildcardTarget
 
 export interface PermissionGrantKey {
 	readonly owner: PermissionOwner
@@ -218,15 +236,13 @@ export type PermissionPolicyChange =
 			readonly parents: readonly PermissionRoleRef[]
 	  }
 
-export interface PermissionGrant {
+export type PermissionGrant = {
 	readonly grantId: number
 	readonly owner: PermissionOwner
-	readonly definition: PluginDefinitionAddress
-	readonly pattern: string
 	readonly selector: PermissionScopeSelectorDto
 	readonly effect: Perm.ActionEffect
 	readonly expiresAt: number | null
-}
+} & (PermissionPatternAddress | PermissionGlobalWildcardTarget)
 
 export interface PermissionMembership extends Omit<
 	PermissionMembershipInput,
@@ -436,7 +452,6 @@ export interface PermissionOwnerPolicy {
 	readonly policyRevision: number
 	readonly owner: PermissionOwner
 	readonly role?: PermissionRole
-	readonly isSuperSubject?: boolean
 	readonly directGrants: readonly PermissionGrant[]
 	readonly inheritedGrants: readonly PermissionInheritedGrant[]
 	readonly memberships: readonly PermissionMembership[]
@@ -468,7 +483,6 @@ export interface PermissionRuleSource {
 
 export type PermissionTraceStep =
 	| { readonly kind: 'catalog'; readonly active: boolean }
-	| { readonly kind: 'super-subject'; readonly matched: boolean }
 	| {
 			readonly kind: 'tier'
 			readonly tier: PermissionTier
@@ -492,9 +506,7 @@ export interface PermissionExplanation {
 	readonly policyRevision: number
 	readonly catalogRevision: number
 	readonly decision: PermissionDecision
-	readonly source:
-		| PermissionRuleSource
-		| { readonly kind: 'undeclared' | 'super-subject' | 'default' }
+	readonly source: PermissionRuleSource | { readonly kind: 'undeclared' | 'default' }
 	readonly steps: readonly PermissionTraceStep[]
 	readonly truncated: boolean
 	readonly maxRank: number | null

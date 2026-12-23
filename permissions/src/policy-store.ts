@@ -4,7 +4,12 @@ import { and, asc, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizz
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { ActionSlot } from './catalog.ts'
 import { MAX_OWNER_ROWS } from './compiler.ts'
-import { BASE_ROLE_ID, type PermissionOwner, type PermissionPolicySubject } from './contracts.ts'
+import {
+	ALL_PERMISSIONS_DEFINITION,
+	BASE_ROLE_ID,
+	type PermissionOwner,
+	type PermissionPolicySubject,
+} from './contracts.ts'
 import {
 	permissionGrants,
 	permissionMemberships,
@@ -702,6 +707,21 @@ function grantReads(db: Database, owner: StoredOwner, options: ReadOptions): Sta
 			}
 		}
 	}
+	for (const filter of filters) {
+		const query = db
+			.select()
+			.from(G)
+			.where(
+				and(
+					isOwner(owner),
+					filter,
+					raw ? undefined : live(G.expiresAt, now),
+					eq(G.definitionKey, ALL_PERMISSIONS_DEFINITION),
+					eq(G.pattern, '*'),
+				),
+			)
+		queries.push(context || raw ? query : query.limit(MAX_OWNER_ROWS + 1))
+	}
 	return queries
 }
 
@@ -838,6 +858,16 @@ async function applyUnified(
 				throw new InvalidPolicy(
 					`changes[${idx}].target`,
 					'Grant target definition must match the existing grant',
+				)
+			}
+			if (
+				old.definitionKey === ALL_PERMISSIONS_DEFINITION &&
+				change.pattern !== undefined &&
+				change.pattern !== '*'
+			) {
+				throw new InvalidPolicy(
+					`changes[${idx}].${change.definitionKey !== undefined ? 'target' : 'pattern'}`,
+					'Global wildcard target only supports pattern "*"',
 				)
 			}
 			if (change.pattern !== undefined && !change.allowInactive) {

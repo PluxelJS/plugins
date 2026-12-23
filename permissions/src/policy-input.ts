@@ -5,6 +5,7 @@ import {
 } from '@pluxel/services/permissions'
 import { parsePattern, type PermissionCatalog } from './catalog.ts'
 import {
+	ALL_PERMISSIONS_DEFINITION,
 	BASE_ROLE_ID,
 	type PermissionChangeOwner,
 	type PermissionGrantKey,
@@ -358,6 +359,12 @@ function assertPatternActive(
 	pattern: string,
 	field: string,
 ) {
+	if (definition === ALL_PERMISSIONS_DEFINITION) {
+		if (pattern !== '*') {
+			throw new InvalidPolicy(field, 'Global wildcard target only supports pattern "*"')
+		}
+		return
+	}
 	if (catalog.expand(definition, pattern).next().done) {
 		throw new InvalidPolicy(
 			field,

@@ -12,7 +12,7 @@ import {
 	Text,
 	TextInput,
 } from '@mantine/core'
-import { formatPluginDefinitionReference, parsePluginDefinitionReference } from '@pluxel/core'
+import { parsePluginDefinitionReference } from '@pluxel/core'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type {
 	PermissionCatalogAction,
@@ -59,7 +59,6 @@ export function ExplainDrawer({
 }) {
 	const locale = usePermissionLocale()
 	const reasons = {
-		super_subject: m.deployment_super_subject({}, { locale }),
 		rule: m.allowed_by_rule({}, { locale }),
 		default: m.allowed_by_default({}, { locale }),
 		explicit_deny: m.denied_by_rule({}, { locale }),
@@ -362,18 +361,6 @@ export function ExplainDrawer({
 														<Table.Td />
 													</Table.Tr>
 												)
-											case 'super-subject':
-												return (
-													<Table.Tr key={index}>
-														<Table.Td>{m.deployment_super_subject({}, { locale })}</Table.Td>
-														<Table.Td>
-															{step.matched
-																? m.matched({}, { locale })
-																: m.not_matched({}, { locale })}
-														</Table.Td>
-														<Table.Td />
-													</Table.Tr>
-												)
 											case 'tier':
 												return (
 													<Table.Tr key={index}>
@@ -421,7 +408,7 @@ export function ExplainDrawer({
 																</Group>
 																<Text size="11px" c="dimmed">
 																	{step.grant.pattern} ·{' '}
-																	{formatPluginDefinitionReference(step.grant.definition)}
+																	{shortDefinitionLabel(step.grant.definition, locale)}
 																</Text>
 															</Stack>
 														</Table.Td>

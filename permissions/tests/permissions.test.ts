@@ -145,8 +145,15 @@ it('isolates definition identity and policy across Host roots and keeps forks ge
 	await using second = await hostFor(otherDir.path)
 	const peer = Reports.fork('peer')
 	await host.start([PermissionsPlugin, Reports, peer, AnotherReports])
-	await second.start(PermissionsPlugin, { initialConfig: { superSubjects: ['island:admin'] } })
+	const secondPermissions = await second.start(PermissionsPlugin)
 	const isolated = await second.start(Reports)
+	saved(
+		await secondPermissions.setMembership({
+			subjectKey: 'island:admin',
+			roleId: 2,
+			expectedRevision: 0,
+		}),
+	)
 	expect('workbench' in host).toBe(false)
 	const permissions = host.require(PermissionsPlugin)
 	const principal = { provider: 'local', subject: 'operator' }
@@ -343,7 +350,7 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 	{
 		await using host = await hostFor(dir.path)
 		const permissions = await host.start(PermissionsPlugin)
-		const retained = await permissions.listGrants()
+		const retained = await permissions.listGrants({ plugin: Reports })
 		expect(retained.items).toHaveLength(3)
 		const dormant = await permissions.getSubjectRoleSummary(request) // Warm both base and subject before declarations.
 		const offline = await permissions.explain(
@@ -385,9 +392,14 @@ it('persists rules across Hosts and selectively recompiles offline actions and o
 it('rebinds a warm subject comparison after a catalog publication without rereading policy', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	const permissions = await host.start(PermissionsPlugin, {
-		initialConfig: { superSubjects: [subjectKey] },
-	})
+	const permissions = await host.start(PermissionsPlugin)
+	saved(
+		await permissions.setMembership({
+			subjectKey,
+			roleId: 2,
+			expectedRevision: 0,
+		}),
+	)
 	const before = await permissions.getSubjectRoleSummary(
 		{ subjectKey },
 		{ outranks: { subjectKey: 'member:B' } },
@@ -528,14 +540,17 @@ it('rejects invalid batches without changing state, preserves stable IDs and enf
 		const result = await edit
 		expect(result.isErr()).toBe(true)
 	}
-	expect(await permissions.listGrants()).toMatchObject({ items: [], policyRevision: 0 })
+	expect(await permissions.listGrants({ owner: subject })).toMatchObject({
+		items: [],
+		policyRevision: 0,
+	})
 	const [a, b] = await Promise.all([
 		permissions.setGrant({ ...rule, expectedRevision: 0 }),
 		permissions.setGrant({ ...rule, effect: 'deny', expectedRevision: 0 }),
 	])
 	expect(saved(a).policyRevision).toBe(1)
 	expect(b.isErr() && b.error).toMatchObject({ code: 'revision_conflict', currentRevision: 1 })
-	const before = await permissions.listGrants()
+	const before = await permissions.listGrants({ owner: subject })
 	const grantId = before.items[0]!.grantId
 	expect(saved(await permissions.setGrant({ ...rule, expectedRevision: 1 })).policyRevision).toBe(1)
 	expect(
@@ -550,7 +565,7 @@ it('rejects invalid batches without changing state, preserves stable IDs and enf
 		field: 'changes[1]',
 	})
 	saved(await permissions.setGrant({ ...rule, expectedRevision: 1, effect: 'deny' }))
-	expect(await permissions.listGrants()).toMatchObject({
+	expect(await permissions.listGrants({ owner: subject })).toMatchObject({
 		items: [{ grantId, effect: 'deny' }],
 		policyRevision: 2,
 	})
@@ -1041,7 +1056,7 @@ it('renders current descriptions and withdraws actions from cached catalog listi
 it('keeps resolved exact owners hot across catalog publication and rebuilds wildcard owners', async () => {
 	await using dir = await createDiskFixture({})
 	await using host = await hostFor(dir.path)
-	await host.start(PermissionsPlugin, { initialConfig: { superSubjects: ['root'] } })
+	await host.start(PermissionsPlugin)
 	const reports = await host.start(Reports)
 	const permissions = host.require(PermissionsPlugin)
 	saved(
@@ -1060,13 +1075,18 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 					target: { definition: definition(), pattern: 'report.export' },
 					effect: 'allow',
 				},
+				{
+					kind: 'set-membership',
+					subjectKey: 'root',
+					role: { kind: 'role', roleId: 2 },
+				},
 			],
 		}),
 	)
 	expect(await reports.can(event)).toBe(true)
 	expect(await reports.can(createPermContext('exact'))).toBe(true)
-	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 	expect(await reports.can(createPermContext('root'))).toBe(true)
+	const read = vi.spyOn(PolicyStore.prototype, 'readOwners')
 	const rootView = await reports.access(createPermContext('root'))
 	expect(rootView.expiresAt).toBeNull()
 	expect(rootView.can(reportPerms.actions['report.export'])).toBe(true)
@@ -1087,6 +1107,13 @@ it('keeps resolved exact owners hot across catalog publication and rebuilds wild
 	expect(read.mock.calls.flatMap(([owners]) => owners)).toEqual([
 		{ ownerKind: 'subject', ownerId: subjectKey },
 	])
+	// Global wildcard on default admin role automatically covers newly registered actions too.
+	expect(
+		await permissions.can(
+			{ definition: ManyActions.definitionAddress(), action: 'more.action.0' },
+			createPermContext('root'),
+		),
+	).toBe(true)
 })
 
 it('rechecks an action address withdrawn while its decision is loading', async () => {
@@ -1825,4 +1852,85 @@ it('supports Perm.Action targets, updateGrant/updateMembership, plugin definitio
 		await reports.can(createPermContext('user:alice'), reportPerms.actions['report.read']),
 	).toBe(false)
 	expect(await chat.canSend('user:alice', 20n)).toBe(false)
+})
+
+it('seeds a deletable default admin role with scoped global wildcard precedence and keeps @everyone immutable', async () => {
+	await using dir = await createDiskFixture({})
+	await using host = await hostFor(dir.path)
+	const [permissions, reports] = await host.start([PermissionsPlugin, Reports])
+
+	// 1. Default admin role exists alongside @everyone, carries rank 100 and global wildcard (*, *).
+	const initialRoles = await permissions.listRoles()
+	expect(initialRoles.items).toMatchObject([
+		{ roleId: BASE_ROLE_ID, name: '@everyone', rank: null, isBase: true },
+		{ roleId: 2, name: 'admin', rank: 100, isBase: false },
+	])
+	const adminPolicy = await permissions.getOwnerPolicy({ owner: { kind: 'role', roleId: 2 } })
+	expect(adminPolicy.directGrants).toMatchObject([
+		{ definition: '*', pattern: '*', effect: 'allow', selector: [] },
+	])
+
+	// 2. Deny report.read on @everyone, bind alice to admin ONLY on project 'A'.
+	let rev = saved(
+		await permissions.applyChanges({
+			expectedRevision: 0,
+			changes: [
+				{
+					kind: 'set-grant',
+					owner: base,
+					target: reportPerms.actions['report.read'],
+					effect: 'deny',
+				},
+				{
+					kind: 'set-membership',
+					subjectKey: 'user:alice',
+					role: { kind: 'role', roleId: 2 },
+					selector: projectDefinition.eq('A'),
+				},
+			],
+		}),
+	).policyRevision
+
+	const aliceA = createPermContext('user:alice', { scopes: [projectDefinition.of('A')] })
+	const aliceB = createPermContext('user:alice', { scopes: [projectDefinition.of('B')] })
+	expect(await reports.can(aliceA, reportPerms.actions['report.export'])).toBe(true)
+	expect(await reports.can(aliceA, reportPerms.actions['report.read'])).toBe(true)
+	// Outside the scoped admin membership, @everyone deny still applies!
+	expect(await reports.can(aliceB, reportPerms.actions['report.export'])).toBe(false)
+	expect(await reports.can(aliceB, reportPerms.actions['report.read'])).toBe(false)
+
+	const explained = await permissions.explain(reportPerms.actions['report.export'], aliceA)
+	expect(explained).toMatchObject({
+		allowed: true,
+		decision: { allowed: true, reason: 'rule' },
+		source: { kind: 'grant', tier: 'role', grant: { definition: '*', pattern: '*' } },
+	})
+
+	// 3. Within the same role bucket, plugin wildcard (*) beats global wildcard (*, *).
+	rev = saved(
+		await permissions.setGrant({
+			expectedRevision: rev,
+			owner: { kind: 'role', roleId: 2 },
+			target: reportPerms.all,
+			effect: 'deny',
+		}),
+	).policyRevision
+	expect(await reports.can(aliceA, reportPerms.actions['report.export'])).toBe(false)
+
+	// 4. Default admin role can be deleted cleanly and stays deleted across restart; @everyone cannot.
+	const deleteBase = await permissions.deleteRole({
+		roleId: BASE_ROLE_ID,
+		expectedRevision: rev,
+	})
+	expect(deleteBase.isErr() && deleteBase.error.code).toBe('invalid_policy')
+
+	rev = saved(await permissions.deleteRole({ roleId: 2, expectedRevision: rev })).policyRevision
+	const rolesAfterDelete = await permissions.listRoles()
+	expect(rolesAfterDelete.items).toMatchObject([{ roleId: BASE_ROLE_ID, name: '@everyone' }])
+
+	await host.stop(PermissionsPlugin)
+	const restarted = await host.start(PermissionsPlugin)
+	const rolesAfterRestart = await restarted.listRoles()
+	expect(rolesAfterRestart.items).toMatchObject([{ roleId: BASE_ROLE_ID, name: '@everyone' }])
+	expect(await reports.can(aliceA, reportPerms.actions['report.export'])).toBe(false)
 })

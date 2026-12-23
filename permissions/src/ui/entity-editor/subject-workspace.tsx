@@ -245,11 +245,6 @@ export function SubjectWorkspace({
 								{subjectLabel ?? subjectKey}
 							</Text>
 							<Code fz="xs">{subjectKey}</Code>
-							{baselinePolicy?.isSuperSubject && (
-								<Badge size="sm" color="violet" variant="filled">
-									{m.super_subject({}, { locale })}
-								</Badge>
-							)}
 						</Group>
 
 						<Group gap="xs" wrap="wrap">

@@ -30,11 +30,13 @@ import {
 } from '@pluxel/core'
 import { useMemo, useState } from 'react'
 import { parsePattern } from '../catalog.ts'
-import type {
-	PermissionCatalogAction,
-	PermissionChangeOwner,
-	PermissionScope,
-	PermissionScopeSelectorDto,
+import {
+	ALL_PERMISSIONS_DEFINITION,
+	type PermissionCatalogAction,
+	type PermissionChangeOwner,
+	type PermissionGrantDefinition,
+	type PermissionScope,
+	type PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import { ExpirySelectControl, resolveExpirySelection } from './expiry-picker.tsx'
 import { ContextChipsEditor, type RecentContextPreset } from './scope-input.tsx'
@@ -54,7 +56,7 @@ import {
 export interface QuickAddOptionEntry {
 	readonly value: string
 	readonly label: string
-	readonly definition: PluginDefinitionAddress
+	readonly definition: PermissionGrantDefinition
 	readonly pattern: string
 	readonly meta?: PermissionCatalogAction
 	readonly scopes?: readonly string[]
@@ -142,6 +144,19 @@ export function buildQuickAddOptions(
 } {
 	const entryMap = new Map<string, QuickAddOptionEntry>()
 	const groups: { group: string; items: { value: string; label: string }[] }[] = []
+
+	const globalKey = actionLookupKey(ALL_PERMISSIONS_DEFINITION, '*')
+	const globalEntry: QuickAddOptionEntry = {
+		value: globalKey,
+		label: m.all_plugins_wildcard({}, { locale }),
+		definition: ALL_PERMISSIONS_DEFINITION,
+		pattern: '*',
+	}
+	entryMap.set(globalKey, globalEntry)
+	groups.push({
+		group: m.all_plugins({}, { locale }),
+		items: [{ value: globalEntry.value, label: globalEntry.label }],
+	})
 
 	for (const bucket of buckets) {
 		const items: { value: string; label: string }[] = []

@@ -7,13 +7,15 @@ import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import type { WorkbenchQueryResult } from '@pluxel/workbench/react'
 import { useRef, useState } from 'react'
 import { patternsOf } from '../catalog.ts'
-import type {
-	PermissionCatalogAction,
-	PermissionEditReceipt,
-	PermissionGrant,
-	PermissionOwner,
-	PermissionScope,
-	PermissionScopeSelectorDto,
+import {
+	ALL_PERMISSIONS_DEFINITION,
+	type PermissionCatalogAction,
+	type PermissionEditReceipt,
+	type PermissionGrant,
+	type PermissionGrantDefinition,
+	type PermissionOwner,
+	type PermissionScope,
+	type PermissionScopeSelectorDto,
 } from '../contracts.ts'
 import type { PermissionWriteDto } from '../workbench.ts'
 
@@ -241,7 +243,17 @@ export function computeExpiryFromMinutes(minutes: number, locale: Locale = baseL
 	return timestamp
 }
 
-export function shortDefinitionLabel(address: PluginDefinitionAddress): string {
+export function formatGrantDefinitionKey(address: PermissionGrantDefinition): string {
+	return address === ALL_PERMISSIONS_DEFINITION
+		? ALL_PERMISSIONS_DEFINITION
+		: formatPluginDefinitionReference(address)
+}
+
+export function shortDefinitionLabel(
+	address: PermissionGrantDefinition,
+	locale: Locale = baseLocale,
+): string {
+	if (address === ALL_PERMISSIONS_DEFINITION) return m.all_plugins({}, { locale })
 	const full = formatPluginDefinitionReference(address)
 	const sep = full.indexOf('::')
 	if (sep > 0) return full.slice(sep + 2)
@@ -249,8 +261,8 @@ export function shortDefinitionLabel(address: PluginDefinitionAddress): string {
 	return slash >= 0 ? full.slice(slash + 1) : full
 }
 
-export function actionLookupKey(definition: PluginDefinitionAddress, action: string): string {
-	return `${formatPluginDefinitionReference(definition)}|${action}`
+export function actionLookupKey(definition: PermissionGrantDefinition, action: string): string {
+	return `${formatGrantDefinitionKey(definition)}|${action}`
 }
 
 export function buildActionLookup(
@@ -273,10 +285,11 @@ export function patternMatchesAction(pattern: string, actionName: string): boole
 }
 
 export function patternMatchesCatalog(
-	definition: PluginDefinitionAddress,
+	definition: PermissionGrantDefinition,
 	pattern: string,
 	actions: readonly PermissionCatalogAction[],
 ): boolean {
+	if (definition === ALL_PERMISSIONS_DEFINITION) return pattern === '*'
 	const defKey = formatPluginDefinitionReference(definition)
 	for (const item of actions) {
 		if (formatPluginDefinitionReference(item.definition) !== defKey) continue
@@ -286,11 +299,12 @@ export function patternMatchesCatalog(
 }
 
 export function GrantAddress({ rule }: { rule: Pick<PermissionGrant, 'pattern' | 'definition'> }) {
+	const locale = usePermissionLocale()
 	return (
 		<>
 			<Code style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{rule.pattern}</Code>
 			<Text size="xs" c="dimmed" mt={2} style={{ overflowWrap: 'anywhere' }}>
-				{shortDefinitionLabel(rule.definition)}
+				{shortDefinitionLabel(rule.definition, locale)}
 			</Text>
 		</>
 	)

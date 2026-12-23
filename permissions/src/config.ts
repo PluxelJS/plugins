@@ -10,7 +10,6 @@ const positiveInt = v.pipe(v.number(), v.safeInteger(), v.minValue(1))
 
 export const PermissionsConfig = v.strictObject({
 	enforce: v.optional(v.boolean(), true),
-	superSubjects: v.optional(v.array(nonEmptyText)),
 	cache: v.optional(
 		v.strictObject({
 			maxOwners: v.optional(positiveInt),

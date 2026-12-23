@@ -214,7 +214,7 @@ export function TruncatedServerGrantsLookup({
 												{grant.pattern}
 											</Code>
 											<Badge size="xs" variant="light" color="gray">
-												{shortDefinitionLabel(grant.definition)}
+												{shortDefinitionLabel(grant.definition, locale)}
 											</Badge>
 											<Badge
 												size="xs"

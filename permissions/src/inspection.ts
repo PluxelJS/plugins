@@ -7,6 +7,7 @@ import {
 import { patternsOf, type ActionSlot } from './catalog.ts'
 import { expiry, specificity } from './compiler.ts'
 import {
+	ALL_PERMISSIONS_DEFINITION,
 	BASE_ROLE_ID,
 	type PermissionCatalogAction,
 	type PermissionBatchExplainResult,
@@ -105,18 +106,23 @@ export function publicScope(
 }
 
 export function publicGrant(row: StoredGrant): PermissionGrant {
-	return {
+	const base = {
 		grantId: row.grantId,
 		owner:
 			row.ownerKind === 'role'
-				? { kind: 'role', roleId: Number(row.ownerId) }
-				: { kind: 'subject', subjectKey: row.ownerId },
-		definition: parsePluginDefinitionReference(row.definitionKey),
-		pattern: row.pattern,
+				? ({ kind: 'role', roleId: Number(row.ownerId) } as const)
+				: ({ kind: 'subject', subjectKey: row.ownerId } as const),
 		selector: storedSelector(row.selectorJson),
 		effect: row.effect,
 		expiresAt: row.expiresAt,
 	}
+	return row.definitionKey === ALL_PERMISSIONS_DEFINITION
+		? { ...base, definition: ALL_PERMISSIONS_DEFINITION, pattern: '*' }
+		: {
+				...base,
+				definition: parsePluginDefinitionReference(row.definitionKey),
+				pattern: row.pattern,
+			}
 }
 
 export function publicMembership(row: StoredMembership): PermissionMembership {
@@ -297,8 +303,8 @@ function explainTarget(
 	const action = catalog.action(definitionKey, name)
 	const patterns = new Set(patternsOf(name))
 	const matchesAction = (row: StoredGrant) =>
-		row.definitionKey === definitionKey && patterns.has(row.pattern)
-	const superSubject = runtime.isSuperSubject(request.subjectKey)
+		(row.definitionKey === ALL_PERMISSIONS_DEFINITION && row.pattern === '*') ||
+		(row.definitionKey === definitionKey && patterns.has(row.pattern))
 	let expiresAt = Infinity
 	let maxRank: number | null = null
 	const pipeline: PermissionTraceStep[] = []
@@ -339,7 +345,11 @@ function explainTarget(
 			}
 			const key = JSON.stringify([row.selectorJson, row.expiresAt])
 			const previous = buckets.get(key)
-			if (!previous || specificity(row.pattern) > specificity(previous.row.pattern)) {
+			if (
+				!previous ||
+				specificity(row.pattern, row.definitionKey) >
+					specificity(previous.row.pattern, previous.row.definitionKey)
+			) {
 				if (previous) detail('shadowed', () => ({ ...sourceDto(previous), status: 'shadowed' }))
 				buckets.set(key, source)
 			} else detail('shadowed', () => ({ ...sourceDto(source), status: 'shadowed' }))
@@ -353,7 +363,6 @@ function explainTarget(
 	}
 
 	add({ kind: 'catalog', active: action !== undefined })
-	add({ kind: 'super-subject', matched: superSubject })
 	for (const row of subjectMemberships) {
 		const match = status(row, scopes, request, now)
 		detail(match, () => ({
@@ -388,13 +397,11 @@ function explainTarget(
 	add({ kind: 'default', effect: defaultEffect })
 	const source = !action
 		? ({ kind: 'undeclared' } as const)
-		: superSubject
-			? ({ kind: 'super-subject' } as const)
-			: winning
-				? sourceDto(winning)
-				: ({ kind: 'default' } as const)
+		: winning
+			? sourceDto(winning)
+			: ({ kind: 'default' } as const)
 	const steps = traceSteps(pipeline, evidence, noise, source)
-	const decision = explanationDecision(action, superSubject, winning, defaultEffect)
+	const decision = explanationDecision(action, winning, defaultEffect)
 	return {
 		policyRevision,
 		catalogRevision,
@@ -620,7 +627,6 @@ export function ownerPolicy(
 		return {
 			policyRevision,
 			owner,
-			isSuperSubject: runtime.isSuperSubject(owner.subjectKey),
 			directGrants,
 			inheritedGrants,
 			memberships,
@@ -656,12 +662,10 @@ function traceSteps(
 
 function explanationDecision(
 	action: ActionSlot | undefined,
-	superSubject: boolean,
 	winning: Source | undefined,
 	defaultEffect: Perm.ActionEffect,
 ): PermissionDecision {
 	if (!action) return { allowed: false, reason: 'undeclared' }
-	if (superSubject) return { allowed: true, reason: 'super_subject' }
 	if (!winning)
 		return defaultEffect === 'allow'
 			? { allowed: true, reason: 'default' }

@@ -9,13 +9,14 @@ import {
 	type PermissionEngine,
 } from '@pluxel/services/permissions'
 import { parseAction, parsePattern } from './catalog.ts'
-import type {
-	PermissionActionAddress,
-	PermissionContextInput,
-	PermissionGrantTarget,
-	PermissionOwner,
-	PermissionScopeFilter,
-	PermissionScopeInput,
+import {
+	ALL_PERMISSIONS_DEFINITION,
+	type PermissionActionAddress,
+	type PermissionContextInput,
+	type PermissionGrantTarget,
+	type PermissionOwner,
+	type PermissionScopeFilter,
+	type PermissionScopeInput,
 } from './contracts.ts'
 import type { RequestKeys } from './runtime.ts'
 
@@ -196,6 +197,12 @@ export function parseGrantTarget(target: PermissionGrantTarget): {
 	}
 	if ('pattern' in target && !('action' in target)) {
 		fields(target, ' definition pattern ', 'grant target')
+		if (target.definition === ALL_PERMISSIONS_DEFINITION) {
+			if (target.pattern !== '*') {
+				throw new TypeError('Global wildcard target only supports pattern "*"')
+			}
+			return { definitionKey: ALL_PERMISSIONS_DEFINITION, pattern: '*' }
+		}
 		return {
 			definitionKey: definitionKey(target.definition),
 			pattern: parsePattern(target.pattern),

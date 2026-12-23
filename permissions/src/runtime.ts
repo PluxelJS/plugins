@@ -77,7 +77,6 @@ interface ColdOwners {
 interface RuntimeOptions {
 	readonly enforce?: boolean
 	readonly cache?: { readonly maxOwners?: number; readonly maxBytes?: number }
-	readonly superSubjects?: readonly string[]
 	readonly clock?: () => number
 	readonly warn?: (message: string, cause?: unknown) => void
 }
@@ -98,7 +97,6 @@ const ALLOW_ALL_POLICY: BoundPolicy = {
 	tiers: [],
 	explicitRoles: NO_ROLES,
 	maxRank: null,
-	isSuperSubject: true,
 	expiresAt: Infinity,
 }
 const ALLOWED = Promise.resolve(true)
@@ -212,7 +210,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 	readonly enforce: boolean
 	readonly catalog: PermissionCatalog
 	readonly clock: () => number
-	readonly #superSubjects: ReadonlySet<string>
 	readonly #reads = new ReadQueue()
 	readonly #publication = { revision: 0 }
 	readonly #cache: OwnerCache
@@ -238,7 +235,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		this.enforce = options.enforce ?? true
 		this.clock = options.clock ?? Date.now
 		this.#warn = options.warn ?? (() => {})
-		this.#superSubjects = new Set(options.superSubjects)
 		this.catalog = new PermissionCatalog(slot, (actionAdded, scopeAdded) => {
 			this.#publication.revision++
 			this.#cache.catalogChanged(actionAdded, scopeAdded)
@@ -293,10 +289,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		throw notReady()
 	}
 
-	isSuperSubject(subjectKey: string): boolean {
-		return this.#superSubjects.has(subjectKey)
-	}
-
 	readonly cached: NonNullable<PermissionEngine.Runtime['cached']> = {
 		can: (action, event) => {
 			const snapshot = this.#view
@@ -314,10 +306,10 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			const catalog = this.catalog.refresh()
 			const values = catalog.scopes.contextValues(event)
 			const { subjectKey } = event
-			if (!this.enforce || this.isSuperSubject(subjectKey)) {
+			if (!this.enforce) {
 				return this.createAccess(snapshot.revision, ALLOW_ALL_POLICY)
 			}
-			return this.cachedAccess(snapshot, subjectKey, values, false)
+			return this.cachedAccess(snapshot, subjectKey, values)
 		},
 	}
 
@@ -351,7 +343,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		subjectKey: string,
 		context: ContextValues,
 	): boolean | undefined {
-		if (this.isSuperSubject(subjectKey)) return true
 		const subject = this.#cache.get(subjectKey)
 		if (subject && !('oversized' in subject)) {
 			let now = subject.hasTimed ? this.clock() : -Infinity
@@ -407,10 +398,10 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			const snapshot = this.current()
 			const catalog = this.catalog.refresh()
 			const request = contextKeys(catalog.scopes, event)
-			if (!this.enforce || this.isSuperSubject(request.subjectKey)) {
+			if (!this.enforce) {
 				return Promise.resolve(this.createAccess(snapshot.revision, ALLOW_ALL_POLICY))
 			}
-			const view = this.bindWith(snapshot, request, false)
+			const view = this.bindWith(snapshot, request)
 			return view instanceof Promise ? view : Promise.resolve(view)
 		} catch (error) {
 			return Promise.reject(error)
@@ -420,20 +411,19 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 	bind(request: RequestKeys): AccessView | Promise<AccessView> {
 		const snapshot = this.current()
 		this.catalog.refresh()
-		return this.bindWith(snapshot, request, this.isSuperSubject(request.subjectKey))
+		return this.bindWith(snapshot, request)
 	}
 
 	private bindWith(
 		snapshot: PolicySnapshot,
 		request: RequestKeys,
-		isSuperSubject: boolean,
 	): AccessView | Promise<AccessView> {
-		const cached = this.cachedAccess(snapshot, request.subjectKey, request.context, isSuperSubject)
+		const cached = this.cachedAccess(snapshot, request.subjectKey, request.context)
 		if (cached) return cached
 		return this.stable(
 			(stamp) =>
 				this.loadCold(stamp, request, undefined, (owners) => {
-					const binding = this.bindCold(owners, stamp.snapshot, request.context, isSuperSubject)
+					const binding = this.bindCold(owners, stamp.snapshot, request.context)
 					if (!this.bindingFresh(binding)) throw RETRY
 					return this.createAccess(stamp.policyRevision, binding)
 				}),
@@ -445,9 +435,8 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		snapshot: PolicySnapshot,
 		subjectKey: string,
 		context: ContextValues,
-		isSuperSubject: boolean,
 	): AccessView | undefined {
-		const hot = this.selectHot(snapshot, subjectKey, context, isSuperSubject)
+		const hot = this.selectHot(snapshot, subjectKey, context)
 		if (!hot) return undefined
 		const binding = bindPolicy(hot)
 		return this.bindingFresh(binding) ? this.createAccess(snapshot.revision, binding) : undefined
@@ -630,7 +619,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		snapshot: PolicySnapshot,
 		subjectKey: string,
 		context: ContextValues,
-		isSuperSubject: boolean,
 	): BindingInput | undefined {
 		const subject = this.#cache.get(subjectKey)
 		const base = this.#cachedRole(BASE_ROLE_ID)
@@ -645,7 +633,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 				roleIndexes: NO_ROLE_INDEXES,
 				context,
 				now,
-				isSuperSubject,
 			}
 		const roles: SelectedRole[] = []
 		const roleIndexes: OwnerIndex[] = []
@@ -659,7 +646,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			if (now === -Infinity && index.hasTimed) now = this.clock()
 		}
 		sortRoles(roles)
-		return { subject, base, roles, roleIndexes, context, now, isSuperSubject }
+		return { subject, base, roles, roleIndexes, context, now }
 	}
 
 	private async loadCold<T>(
@@ -693,7 +680,6 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 		{ subject, base, memberships, indexes, now }: ColdOwners,
 		snapshot: PolicySnapshot,
 		context: ContextValues,
-		isSuperSubject: boolean,
 	): BoundPolicy {
 		const roles: SelectedRole[] = []
 		for (let offset = 0; offset < memberships.length; offset++) {
@@ -704,7 +690,7 @@ export class PermissionRuntime implements PermissionEngine.Runtime {
 			roles.push({ role, expiresAt, source: offset })
 		}
 		sortRoles(roles)
-		return bindPolicy({ subject, base, roles, roleIndexes: indexes, context, now, isSuperSubject })
+		return bindPolicy({ subject, base, roles, roleIndexes: indexes, context, now })
 	}
 
 	private async indexes(

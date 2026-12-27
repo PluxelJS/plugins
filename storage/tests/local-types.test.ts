@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
-import { API, DiagnosticCategory } from 'typescript/unstable/sync'
+import { serverFS } from 'typescript/fs'
+import { API, DiagnosticCategory } from 'typescript/sync'
 import { expect, it } from 'vitest'
 
 it.each([false, true])(
@@ -24,18 +25,24 @@ it.each([false, true])(
 		const api = new API({
 			cwd: root,
 			fs: {
-				fileExists: (path) => (path === config || path === entry ? true : undefined),
+				fileExists: (path) => (path === config || path === entry ? true : serverFS.useOS),
 				readFile: (path) =>
 					path === config
 						? configuration
 						: path === entry
 							? 'import {elysia} from "@pluxel/services/elysia"; import "./src/local.ts"; export const service = elysia();'
-							: undefined,
+							: serverFS.useOS,
+				directoryExists: serverFS.useOS,
+				getAccessibleEntries: serverFS.useOS,
+				realpath: serverFS.useOS,
+				stat: serverFS.useOS,
+				writeFile: serverFS.useOS,
+				removeFile: serverFS.useOS,
 			},
 		})
-		const snapshot = api.updateSnapshot({ openProjects: [config] })
+		const snapshot = api.createSnapshot({ openProjects: [config] })
 		try {
-			const project = snapshot.getProject(config)!
+			const project = snapshot.getConfiguredProject(config)!
 			expect(project.program.getSourceFile(source)).toBeDefined()
 			expect(
 				project.program.getSourceFileNames().some((path) => path.includes('/bun-types/')),

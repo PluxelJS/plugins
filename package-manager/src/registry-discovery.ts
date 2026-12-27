@@ -38,7 +38,7 @@ export async function searchRegistry(
 ) {
 	if (typeof query !== 'string' || !query.trim() || query.length > 214)
 		throw new Error('Enter a package name or keywords (up to 214 characters).')
-	if (typeof includeAll !== 'boolean') throw new Error('Select a registry search mode.')
+	if (typeof includeAll !== 'boolean') throw new TypeError('Select a registry search mode.')
 	const text = query.trim()
 	const registry = configuredRegistry(config, text)
 	const { scope } = registry

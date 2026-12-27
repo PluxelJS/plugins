@@ -1577,7 +1577,7 @@ function packageGraphFingerprint(lockfile: unknown, name: string): string | unde
 		const packages = record(lock.packages)
 		const graph = new Map<string, unknown>()
 		const visit = (dependency: string, reference: unknown): void => {
-			if (typeof reference !== 'string') throw new Error('Unknown dependency reference')
+			if (typeof reference !== 'string') throw new TypeError('Unknown dependency reference')
 			// Aliases and non-registry snapshots require conservative invalidation.
 			if (!/^\d/.test(reference)) throw new Error('Unknown dependency version')
 			const key = `${dependency}@${reference}`

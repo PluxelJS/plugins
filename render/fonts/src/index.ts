@@ -1120,7 +1120,8 @@ async function readBoundedFontFile(
 	await using handle = await open(path, 'r')
 	const file = await handle.stat()
 	if (!file.isFile()) throw new TypeError('Path is not a file')
-	if (!Number.isSafeInteger(file.size) || file.size <= 0) {
+	const byteSize = file.size
+	if (!Number.isSafeInteger(byteSize) || byteSize <= 0) {
 		throw new FontsError('invalid_input', 'Font file must not be empty')
 	}
 	if (file.size > maxBytes) {

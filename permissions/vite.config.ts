@@ -31,7 +31,6 @@ export default defineConfig({
 				cache: { output: ['.pluxel/i18n/**'] },
 			},
 			'check-types': {
-				command: 'tsc --noEmit --pretty false',
 				dependsOn: [
 					'prepare-i18n',
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },

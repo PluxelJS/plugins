@@ -106,12 +106,13 @@ export function publicScope(
 }
 
 export function publicGrant(row: StoredGrant): PermissionGrant {
+	const owner: PermissionOwner =
+		row.ownerKind === 'role'
+			? { kind: 'role', roleId: Number(row.ownerId) }
+			: { kind: 'subject', subjectKey: row.ownerId }
 	const base = {
 		grantId: row.grantId,
-		owner:
-			row.ownerKind === 'role'
-				? ({ kind: 'role', roleId: Number(row.ownerId) } as const)
-				: ({ kind: 'subject', subjectKey: row.ownerId } as const),
+		owner,
 		selector: storedSelector(row.selectorJson),
 		effect: row.effect,
 		expiresAt: row.expiresAt,

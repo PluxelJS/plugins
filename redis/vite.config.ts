@@ -22,7 +22,7 @@ export default defineConfig({
 				],
 				cache: false,
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

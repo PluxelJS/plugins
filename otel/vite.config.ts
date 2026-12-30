@@ -13,7 +13,7 @@ export default defineConfig({
 		tasks: repositoryTasks({
 			compile: 'vp pack',
 			'check-tests': 'vp test run --config vitest.config.ts',
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

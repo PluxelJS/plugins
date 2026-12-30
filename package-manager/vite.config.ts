@@ -29,7 +29,7 @@ export default defineConfig({
 					'@pluxel/test#compile',
 				],
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

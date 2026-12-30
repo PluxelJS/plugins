@@ -247,7 +247,8 @@ export class DocumentProject {
 	files(): Readonly<Record<string, string>> {
 		const files: Record<string, string> = {}
 		for (const [path, source] of Object.entries(this.project.snapshot().files)) {
-			if (typeof source !== 'string') throw new Error('Chapter snapshots contain only text files')
+			if (typeof source !== 'string')
+				throw new TypeError('Chapter snapshots contain only text files')
 			files[path] = source
 		}
 		return files

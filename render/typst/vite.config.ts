@@ -49,7 +49,7 @@ export default defineConfig({
 				command: 'vp test run --config vitest.config.ts tests/wasm.test.ts',
 				dependsOn: ['@pluxel/test#compile'],
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

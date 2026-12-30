@@ -38,7 +38,7 @@ function readForm(project: TypstSourceProject) {
 	const data = JSON.parse(source)
 	if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error('需要 JSON 对象。')
 	for (const field of [...applicantFields, opinion])
-		if (typeof data[field.key] !== 'string') throw new Error(`${field.label}需要字符串值。`)
+		if (typeof data[field.key] !== 'string') throw new TypeError(`${field.label}需要字符串值。`)
 	return { data: data as Record<string, unknown>, source, revision: snapshot.revision }
 }
 

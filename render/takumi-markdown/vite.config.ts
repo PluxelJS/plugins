@@ -5,7 +5,7 @@ import { repositoryTasks } from '../../../scripts/vite-tasks'
 const tasks = repositoryTasks({
 	compile: 'vp pack',
 	'check-tests': 'vp test run --config vitest.config.ts',
-	'check-types': 'tsc --noEmit --pretty false',
+	'check-types': {},
 })
 
 // Vite Task does not include relative development links in its workspace dependency graph.

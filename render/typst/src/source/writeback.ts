@@ -253,7 +253,7 @@ function serializeNode(node: JSONContent, indent = '', libraryAlias?: string): s
 		case 'typstComponent':
 		case 'typstField': {
 			if (typeof node.attrs?.source !== 'string')
-				throw new Error('This declared source call requires its authored source')
+				throw new TypeError('This declared source call requires its authored source')
 			return node.attrs.source
 		}
 		case 'typstImport':
@@ -286,7 +286,7 @@ function serializeNode(node: JSONContent, indent = '', libraryAlias?: string): s
 		case 'typstInlineSource':
 		case 'typstSource': {
 			if (typeof node.attrs?.source !== 'string')
-				throw new Error('A source node requires its authored source')
+				throw new TypeError('A source node requires its authored source')
 			return node.attrs.source
 		}
 		default:
@@ -1418,7 +1418,7 @@ export function prepareTypstSourceEdit(
 					throw new Error(`Unsupported ${mark.type} attribute ${key}`)
 		}
 		if (node.content) {
-			if (!Array.isArray(node.content)) throw new Error('Node content must be an array')
+			if (!Array.isArray(node.content)) throw new TypeError('Node content must be an array')
 			node.content.forEach(validate)
 		}
 	}

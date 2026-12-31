@@ -115,7 +115,7 @@ export const PermissionsWorkbench = workbench.define({
 				kind: 'route',
 				path: '/permissions',
 				title: '权限',
-				icon: 'shield-lock',
+				icon: 'user-shield',
 				navigation: { label: '权限' },
 			},
 		}),

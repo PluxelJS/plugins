@@ -48,7 +48,7 @@ export const S3Workbench = workbench.define({
 				kind: 'route',
 				path: '/storage/s3',
 				title: 'S3 buckets',
-				icon: 'cloud-upload',
+				icon: 'bucket',
 				navigation: { label: 'S3 buckets' },
 				order: 70,
 			},

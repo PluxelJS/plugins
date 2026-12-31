@@ -2,6 +2,26 @@ import { usePermissionLocale } from './manager.scope.ts'
 import { baseLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import { Alert, Button, Code, Group, Loader, Text } from '@mantine/core'
+import {
+	IconArrowBackUp,
+	IconArrowDown as TablerIconArrowDown,
+	IconArrowUp as TablerIconArrowUp,
+	IconChevronDown as TablerIconChevronDown,
+	IconChevronRight as TablerIconChevronRight,
+	IconClock as TablerIconClock,
+	IconCopy as TablerIconCopy,
+	IconFlask as TablerIconFlask,
+	IconGripVertical,
+	IconListTree as TablerIconListTree,
+	IconPin as TablerIconPin,
+	IconPinned,
+	IconPlus as TablerIconPlus,
+	IconRefresh as TablerIconRefresh,
+	IconSearch as TablerIconSearch,
+	IconTools as TablerIconTools,
+	IconTrash as TablerIconTrash,
+	IconX as TablerIconX,
+} from '@tabler/icons-react'
 import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
 import { formatPermissionScopeId } from '@pluxel/services/permissions'
 import type { WorkbenchQueryResult } from '@pluxel/workbench/react'
@@ -399,178 +419,80 @@ export function EditStatus({
 	return null
 }
 
-// Crisp inline SVG icons (zero external icon dependency)
 interface IconProps {
 	readonly size?: number
 }
 
-function Svg({
-	size = 14,
-	children,
-}: {
-	readonly size?: number
-	readonly children: React.ReactNode
-}) {
-	return (
-		<svg
-			width={size}
-			height={size}
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth={2}
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			aria-hidden="true"
-			style={{ display: 'block', flexShrink: 0 }}
-		>
-			{children}
-		</svg>
+const ICON_STYLE = { display: 'block', flexShrink: 0 } as const
+
+export function IconPlus({ size = 14 }: IconProps) {
+	return <TablerIconPlus size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
+}
+
+export function IconX({ size = 14 }: IconProps) {
+	return <TablerIconX size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
+}
+
+export function IconTrash({ size = 14 }: IconProps) {
+	return <TablerIconTrash size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
+}
+
+export function IconUndo({ size = 14 }: IconProps) {
+	return <IconArrowBackUp size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
+}
+
+export function IconCopy({ size = 14 }: IconProps) {
+	return <TablerIconCopy size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
+}
+
+export function IconPin({ size = 14, filled }: IconProps & { readonly filled?: boolean }) {
+	return filled ? (
+		<IconPinned size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
+	) : (
+		<TablerIconPin size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 	)
 }
 
-export function IconPlus({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M12 5v14M5 12h14" />
-		</Svg>
-	)
+export function IconArrowUp({ size = 14 }: IconProps) {
+	return <TablerIconArrowUp size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconX({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M18 6 6 18M6 6l12 12" />
-		</Svg>
-	)
+export function IconArrowDown({ size = 14 }: IconProps) {
+	return <TablerIconArrowDown size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconTrash({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
-		</Svg>
-	)
+export function IconGrip({ size = 14 }: IconProps) {
+	return <IconGripVertical size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconUndo({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M9 14 4 9l5-5" />
-			<path d="M20 20v-7a4 4 0 0 0-4-4H4" />
-		</Svg>
-	)
+export function IconSearch({ size = 14 }: IconProps) {
+	return <TablerIconSearch size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconCopy({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<rect x="9" y="9" width="13" height="13" rx="2" />
-			<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-		</Svg>
-	)
+export function IconRefresh({ size = 14 }: IconProps) {
+	return <TablerIconRefresh size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconPin({ size, filled }: IconProps & { readonly filled?: boolean }) {
-	return (
-		<Svg size={size}>
-			<path d="M12 17v5M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z" fill={filled ? 'currentColor' : 'none'} />
-		</Svg>
-	)
+export function IconClock({ size = 14 }: IconProps) {
+	return <TablerIconClock size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconArrowUp({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="m18 15-6-6-6 6" />
-		</Svg>
-	)
+export function IconFlask({ size = 14 }: IconProps) {
+	return <TablerIconFlask size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconArrowDown({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="m6 9 6 6 6-6" />
-		</Svg>
-	)
+export function IconTools({ size = 14 }: IconProps) {
+	return <TablerIconTools size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconGrip({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<circle cx="9" cy="6" r="1" fill="currentColor" />
-			<circle cx="15" cy="6" r="1" fill="currentColor" />
-			<circle cx="9" cy="12" r="1" fill="currentColor" />
-			<circle cx="15" cy="12" r="1" fill="currentColor" />
-			<circle cx="9" cy="18" r="1" fill="currentColor" />
-			<circle cx="15" cy="18" r="1" fill="currentColor" />
-		</Svg>
-	)
+export function IconChevronRight({ size = 14 }: IconProps) {
+	return <TablerIconChevronRight size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconSearch({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<circle cx="11" cy="11" r="7" />
-			<path d="m21 21-4.35-4.35" />
-		</Svg>
-	)
+export function IconChevronDown({ size = 14 }: IconProps) {
+	return <TablerIconChevronDown size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }
 
-export function IconRefresh({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
-			<path d="M21 3v5h-5" />
-		</Svg>
-	)
-}
-
-export function IconClock({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<circle cx="12" cy="12" r="9" />
-			<path d="M12 7v5l3 3" />
-		</Svg>
-	)
-}
-
-export function IconFlask({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3" />
-		</Svg>
-	)
-}
-
-export function IconTools({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.8-2.8 2.1-2.5z" />
-		</Svg>
-	)
-}
-
-export function IconChevronRight({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="m9 18 6-6-6-6" />
-		</Svg>
-	)
-}
-
-export function IconChevronDown({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="m6 9 6 6 6-6" />
-		</Svg>
-	)
-}
-
-export function IconListTree({ size }: IconProps) {
-	return (
-		<Svg size={size}>
-			<path d="M21 12h-8M21 6H8M21 18h-8M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3" />
-		</Svg>
-	)
+export function IconListTree({ size = 14 }: IconProps) {
+	return <TablerIconListTree size={size} stroke={1.7} aria-hidden style={ICON_STYLE} />
 }

@@ -30,7 +30,7 @@ export const AuthWorkbench = workbench.define({
 				kind: 'route',
 				path: '/auth/setup',
 				title: 'Authentication setup',
-				icon: 'shield-lock',
+				icon: 'fingerprint',
 				navigation: { label: 'Authentication' },
 				order: 10,
 			},

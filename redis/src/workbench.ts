@@ -76,7 +76,7 @@ export const RedisWorkbench = workbench.define({
 			placement: {
 				kind: 'tab',
 				label: 'Connections',
-				icon: 'plug-connected',
+				icon: 'database',
 				order: 80,
 			},
 		}),

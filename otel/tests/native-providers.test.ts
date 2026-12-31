@@ -52,7 +52,7 @@ const NativeOtelWorkbench = workbench.define({
 			placement: {
 				kind: 'tab',
 				label: '运维说明',
-				icon: 'text-recognition',
+				icon: 'activity-heartbeat',
 				order: 80,
 			},
 		}),
@@ -72,7 +72,7 @@ const TracesOnlyWorkbench = workbench.define({
 			placement: {
 				kind: 'tab',
 				label: '运维说明',
-				icon: 'text-recognition',
+				icon: 'activity-heartbeat',
 				order: 80,
 			},
 		}),
